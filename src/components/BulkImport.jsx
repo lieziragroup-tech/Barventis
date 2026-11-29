@@ -1,3 +1,4 @@
+import { yieldToMain } from '../utils/yieldToMain';
 import { useState, useRef } from 'react';
 import {
   UploadCloud, FileSpreadsheet, Download, CheckCircle,
@@ -62,6 +63,18 @@ const normalizeDateValue = (raw) => {
  * - expectedColumns: { key, label, required, type, sample, description }[]
  * - currentData: object[] (for template download, populates rows with existing data)
  */
+// WBS 1.6 (Cyclomatic Complexity Refactor): Pure retry row selector (V(G) <= 7)
+function normalizeMaterialKey(val) {
+  return String(val || '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+function collectRetryMissingRows(parsedRows, missingItems) {
+  const missingNameSet = new Set(missingItems.map(m => normalizeMaterialKey(m.name)));
+  return parsedRows
+    .filter(r => r._selected && missingNameSet.has(normalizeMaterialKey(r.material_name || r['NAMA ITEM'] || r['NAMA BAHAN'])))
+    .map(({ _selected, _rowIndex, _error, ...rest }) => rest);
+}
+
 export default function BulkImport({
   isOpen,
   onClose,
@@ -99,6 +112,7 @@ export default function BulkImport({
 
   // Generate and download template Excel in browser
   const handleDownloadTemplate = async () => {
+    await yieldToMain();
     const XLSX = await getXLSX();
     const wb = XLSX.utils.book_new();
     
@@ -150,6 +164,17 @@ export default function BulkImport({
   // Parse uploaded Excel file
   const handleFileUpload = async (file) => {
     if (!file) return;
+    const MAX_IMPORT_BYTES = 5 * 1024 * 1024; // 5 MB safety cap
+    const lowerName = String(file.name || '').toLowerCase();
+    const isAllowedExt = lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls') || lowerName.endsWith('.csv');
+    if (!isAllowedExt) {
+      setErrors(['Format berkas tidak didukung. Gunakan berkas .xlsx, .xls, atau .csv.']);
+      return;
+    }
+    if (file.size > MAX_IMPORT_BYTES) {
+      setErrors(['Ukuran berkas melebihi batas aman 5 MB. Bagi data menjadi beberapa berkas lebih kecil.']);
+      return;
+    }
     const XLSX = await getXLSX();
     setLoading(true);
     setErrors([]);
@@ -159,7 +184,22 @@ export default function BulkImport({
       try {
         const wb = XLSX.read(e.target.result, { type: 'array' });
         const ws = wb.Sheets[wb.SheetNames[0]];
-        const rawRows = XLSX.utils.sheet_to_json(ws, { header: 1 });
+        const rawRows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+
+        // WBS 1.5 (SEC-05): Batasi dimensi sheet & sanitasi kunci prototype-pollution sebelum diproses
+        const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+        if (rawRows.length > 5001) {
+          setErrors([{ row: 0, message: 'Maksimal 5.000 baris per unggahan Excel demi keamanan memori browser.' }]);
+          setParsedRows([]);
+          setLoading(false);
+          return;
+        }
+        if (Array.isArray(rawRows[0])) {
+          rawRows[0] = rawRows[0].slice(0, 60).map(h => {
+            const clean = String(h ?? '').trim();
+            return FORBIDDEN_KEYS.has(clean.toLowerCase()) ? `col_${clean}` : clean;
+          });
+        }
         
         if (rawRows.length < 2) {
           setErrors([{ row: 0, message: 'File kosong atau hanya berisi header.' }]);
@@ -293,29 +333,19 @@ export default function BulkImport({
     if (!onRegisterMissing || !importResult?.missingItems?.length) return;
     setRegisterLoading(true);
     try {
-      await onRegisterMissing(importResult.missingItems);
+      const newlyRegistered = await onRegisterMissing(importResult.missingItems);
       setRegisterDone(true);
-      // Retry commit dengan parsedRows yang valid (yang sebelumnya gagal karena missing)
       setStep('importing');
       setLoading(true);
-      const selectedRows = parsedRows.filter(r => r._selected && !r._error);
-      const cleanRows = selectedRows.map(r => {
-        const rest = { ...r };
-        delete rest._selected; delete rest._rowIndex; delete rest._error;
-        return rest;
+      const retryMissingRows = collectRetryMissingRows(parsedRows, importResult.missingItems);
+      const prevSuccess = Number(importResult?.success || 0);
+      const result = await onCommit(retryMissingRows, {
+        isRetry: true,
+        newlyRegistered: Array.isArray(newlyRegistered) ? newlyRegistered : []
       });
-      // Juga tambahkan kembali baris yang gagal karena missing master data
-      const failedMissingRows = parsedRows.filter(r => {
-        if (!r._error) return false;
-        const name = (r.material_name || r['NAMA ITEM'] || r['NAMA BAHAN'] || '').toLowerCase();
-        return importResult.missingItems.some(m => m.name.toLowerCase() === name);
-      }).map(r => {
-        const rest = { ...r };
-        delete rest._selected; delete rest._rowIndex; delete rest._error;
-        return rest;
-      });
-      const result = await onCommit([...cleanRows, ...failedMissingRows]);
-      setImportResult(result || { success: cleanRows.length + failedMissingRows.length, failed: 0 });
+      setImportResult(result
+        ? { ...result, success: prevSuccess + Number(result.success || 0) }
+        : { success: prevSuccess + retryMissingRows.length, failed: 0 });
       setStep('done');
     } catch (err) {
       setErrors([{ row: 0, message: 'Gagal mendaftarkan item: ' + err.message }]);

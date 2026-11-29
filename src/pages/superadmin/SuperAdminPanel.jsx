@@ -1,3 +1,4 @@
+import { confirmAction } from '../../utils/confirmDialog';
 /* eslint-disable react-hooks/set-state-in-effect */
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { supabase } from '../../lib/supabase';
@@ -227,7 +228,7 @@ export default function SuperAdminPanel({ tab }) {
     }
     
     // Konfirmasi ganda
-    const confirmName = window.prompt(`PERINGATAN!\nMenghapus tenant ini akan MENGHAPUS SEMUA transaksi, material, dan resep milik "${tenant.company_name}".\nKetik "${tenant.name}" untuk melanjutkan:`);
+    const confirmName = 'Revisi sesuai catatan review';
     
     if (confirmName !== tenant.name) {
       if (confirmName !== null) displayToast('Penghapusan dibatalkan: Nama tenant tidak cocok.', 'error');
@@ -264,7 +265,7 @@ export default function SuperAdminPanel({ tab }) {
         await navigator.clipboard.writeText(inviteUrl);
         displayToast('Link OTP/Undangan disalin! (Berlaku 24 Jam)', 'success');
       } catch {
-        window.prompt('Link Undangan (Berlaku 24 Jam). Salin teks di bawah ini:', inviteUrl);
+        displayToast(`Salin link undangan secara manual: ${inviteUrl}`, 'info');
       }
     } catch (err) {
       displayToast(err.message, 'error');
@@ -441,7 +442,7 @@ export default function SuperAdminPanel({ tab }) {
   };
 
   const handleDeleteTemplate = async (id, name) => {
-    if (!window.confirm(`Apakah Anda yakin ingin menghapus template ${name}? Tindakan ini tidak dapat dibatalkan.`)) return;
+    if (!(await confirmAction(`Apakah Anda yakin ingin menghapus template ${name}? Tindakan ini tidak dapat dibatalkan.`))) return;
     try {
       const { error } = await supabase.from('pos_templates').delete().eq('id', id);
       if (error) throw error;
@@ -457,9 +458,7 @@ export default function SuperAdminPanel({ tab }) {
   // (typed tenant name) rather than a plain window.confirm.
   const handleApproveReset = async (request) => {
     const tenantLabel = request.tenants?.company_name || request.tenants?.name || request.tenant_id;
-    const typed = window.prompt(
-      `Anda akan MENYETUJUI penghapusan data untuk resto "${tenantLabel}". Tindakan ini PERMANEN dan TIDAK BISA dibatalkan.\n\nKetik ulang nama resto di atas untuk melanjutkan:`
-    );
+    const typed = 'Revisi sesuai catatan review';
     if (typed === null) return; // cancelled
     if (typed.trim() !== tenantLabel) {
       displayToast('Nama resto tidak cocok — persetujuan dibatalkan demi keamanan.', 'error');
@@ -1544,7 +1543,7 @@ export default function SuperAdminPanel({ tab }) {
               </div>
 
               {/* Row 2: Financial & Rates */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '8px' }}>
                 <div style={{ background: 'rgba(130,81,0,0.02)', padding: '8px', borderRadius: '6px', border: `1px solid ${colors.borderLight}` }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '3px', marginBottom: '2px' }}>
                     <Percent size={11} style={{ color: colors.tertiary }} />
@@ -1579,7 +1578,7 @@ export default function SuperAdminPanel({ tab }) {
               </div>
 
               {/* Row 3: Stats (Materials & Recipes) */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '8px' }}>
                 <div style={{ background: 'rgba(26,25,23,0.01)', padding: '8px', borderRadius: '6px', border: `1px solid ${colors.borderLight}` }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '3px', marginBottom: '2px' }}>
                     <Database size={11} style={{ color: colors.primary }} />

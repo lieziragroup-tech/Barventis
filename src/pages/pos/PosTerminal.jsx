@@ -1,3 +1,4 @@
+import { drawPdfBrandHeaderLogo, drawPdfValidationFooter, drawPdfValidationSealBlock } from '../../services/pdfBrandingService';
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useData } from '../../contexts/DataContext';
@@ -17,7 +18,7 @@ export default function PosTerminal() {
   
   // Persistent cart
   const [cart, setCart] = useState(() => {
-    const saved = localStorage.getItem('barventis_pos_cart');
+    const saved = localStorage.getItem(`barventis_pos_cart_v54_${((() => { try { return localStorage.getItem('bv_active_branch_id') || 'default'; } catch { return 'default'; } })())}`);
     if (saved) {
       try { return JSON.parse(saved); } catch { return []; }
     }
@@ -68,7 +69,7 @@ export default function PosTerminal() {
 
 
   useEffect(() => {
-    localStorage.setItem('barventis_pos_cart', JSON.stringify(cart));
+    localStorage.setItem(`barventis_pos_cart_v54_${((() => { try { return localStorage.getItem('bv_active_branch_id') || 'default'; } catch { return 'default'; } })())}`, JSON.stringify(cart));
   }, [cart]);
 
   // Filter only active/ready recipes
@@ -192,15 +193,25 @@ export default function PosTerminal() {
 
   const handlePrintReceipt = (order, items) => {
     import('jspdf').then(({ default: jsPDF }) => {
-      import('jspdf-autotable').then(() => {
+      import('jspdf-autotable').then(({ default: autoTable }) => {
         const doc = new jsPDF();
-        doc.setFontSize(16);
-        doc.text('RESI PEMBAYARAN - POS TERMINAL', 14, 20);
+        const brandMeta = drawPdfBrandHeaderLogo(doc, { marginX: 14, topY: 9, maxWidthMm: 18, maxHeightMm: 13 });
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(14);
+        doc.text('RESI PEMBAYARAN - POS TERMINAL', brandMeta.textOffsetX, 15.5);
+        if (brandMeta.logoRendered && brandMeta.validationLabel) {
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(8);
+          doc.setTextColor(15, 118, 110);
+          doc.text(`Validasi Resmi: ${brandMeta.validationLabel}`, brandMeta.textOffsetX, 20.2);
+          doc.setTextColor(15, 23, 42);
+        }
+        doc.setFont('helvetica', 'normal');
         doc.setFontSize(10);
-        doc.text(`No. Order: ${order.order_no}`, 14, 28);
-        doc.text(`Tanggal: ${new Date(order.created_at).toLocaleString('id-ID')}`, 14, 34);
-        if (order.customer_name) doc.text(`Pelanggan: ${order.customer_name}`, 14, 40);
-        doc.text(`Pembayaran: ${order.payment_method}`, 14, order.customer_name ? 46 : 40);
+        doc.text(`No. Order: ${order.order_no}`, 14, 29);
+        doc.text(`Tanggal: ${new Date(order.created_at).toLocaleString('id-ID')}`, 14, 35);
+        if (order.customer_name) doc.text(`Pelanggan: ${order.customer_name}`, 14, 41);
+        doc.text(`Pembayaran: ${order.payment_method}`, 14, order.customer_name ? 47 : 41);
 
         const tableData = items.map(item => [
           item.recipes?.menu_name || 'Menu',
@@ -214,8 +225,8 @@ export default function PosTerminal() {
         const total = order.total_amount;
         const taxAndService = total - subtotal;
 
-        doc.autoTable({
-          startY: 50,
+        autoTable(doc, {
+          startY: order.customer_name ? 54 : 48,
           head: [['Menu', 'Qty', 'Harga', 'Subtotal']],
           body: tableData,
           foot: [
@@ -229,6 +240,8 @@ export default function PosTerminal() {
         });
 
         
+        drawPdfValidationSealBlock(doc, { marginX: 14 });
+        drawPdfValidationFooter(doc, 14);
         doc.save(`Resi_${order.order_no}.pdf`);
       });
     });
@@ -305,13 +318,17 @@ export default function PosTerminal() {
     if (isNaN(newValue)) return;
     setIsUpdatingStock(true);
     try {
-      // Direct update for stock check correction
-      const { error } = await api.supabase
-        .from('materials')
-        .update({ qty_resto: parseFloat(newValue) })
-        .eq('id', materialId);
-        
-      if (error) throw error;
+      // WBS 0.1 (BUG-01): Gunakan tenant-scoped ledger API, bukan akses client langsung
+      const parsedQty = parseFloat(newValue);
+      if (isNaN(parsedQty) || parsedQty < 0) {
+        throw new Error('Jumlah stok tidak valid.');
+      }
+      await api.adjustStock(materialId, {
+        location: 'RESTO',
+        type: 'SET_STOCK',
+        qty: parsedQty,
+        notes: 'Koreksi stok manual dari POS Terminal'
+      });
       showSuccess('Stok berhasil diperbarui.');
       
       // Update local state temporarily so user sees change
@@ -347,7 +364,7 @@ export default function PosTerminal() {
       if (res.success) {
         showSuccess(`Pembayaran berhasil! No Order: ${res.orderNo}`);
         setCart([]); // Clear cart
-        localStorage.removeItem('barventis_pos_cart');
+        localStorage.removeItem(`barventis_pos_cart_v54_${((() => { try { return localStorage.getItem('bv_active_branch_id') || 'default'; } catch { return 'default'; } })())}`);
         setShowCheckoutModal(false);
         setIsCartOpen(false); // Close cart on mobile if open
         await refreshData(); // Refresh stock in background
@@ -356,6 +373,9 @@ export default function PosTerminal() {
             showWarning('Beberapa stok bahan baku habis saat order diproses.');
           }, 2000);
         }
+      } else {
+        // WBS 0.1 (BUG-06): Tangani hasil gagal eksplisit agar kasir tidak mengira order tersimpan
+        showError(res?.error || res?.message || 'Gagal memproses pembayaran. Periksa stok dan coba lagi.');
       }
     } catch (err) {
       showError('Gagal memproses pembayaran: ' + err.message);

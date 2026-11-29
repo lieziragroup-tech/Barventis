@@ -1,3 +1,4 @@
+import ConfirmDialogHost from './components/shared/ConfirmDialogHost';
 import React from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from './contexts/AuthContext';
@@ -6,41 +7,55 @@ import './App.css';
 
 // Components & Pages
 import ErrorBoundary from './components/ErrorBoundary';
+import { lazyWithRetry } from './utils/lazyWithRetry';
 import AuthScreen from './pages/auth/AuthScreen';
 
-const AppLayout = React.lazy(() => import('./components/AppLayout'));
-const Dashboard = React.lazy(() => import('./pages/shared/Dashboard'));
+const AppLayout = lazyWithRetry(() => import('./components/AppLayout'));
+const Dashboard = lazyWithRetry(() => import('./pages/shared/Dashboard'));
 
 // === Hub Pages (Konsolidasi 7+1 Menu SO BARISTA 2026) ===
-const BeverageSalesHub = React.lazy(() => import('./pages/shared/BeverageSalesHub'));
-const DailyInventoryHub = React.lazy(() => import('./pages/shared/DailyInventoryHub'));
-const ProcurementHub = React.lazy(() => import('./pages/shared/ProcurementHub'));
-const PricingCogsHub = React.lazy(() => import('./pages/shared/PricingCogsHub'));
-const OpnameAssetsHub = React.lazy(() => import('./pages/shared/OpnameAssetsHub'));
-const SimplePrep = React.lazy(() => import('./pages/shared/SimplePrep'));
-const CostControlReportHub = React.lazy(() => import('./pages/shared/CostControlReportHub'));
-const SystemAdminHub = React.lazy(() => import('./pages/shared/SystemAdminHub'));
+const BeverageSalesHub = lazyWithRetry(() => import('./pages/shared/BeverageSalesHub'));
+const DailyInventoryHub = lazyWithRetry(() => import('./pages/shared/DailyInventoryHub'));
+const ProcurementHub = lazyWithRetry(() => import('./pages/shared/ProcurementHub'));
+const PricingCogsHub = lazyWithRetry(() => import('./pages/shared/PricingCogsHub'));
+const OpnameAssetsHub = lazyWithRetry(() => import('./pages/shared/OpnameAssetsHub'));
+const SimplePrep = lazyWithRetry(() => import('./pages/shared/SimplePrep'));
+const CostControlReportHub = lazyWithRetry(() => import('./pages/shared/CostControlReportHub'));
+const SystemAdminHub = lazyWithRetry(() => import('./pages/shared/SystemAdminHub'));
 
 // === Legacy pages (masih dipakai langsung oleh Hub atau redirect) ===
-const StockLedger = React.lazy(() => import('./pages/shared/StockLedger'));
-const Recipes = React.lazy(() => import('./pages/shared/Recipes'));
-const MenuPricing = React.lazy(() => import('./pages/shared/MenuPricing'));
-const Marketlist = React.lazy(() => import('./pages/shared/Marketlist'));
-const StockOpname = React.lazy(() => import('./pages/shared/StockOpname'));
-const PhysicalCheck = React.lazy(() => import('./pages/shared/PhysicalCheck'));
-const DailyInventory = React.lazy(() => import('./pages/shared/DailyInventory'));
-const CostControl = React.lazy(() => import('./pages/shared/CostControl'));
-const Invoicing = React.lazy(() => import('./pages/shared/Invoicing'));
-const Purchasing = React.lazy(() => import('./pages/shared/Purchasing'));
-const AuditLogs = React.lazy(() => import('./pages/shared/AuditLogs'));
-const BackupCenter = React.lazy(() => import('./pages/shared/BackupCenter'));
-const InterBranchTransfer = React.lazy(() => import('./pages/shared/InterBranchTransfer'));
-const WasteLogs = React.lazy(() => import('./pages/shared/WasteLogs'));
-const SuperAdminPanel = React.lazy(() => import('./pages/superadmin/SuperAdminPanel'));
-const TenantAdminPanel = React.lazy(() => import('./pages/owner/TenantAdminPanel'));
-const PosTerminal = React.lazy(() => import('./pages/pos/PosTerminal'));
-const BaristaReport = React.lazy(() => import('./pages/shared/BaristaReport'));
-const LandingPage = React.lazy(() => import('./pages/landing/NewLandingPage.tsx'));
+const StockLedger = lazyWithRetry(() => import('./pages/shared/StockLedger'));
+const Recipes = lazyWithRetry(() => import('./pages/shared/Recipes'));
+const MenuPricing = lazyWithRetry(() => import('./pages/shared/MenuPricing'));
+const Marketlist = lazyWithRetry(() => import('./pages/shared/Marketlist'));
+const StockOpname = lazyWithRetry(() => import('./pages/shared/StockOpname'));
+const PhysicalCheck = lazyWithRetry(() => import('./pages/shared/PhysicalCheck'));
+const DailyInventory = lazyWithRetry(() => import('./pages/shared/DailyInventory'));
+const CostControl = lazyWithRetry(() => import('./pages/shared/CostControl'));
+const Invoicing = lazyWithRetry(() => import('./pages/shared/Invoicing'));
+const Purchasing = lazyWithRetry(() => import('./pages/shared/Purchasing'));
+const AuditLogs = lazyWithRetry(() => import('./pages/shared/AuditLogs'));
+const BackupCenter = lazyWithRetry(() => import('./pages/shared/BackupCenter'));
+const InterBranchTransfer = lazyWithRetry(() => import('./pages/shared/InterBranchTransfer'));
+const WasteLogs = lazyWithRetry(() => import('./pages/shared/WasteLogs'));
+const UsageRecap = lazyWithRetry(() => import('./pages/shared/UsageRecap'));
+const BeritaAcaraMonthly = lazyWithRetry(() => import('./pages/shared/BeritaAcaraMonthly'));
+const SoGlassAndTool = lazyWithRetry(() => import('./pages/shared/SoGlassAndTool'));
+const ZeroWasteSplitAndBarcode = lazyWithRetry(() => import('./components/shared/ZeroWasteSplitAndBarcode'));
+const SuperAdminPanel = lazyWithRetry(() => import('./pages/superadmin/SuperAdminPanel'));
+const TenantAdminPanel = lazyWithRetry(() => import('./pages/owner/TenantAdminPanel'));
+const PosTerminal = lazyWithRetry(() => import('./pages/pos/PosTerminal'));
+const BaristaReport = lazyWithRetry(() => import('./pages/shared/BaristaReport'));
+const LandingPage = lazyWithRetry(() => import('./pages/landing/NewLandingPage.tsx'));
+
+const normalizeAppRole = (rawRole) => {
+  const r = String(rawRole || '').trim();
+  const rl = r.toLowerCase();
+  if (rl === 'superadmin' || rl === 'super admin') return 'Super Admin';
+  if (rl === 'admin  owner' || rl === 'admin / owner' || rl === 'owner' || rl.includes('owner')) return 'Admin / Owner';
+  if (rl === 'barista' || rl === 'bar' || rl === 'head bar' || rl === 'rekan bar') return 'Bar';
+  return r;
+};
 
 const RouteErrorBoundary = ({ children }) => {
   const location = useLocation();
@@ -68,8 +83,8 @@ const ProtectedRoute = ({ allowedRoles, children }) => {
   if (loading) return <LoadingSpinner />;
   if (!isAuthenticated) return <Navigate to="/login" replace />;
 
-  const role = activeUser?.role === 'SuperAdmin' ? 'Super Admin' : activeUser?.role;
-  if (!activeUser || !allowedRoles.includes(role)) {
+  const role = normalizeAppRole(activeUser?.role);
+  if (!activeUser || (!allowedRoles.includes(role) && !allowedRoles.includes(activeUser?.role))) {
     return <Navigate to="/unauthorized" replace />;
   }
 
@@ -82,22 +97,26 @@ const RootRedirect = () => {
   if (loading) return <LoadingSpinner />;
   if (!isAuthenticated || !activeUser) return <LandingPage />;
 
-  const role = activeUser.role === 'SuperAdmin' ? 'Super Admin' : activeUser.role;
+  const role = normalizeAppRole(activeUser.role);
   if (role === 'Super Admin') return <Navigate to="/superadmin" replace />;
 
   return <Navigate to="/dashboard" replace />;
 };
 
-// Auth Guard Component
+// Auth Guard Component — allows ?invite=<token> links to open AuthScreen even if an Owner session is active (FT-01.2 fix)
 const AuthRoute = ({ children }) => {
   const { isAuthenticated, loading } = useAuth();
+  const location = useLocation();
+  const searchParams = new URLSearchParams(location.search || '');
+  const hasInviteToken = Boolean(searchParams.get('invite') || searchParams.get('token'));
+
   if (loading) return <LoadingSpinner />;
-  if (isAuthenticated) return <RootRedirect />;
+  if (isAuthenticated && !hasInviteToken) return <RootRedirect />;
   return children;
 };
 
-const ALL_TENANT = ['Admin / Owner', 'Owner', 'Supervisor', 'Bar', 'Kitchen', 'Central', 'Service', 'Kasir', 'Purchasing', 'Staff'];
-const ADMIN_ROLES = ['Admin / Owner', 'Owner'];
+const ALL_TENANT = ['Admin / Owner', 'Admin  Owner', 'Owner', 'Supervisor', 'Head Bar', 'Barista', 'Bar', 'Barista', 'Kitchen', 'Central', 'Service', 'Kasir', 'Purchasing', 'Finance', 'Staff'];
+const ADMIN_ROLES = ['Admin / Owner', 'Admin  Owner', 'Owner'];
 
 export default function App() {
   const { activeUser } = useAuth();
@@ -129,7 +148,7 @@ export default function App() {
         }>
           <Route index element={<RouteErrorBoundary><SuperAdminPanel tab="tenants" activeUser={activeUser} /></RouteErrorBoundary>} />
           <Route path="templates" element={<RouteErrorBoundary><SuperAdminPanel tab="templates" activeUser={activeUser} /></RouteErrorBoundary>} />
-                            </Route>
+        </Route>
 
         {/* TENANT DASHBOARD — Konsolidasi 7+1 Menu */}
         <Route path="/dashboard" element={
@@ -141,66 +160,95 @@ export default function App() {
 
           {/* ====== 7 MODUL OPERASIONAL INTI ====== */}
 
-          {/* [1] Penjualan Beverage (POS) */}
+          {/* [1] Penjualan POS (Khusus Owner & Service/Kasir) */}
           <Route path="penjualan" element={
-            <ProtectedRoute allowedRoles={['Admin / Owner', 'Owner', 'Service', 'Central', 'Bar', 'Staff']}>
+            <ProtectedRoute allowedRoles={['Admin / Owner', 'Admin  Owner', 'Owner', 'Supervisor', 'Service', 'Kasir']}>
               <RouteErrorBoundary><BeverageSalesHub /></RouteErrorBoundary>
             </ProtectedRoute>
           } />
 
-          {/* [2] Daily Inventory & Waste */}
+          {/* [2] Daily Inventory & Waste (Owner, Bar, Kitchen, Service — terfilter per divisi) */}
           <Route path="daily-inventory" element={
-            <ProtectedRoute allowedRoles={['Admin / Owner', 'Owner', 'Supervisor', 'Bar', 'Kitchen', 'Central', 'Service', 'Purchasing', 'Staff']}>
+            <ProtectedRoute allowedRoles={['Admin / Owner', 'Admin  Owner', 'Owner', 'Supervisor', 'Bar', 'Barista', 'Kitchen', 'Service', 'Kasir']}>
               <RouteErrorBoundary><DailyInventoryHub /></RouteErrorBoundary>
             </ProtectedRoute>
           } />
 
-          {/* [3] Marketlist & Pembelian */}
+          {/* [3] Pengadaan, PO & Komparasi Supplier (Purchasing & Owner penuh; Bar/Kitchen/Service khusus Permintaan PO & Goods Receipt) */}
           <Route path="procurement" element={
-            <ProtectedRoute allowedRoles={['Admin / Owner', 'Owner', 'Central', 'Purchasing']}>
+            <ProtectedRoute allowedRoles={['Admin / Owner', 'Admin  Owner', 'Owner', 'Supervisor', 'Purchasing', 'Central', 'Bar', 'Barista', 'Kitchen', 'Service']}>
               <RouteErrorBoundary><ProcurementHub /></RouteErrorBoundary>
             </ProtectedRoute>
           } />
 
-          {/* [4] Menu Pricing & COGS */}
+          {/* [4] Menu Pricing & COGS (Khusus Owner, Bar [Minuman], & Kitchen [Masakan]) */}
           <Route path="pricing-cogs" element={
-            <ProtectedRoute allowedRoles={['Admin / Owner', 'Owner', 'Bar', 'Kitchen', 'Central', 'Staff']}>
+            <ProtectedRoute allowedRoles={['Admin / Owner', 'Admin  Owner', 'Owner', 'Supervisor', 'Bar', 'Barista', 'Kitchen']}>
               <RouteErrorBoundary><PricingCogsHub /></RouteErrorBoundary>
             </ProtectedRoute>
           } />
 
-          {/* [5] Stock Opname & Aset */}
+          {/* [5] Stock Opname & Aset (Owner, Bar, Kitchen, Service — terfilter per divisi) */}
           <Route path="opname-assets" element={
-            <ProtectedRoute allowedRoles={['Admin / Owner', 'Owner', 'Bar', 'Kitchen', 'Central', 'Staff']}>
+            <ProtectedRoute allowedRoles={['Admin / Owner', 'Admin  Owner', 'Owner', 'Supervisor', 'Bar', 'Barista', 'Kitchen', 'Service']}>
               <RouteErrorBoundary><OpnameAssetsHub /></RouteErrorBoundary>
             </ProtectedRoute>
           } />
 
-          {/* [7] Cost Control & Laporan */}
+          {/* [7] Cost Control & Laporan (Owner / Supervisor / Finance / Head Bar) */}
           <Route path="cost-report" element={
-            <ProtectedRoute allowedRoles={['Admin / Owner', 'Owner', 'Central', 'Bar', 'Staff']}>
+            <ProtectedRoute allowedRoles={['Admin / Owner', 'Admin  Owner', 'Owner', 'Supervisor', 'Finance', 'Head Bar', 'Bar']}>
               <RouteErrorBoundary><CostControlReportHub /></RouteErrorBoundary>
             </ProtectedRoute>
           } />
 
-          {/* [*] Pengaturan & Sistem (Admin/Owner) */}
+          {/* [*] Pengaturan & Buku Stok (Owner full access; Bar/Kitchen/Service/Purchasing scoped to Buku Stok & Mutasi) */}
           <Route path="sistem" element={
-            <ProtectedRoute allowedRoles={ADMIN_ROLES}>
+            <ProtectedRoute allowedRoles={['Admin / Owner', 'Admin  Owner', 'Owner', 'Supervisor', 'Bar', 'Barista', 'Kitchen', 'Service', 'Central', 'Purchasing']}>
               <RouteErrorBoundary><SystemAdminHub /></RouteErrorBoundary>
             </ProtectedRoute>
           } />
 
+          {/* [8] Olah Bahan & Trimming (Khusus Owner, Bar [Batch Prep], & Kitchen [Trimming & Prep]) */}
           <Route path="olah-bahan" element={
-            <ProtectedRoute allowedRoles={['Admin / Owner', 'Owner', 'Kitchen', 'Central', 'Staff', 'Bar']}>
+            <ProtectedRoute allowedRoles={['Admin / Owner', 'Admin  Owner', 'Owner', 'Supervisor', 'Kitchen', 'Bar', 'Barista']}>
               <RouteErrorBoundary><SimplePrep /></RouteErrorBoundary>
             </ProtectedRoute>
           } />
 
+          <Route path="transfer" element={
+            <ProtectedRoute allowedRoles={['Admin / Owner', 'Owner', 'Supervisor', 'Central', 'Purchasing', 'Bar', 'Barista', 'Kitchen', 'Service', 'Staff']}>
+              <RouteErrorBoundary><InterBranchTransfer /></RouteErrorBoundary>
+            </ProtectedRoute>
+          } />
+
+                    {/* ====== STANDALONE EXCEL-TAB ROUTES KHUSUS HEAD BAR (ZERO SUB-MENU) ====== */}
+          <Route path="excel-marketlist" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><Marketlist /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="excel-pembelian-harian" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><Purchasing standaloneTab="PURCHASES" /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="excel-pemakaian-harian" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><UsageRecap /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="excel-daily-bahan" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><DailyInventory category="NON_BEER" standaloneEodOnly={true} sheetTitle="Daily Iventory Bahan" /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="excel-daily-beer" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><DailyInventory category="BEER_ONLY" standaloneEodOnly={true} sheetTitle="Daily Iventory Beer" /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="excel-so-glass-tool" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><SoGlassAndTool /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="excel-so-resto" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><StockOpname defaultLocation="RESTO" /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="excel-so-central" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><StockOpname defaultLocation="CENTRAL" /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="excel-proses-produksi" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><SimplePrep standaloneMode="TRIMMING" /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="excel-menu-pricing" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><MenuPricing /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="excel-cogs-beverage" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><Recipes /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="excel-cost-control" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><CostControl /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="excel-berita-acara" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><BeritaAcaraMonthly /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="excel-split-bahan" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><ZeroWasteSplitAndBarcode mode="SPLIT" /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="excel-barcode-central" element={<Navigate to="/dashboard/olah-bahan" replace />} />
+          <Route path="excel-po-bar" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><Invoicing /></RouteErrorBoundary></ProtectedRoute>} />
+
           {/* ====== BACKWARD COMPATIBILITY REDIRECTS ====== */}
+          <Route path="cost-control" element={<Navigate to="/dashboard/cost-report" replace />} />
+          <Route path="berita-acara" element={<Navigate to="/dashboard/excel-berita-acara" replace />} />
+          <Route path="so-glass-tool" element={<Navigate to="/dashboard/excel-so-glass-tool" replace />} />
+          <Route path="simple-prep" element={<Navigate to="/dashboard/olah-bahan" replace />} />
 
         </Route>
         <Route path="/dashboard/pos-terminal" element={
-          <ProtectedRoute allowedRoles={['Admin / Owner', 'Owner', 'Service', 'Bar', 'Staff']}>
+          <ProtectedRoute allowedRoles={['Admin / Owner', 'Owner', 'Supervisor', 'Service', 'Kasir', 'Bar', 'Barista', 'Staff']}>
             <RouteErrorBoundary><PosTerminal /></RouteErrorBoundary>
           </ProtectedRoute>
         } />
@@ -220,6 +268,7 @@ export default function App() {
       </Routes>
       </ErrorBoundary>
     </React.Suspense>
+      <ConfirmDialogHost />
     </LanguageProvider>
   );
 }

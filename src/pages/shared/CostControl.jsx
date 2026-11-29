@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import {
   FileSpreadsheet, FileText, CheckCircle, AlertTriangle,
     Info, Calendar, Loader, ChevronDown
@@ -8,10 +9,22 @@ import { formatIDR } from '../../services/costUtils';
 
 import { exportWithAudit } from '../../services/export/exportAudit';
 import { useAuth } from '../../contexts/AuthContext';
+import { useData } from '../../contexts/DataContext';
+import CostControlDualComparison from '../../components/shared/CostControlDualComparison';
 
 export default function CostControl() {
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
   const { profile } = useAuth();
+  const { branches, activeBranch, canSwitchBranch, switchBranch } = useData();
+  const [branchScope, setBranchScope] = useState('ACTIVE');
+  const [multiBranchRows, setMultiBranchRows] = useState([]);
+  const [loadingMultiBranch, setLoadingMultiBranch] = useState(false);
   const [period, setPeriod] = useState(() => {
+    const paramPeriod = searchParams.get('period') || location.state?.period;
+    if (typeof paramPeriod === 'string' && /^\d{4}-\d{2}$/.test(paramPeriod)) {
+      return paramPeriod;
+    }
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   });
@@ -21,6 +34,7 @@ export default function CostControl() {
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const [showMethodNote, setShowMethodNote] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -39,7 +53,18 @@ export default function CostControl() {
     };
     loadReport();
     return () => { active = false; };
-  }, [period]);
+  }, [period, activeBranch?.id]);
+
+  useEffect(() => {
+    if (!canSwitchBranch || branchScope !== 'ALL') return;
+    let active = true;
+    setLoadingMultiBranch(true);
+    api.getMultiBranchSummary(period)
+      .then(rows => { if (active) setMultiBranchRows(rows || []); })
+      .catch(() => { if (active) setMultiBranchRows([]); })
+      .finally(() => { if (active) setLoadingMultiBranch(false); });
+    return () => { active = false; };
+  }, [canSwitchBranch, branchScope, period]);
 
   // Re-calculate all metrics dynamically on the frontend to support Tab Filtering
   const { openingStock, totalPembelian, closingStock, pemakaianBulan, totalSalesBeverage, beverageCostPct, wasteValuation, statusLabel, filteredOpnameItems, actualDailyUsageCost, theoreticalCogsCost, theoreticalUsageItems, reconciliationDifference, closedEodSessions, openingStockEstimated, closingStockEstimated } = useMemo(() => {
@@ -255,7 +280,7 @@ export default function CostControl() {
       setShowExportMenu(false);
     } catch (err) {
       console.error(err);
-      alert('Gagal mengekspor file');
+      window.dispatchEvent(new CustomEvent('barventis:toast', { detail: { message: 'Gagal mengekspor file', type: 'warning' } }));
     }
   };
 
@@ -290,7 +315,7 @@ export default function CostControl() {
         format: 'pdf',
         filename,
         title: `Laporan ${type === 'ALL' ? 'Lengkap' : type === 'SUMMARY' ? 'Cost Control Summary' : 'Stock Opname Fisik'} - ${period}`,
-        tenantName: 'UMATIS RESTO & VENUE',
+        tenantName: activeBranch?.name ? `Barventis - ${activeBranch.name}` : 'Barventis',
         columns,
         rows,
         actionName: 'Cost Control Export PDF',
@@ -299,7 +324,7 @@ export default function CostControl() {
       setShowExportMenu(false);
     } catch (err) {
       console.error(err);
-      alert('Gagal mengekspor PDF');
+      window.dispatchEvent(new CustomEvent('barventis:toast', { detail: { message: 'Gagal mengekspor PDF', type: 'warning' } }));
     }
   };
 
@@ -309,10 +334,10 @@ export default function CostControl() {
   return (
     <div className="fade-in">
       {/* Tab Switcher & Period Picker */}
-      <div className="glass-card" style={{ marginBottom: '24px', padding: '16px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '14px' }}>
+      <div data-tour="cost-period-controls" className="glass-card" style={{ marginBottom: '24px', padding: '16px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '14px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
           <Calendar size={18} style={{ color: 'var(--accent)', flexShrink: 0 }} />
-          <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>Period:</span>
+          <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>Periode:</span>
           <select
             className="form-control"
             style={{ width: '160px', padding: '6px 12px', fontSize: '0.875rem' }}
@@ -323,9 +348,34 @@ export default function CostControl() {
               <option key={opt.value} value={opt.value}>{opt.label}</option>
             ))}
           </select>
-        </div>
 
-        {/* Removed Tab Buttons */}
+          {canSwitchBranch && branches.length > 0 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <span style={{ fontWeight: 600, whiteSpace: 'nowrap', fontSize: '0.875rem' }}>Cabang:</span>
+              <select
+                className="form-control"
+                style={{ minWidth: '220px', padding: '6px 12px', fontSize: '0.875rem', fontWeight: 600 }}
+                value={branchScope === 'ALL' ? 'ALL' : (activeBranch?.id || '')}
+                onChange={e => {
+                  const val = e.target.value;
+                  if (val === 'ALL') {
+                    setBranchScope('ALL');
+                  } else {
+                    setBranchScope('ACTIVE');
+                    switchBranch(val);
+                  }
+                }}
+              >
+                <option value="ALL">Semua Cabang (Komparasi &amp; Gabungan)</option>
+                {branches.filter(b => b.is_active !== false).map(b => (
+                  <option key={b.id} value={b.id}>
+                    Cabang {b.name} ({b.code || b.name})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
 
         <div style={{ position: 'relative' }}>
           <button
@@ -334,32 +384,122 @@ export default function CostControl() {
             onClick={() => setShowExportMenu(!showExportMenu)}
             disabled={loading || !reportData}
           >
-            Export & Cetak Laporan <ChevronDown size={14} />
+            Ekspor Laporan <ChevronDown size={14} />
           </button>
           
           {showExportMenu && (
-            <div className="glass-card" style={{ position: 'absolute', top: '100%', right: 0, marginTop: '8px', minWidth: '280px', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px', zIndex: 10, boxShadow: '0 10px 25px rgba(0,0,0,0.2)' }}>
-              <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '4px', paddingLeft: '8px' }}>All-In-One (Lengkap)</div>
+            <div className="glass-card" style={{ position: 'absolute', top: '100%', right: 0, marginTop: '8px', minWidth: '250px', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px', zIndex: 10, boxShadow: '0 10px 25px rgba(0,0,0,0.2)' }}>
+              <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '4px', paddingLeft: '8px' }}>Lengkap</div>
               <button className="btn btn-secondary" style={{ textAlign: 'left', justifyContent: 'flex-start', border: 'none', background: 'transparent' }} onClick={() => handlePrintPDF('ALL')}>
-                <FileText size={14} style={{ color: 'var(--danger)' }} /> Cetak PDF Lengkap (COGS + Opname Fisik)
+                <FileText size={14} style={{ color: 'var(--danger)' }} /> PDF Lengkap (COGS + Opname)
               </button>
               <button className="btn btn-secondary" style={{ textAlign: 'left', justifyContent: 'flex-start', border: 'none', background: 'transparent' }} onClick={() => handleExportExcel('ALL')}>
-                <FileSpreadsheet size={14} style={{ color: '#2ecc71' }} /> Export Excel Lengkap (2 Sheets)
+                <FileSpreadsheet size={14} style={{ color: '#2ecc71' }} /> Excel Lengkap (2 Sheet)
               </button>
               
               <div style={{ height: '1px', background: 'var(--border)', margin: '4px 0' }}></div>
-              <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '4px', paddingLeft: '8px' }}>Eksport Terpisah</div>
+              <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '4px', paddingLeft: '8px' }}>Terpisah</div>
               
               <button className="btn btn-secondary" style={{ textAlign: 'left', justifyContent: 'flex-start', border: 'none', background: 'transparent', fontSize: '0.8rem' }} onClick={() => handlePrintPDF('SUMMARY')}>
-                <FileText size={14} /> Hanya PDF Ringkasan COGS
+                <FileText size={14} /> PDF Ringkasan COGS
               </button>
               <button className="btn btn-secondary" style={{ textAlign: 'left', justifyContent: 'flex-start', border: 'none', background: 'transparent', fontSize: '0.8rem' }} onClick={() => handleExportExcel('SO')}>
-                <FileSpreadsheet size={14} /> Hanya Excel Stock Opname
+                <FileSpreadsheet size={14} /> Excel Stock Opname
               </button>
             </div>
           )}
         </div>
       </div>
+
+      <div data-tour="cost-dual-comparison">
+        <CostControlDualComparison branchId={activeBranch?.id}
+          period={period}
+          openingStock={openingStock}
+          totalPembelian={totalPembelian}
+          closingStock={closingStock}
+          pemakaianByStokan={pemakaianBulan}
+          actualDailyUsageCost={actualDailyUsageCost}
+          theoreticalCogsCost={theoreticalCogsCost}
+          totalSalesBeverage={totalSalesBeverage}
+        />
+      </div>
+
+      {canSwitchBranch && branchScope === 'ALL' && (
+        <div className="glass-card p-5 mb-6">
+          <div className="flex items-center justify-between mb-3">
+            <div>
+              <h3 className="text-base font-bold text-[var(--text-primary)] m-0">Perbandingan Cost Control Cabang</h3>
+              <p className="text-xs text-[var(--text-secondary)] m-0 mt-0.5">Rekap rasio biaya per outlet bulan ini.</p>
+            </div>
+          </div>
+          {loadingMultiBranch ? (
+            <div className="py-8 text-center text-xs text-[var(--text-muted)]">Memuat ringkasan cabang...</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="custom-table w-full text-xs">
+                <thead>
+                  <tr>
+                    <th>Cabang</th>
+                    <th>Tipe</th>
+                    <th className="text-right">Penjualan POS</th>
+                    <th className="text-right">HPP Aktual</th>
+                    <th className="text-right">Rasio Biaya %</th>
+                    <th className="text-right">Nilai Stok</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {multiBranchRows.map(row => {
+                    const totalSalesAll = multiBranchRows.reduce((acc, r) => acc + Number(r.pos_sales || 0), 0);
+                    const sharePct = totalSalesAll > 0 ? ((Number(row.pos_sales || 0) / totalSalesAll) * 100).toFixed(1) : '0.0';
+                    return (
+                      <tr
+                        key={row.branch_id}
+                        className="cursor-pointer hover:bg-[var(--bg-tertiary)]/50"
+                        onClick={() => {
+                          switchBranch(row.branch_id);
+                          setBranchScope('ACTIVE');
+                        }}
+                        title="Klik untuk melihat detail Cost Control cabang ini"
+                      >
+                        <td className="font-bold text-[var(--text-primary)]">
+                          {row.branch_name}
+                          <span className="ml-2 text-[10px] font-normal text-[var(--text-muted)]">({sharePct}% omzet)</span>
+                        </td>
+                        <td className="text-[var(--text-secondary)]">{row.is_central ? 'Central' : 'Outlet'}</td>
+                        <td className="text-right font-mono tabular-nums">{formatIDR(row.pos_sales || 0)}</td>
+                        <td className="text-right font-mono tabular-nums">{formatIDR(row.actual_cogs || 0)}</td>
+                        <td className="text-right font-mono tabular-nums font-bold" style={{ color: Number(row.food_cost_pct) > 30 ? 'var(--danger)' : 'var(--success)' }}>
+                          {Number(row.food_cost_pct || 0).toFixed(1)}%
+                        </td>
+                        <td className="text-right font-mono tabular-nums">{formatIDR(row.stock_valuation || 0)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                {multiBranchRows.length > 0 && (() => {
+                  const sumSales = multiBranchRows.reduce((a, r) => a + Number(r.pos_sales || 0), 0);
+                  const sumCogs = multiBranchRows.reduce((a, r) => a + Number(r.actual_cogs || 0), 0);
+                  const sumStock = multiBranchRows.reduce((a, r) => a + Number(r.stock_valuation || 0), 0);
+                  const avgPct = sumSales > 0 ? (sumCogs / sumSales) * 100 : 0;
+                  return (
+                    <tfoot>
+                      <tr className="font-bold bg-[var(--bg-secondary)] border-t-2 border-[var(--border)]">
+                        <td colSpan={2} className="text-[var(--text-primary)]">TOTAL / GABUNGAN SELURUH CABANG ({multiBranchRows.length} Cabang)</td>
+                        <td className="text-right font-mono tabular-nums text-[var(--text-primary)]">{formatIDR(sumSales)}</td>
+                        <td className="text-right font-mono tabular-nums text-[var(--accent)]">{formatIDR(sumCogs)}</td>
+                        <td className="text-right font-mono tabular-nums" style={{ color: avgPct > 30 ? 'var(--danger)' : 'var(--success)' }}>
+                          {avgPct.toFixed(1)}%
+                        </td>
+                        <td className="text-right font-mono tabular-nums text-[var(--text-primary)]">{formatIDR(sumStock)}</td>
+                      </tr>
+                    </tfoot>
+                  );
+                })()}
+              </table>
+            </div>
+          )}
+        </div>
+      )}
 
       {loading ? (
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '60px 0', gap: '16px' }}>
@@ -385,136 +525,136 @@ export default function CostControl() {
               <div>
                 <strong style={{ color: 'var(--warning)' }}>Data tidak wajar terdeteksi.</strong>{' '}
                 <span style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
-                  Beverage Cost {beverageCostPct.toFixed(2)}% berarti biaya bahan melebihi seluruh omzet periode ini —
-                  ini nyaris selalu tanda ada duplikasi data (upload POS berulang, stock opname ganda, atau transaksi
-                  historis lama) dan bukan kondisi bisnis riil. Periksa jumlah baris di modul Purchasing/POS Upload
-                  untuk periode ini sebelum mengambil keputusan berdasarkan angka ini.
+                  Beverage Cost {beverageCostPct.toFixed(2)}% melebihi omzet. Periksa kemungkinan duplikasi upload POS atau stock opname pada periode ini.
                 </span>
               </div>
             </div>
           )}
-          {/* Dashboard 4 Cards Redesign */}
-          <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px', marginBottom: '24px' }}>
-            <div className="glass-card" style={{ padding: '20px', display: 'flex', flexDirection: 'column' }}>
-              <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '8px' }}>Total Beverage Sales</div>
-              <div style={{ fontSize: '1.5rem', fontWeight: 800, color: 'var(--text-primary)' }}>{formatIDR(totalSalesBeverage)}</div>
+          {/* Ringkasan Eksekutif Cost Control (4 Kartu Inti) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mb-4">
+            <div className="glass-card p-4 flex flex-col justify-between">
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700, marginBottom: '6px' }}>
+                Penjualan POS
+              </div>
+              <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                {formatIDR(totalSalesBeverage)}
+              </div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                Batas HPP (27%): <strong>{formatIDR(totalSalesBeverage * 0.27)}</strong>
+              </div>
             </div>
-            
-            <div className="glass-card" style={{ padding: '20px', display: 'flex', flexDirection: 'column' }}>
-              <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '8px' }}>Actual COGS vs Theoretical</div>
-              <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-primary)' }}>{formatIDR(pemakaianBulan)} <span style={{fontSize: '0.9rem', color: 'var(--text-secondary)', fontWeight: 500}}>vs {formatIDR(totalSalesBeverage * 0.27)}</span></div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '4px' }}>Theoretical computed at 27% target</div>
+
+            <div className="glass-card p-4 flex flex-col justify-between" style={{ borderLeft: '3px solid var(--accent)' }}>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700, marginBottom: '6px' }}>
+                HPP Aktual
+              </div>
+              <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--accent)' }}>
+                {formatIDR(pemakaianBulan)}
+              </div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                Teoritis (Resep): <strong>{formatIDR(theoreticalCogsCost)}</strong>
+              </div>
             </div>
-            
-            <div className="glass-card" style={{ 
-              padding: '20px', display: 'flex', flexDirection: 'column',
-              background: beverageCostPct <= 27 ? 'rgba(81,207,102,0.04)' : 'rgba(255,107,107,0.04)',
-              border: `1px solid ${beverageCostPct <= 27 ? 'rgba(81,207,102,0.2)' : 'rgba(255,107,107,0.2)'}` 
-            }}>
-              <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '8px' }}>Cost Variance Rate</div>
-              <div style={{ fontSize: '1.5rem', fontWeight: 800, color: beverageCostPct <= 27 ? 'var(--success)' : 'var(--danger)' }}>
+
+            <div
+              className="glass-card p-4 flex flex-col justify-between"
+              style={{
+                background: beverageCostPct <= 27 ? 'rgba(81,207,102,0.04)' : 'rgba(255,107,107,0.04)',
+                border: `1px solid ${beverageCostPct <= 27 ? 'rgba(81,207,102,0.25)' : 'rgba(255,107,107,0.25)'}`
+              }}
+            >
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700, marginBottom: '6px' }}>
+                Rasio Biaya %
+              </div>
+              <div style={{ fontSize: '1.45rem', fontWeight: 800, color: beverageCostPct <= 27 ? 'var(--success)' : 'var(--danger)' }}>
                 {beverageCostPct.toFixed(2)}%
               </div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '4px', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                {beverageCostPct <= 27 ? <CheckCircle size={12} color="var(--success)"/> : <AlertTriangle size={12} color="var(--danger)"/>}
-                Variance vs 27% target: {(beverageCostPct - 27).toFixed(2)}%
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '4px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                {beverageCostPct <= 27 ? <CheckCircle size={13} color="var(--success)" /> : <AlertTriangle size={13} color="var(--danger)" />}
+                <span>Selisih vs 27%: {(beverageCostPct - 27).toFixed(2)}%</span>
               </div>
             </div>
-            
-            <div className="glass-card" style={{ padding: '20px', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', background: 'var(--bg-secondary)' }}>
-              <button className="btn btn-primary" style={{ width: '100%', textAlign: 'center', display: 'block', padding: '12px' }} onClick={() => {
-                const tr = document.querySelector('.table-container');
-                if (tr) tr.scrollIntoView({behavior: 'smooth'});
-              }}>
-                View Variance Details (Leaks)
+
+            <div className="glass-card p-4 flex flex-col justify-between">
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700, marginBottom: '6px' }}>
+                Pemakaian EOD
+              </div>
+              <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                {formatIDR(actualDailyUsageCost)}
+              </div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                Selisih: <strong style={{ color: Math.abs(reconciliationDifference) > 0.01 ? 'var(--warning)' : 'var(--success)' }}>{formatIDR(reconciliationDifference)}</strong> • EOD: <strong>{closedEodSessions}</strong>
+              </div>
+            </div>
+          </div>
+
+          {/* Pita Rumus Baku HPP + Tombol Info Metodologi */}
+          <div className="glass-card p-3.5 mb-5" style={{ background: 'var(--bg-secondary)' }}>
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 text-xs">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="font-bold text-[var(--text-secondary)] uppercase">Rumus HPP:</span>
+                <span>Stok Awal <strong>{formatIDR(openingStock)}</strong></span>
+                <span>+ Belanja <strong>{formatIDR(totalPembelian)}</strong></span>
+                <span>- Stok Akhir <strong>{formatIDR(closingStock)}</strong></span>
+                <span>= HPP <strong style={{ color: 'var(--accent)' }}>{formatIDR(pemakaianBulan)}</strong></span>
+                <span className="text-rose-500">• Limbah: <strong>{formatIDR(wasteValuation)}</strong></span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMethodNote(prev => !prev)}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--accent)] hover:underline shrink-0 self-start md:self-auto"
+              >
+                <Info size={13} />
+                <span>{showMethodNote ? 'Tutup Metodologi' : 'Info Metodologi'}</span>
               </button>
             </div>
-          </div>
-
-          {/* Formula Cards */}
-          <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', marginBottom: '32px' }}>
-            {[
-              { label: '1. Stock Awal (Opening)', value: formatIDR(openingStock), sub: openingStockEstimated ? 'ESTIMASI — perlu rekonsiliasi saldo dan nilai awal' : 'Awal resto + gudang pusat (snapshot)' },
-              { label: '2. Pembelian (PO Received)', value: `+ ${formatIDR(totalPembelian)}`, sub: 'Barang masuk periode ini' },
-              { label: '3. Stock Akhir (Closing)', value: `- ${formatIDR(closingStock)}`, sub: closingStockEstimated ? 'ESTIMASI — biaya awal/WAC belum tervalidasi' : 'Stok opname atau EOD final' },
-              { label: 'Kerugian (Waste/Loss)', value: formatIDR(wasteValuation), sub: 'Basi, Pecah, Hilang (Di luar HPP)', warning: true },
-              { label: '4. Pemakaian (COGS)', value: `= ${formatIDR(pemakaianBulan)}`, sub: '(Awal + PO) - Akhir', accent: true }
-            ].map((card, i) => (
-              <div key={i} className="glass-card" style={{ padding: '16px 20px', borderLeft: card.accent ? '3px solid var(--accent)' : (card.warning ? '3px solid var(--danger)' : 'none') }}>
-                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '6px' }}>{card.label}</div>
-                <div style={{ fontWeight: (card.accent || card.warning) ? 800 : 700, fontSize: '1.05rem', color: card.accent ? 'var(--accent)' : (card.warning ? 'var(--danger)' : 'var(--text-primary)') }}>{card.value}</div>
-                <div style={{ fontSize: '0.65rem', color: 'var(--text-secondary)', marginTop: '4px' }}>{card.sub}</div>
+            {showMethodNote && (
+              <div
+                role="note"
+                className="mt-2.5 pt-2.5 border-t border-[var(--border)] text-[11px] text-[var(--text-secondary)] leading-relaxed"
+              >
+                Pemakaian harian adalah estimasi ledger (saldo buku + broken). Rekonsiliasi HPP resmi mengacu pada Stock Opname yang disahkan.
               </div>
-            ))}
-          </div>
-
-          {/* Daily actual usage and inventory reconciliation are separate measures. */}
-          <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px', marginBottom: '28px' }}>
-            <div className="glass-card" style={{ padding: '18px 20px' }}>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '7px' }}>Pemakaian Harian Aktual</div>
-              <div style={{ fontSize: '1.35rem', fontWeight: 800 }}>{formatIDR(actualDailyUsageCost)}</div>
-              <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '5px' }}>OUT yang dikonfirmasi staf; hanya dari sesi EOD final.</div>
-            </div>
-            <div className="glass-card" style={{ padding: '18px 20px' }}>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '7px' }}>Theoretical COGS (ESB × Resep)</div>
-              <div style={{ fontSize: '1.35rem', fontWeight: 800 }}>{formatIDR(theoreticalCogsCost)}</div>
-              <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '5px' }}>{theoreticalUsageItems} baris bahan dari resep; tidak memotong stok fisik.</div>
-            </div>
-            <div className="glass-card" style={{ padding: '18px 20px' }}>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '7px' }}>COGS dari Rekonsiliasi Stok</div>
-              <div style={{ fontSize: '1.35rem', fontWeight: 800 }}>{formatIDR(pemakaianBulan)}</div>
-              <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '5px' }}>Stok awal + pembelian − stok akhir; termasuk dampak waste dan selisih stok.</div>
-            </div>
-            <div className="glass-card" style={{ padding: '18px 20px', borderLeft: `3px solid ${Math.abs(reconciliationDifference) > 0.01 ? 'var(--warning)' : 'var(--success)'}` }}>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '7px' }}>Selisih Rekonsiliasi</div>
-              <div style={{ fontSize: '1.35rem', fontWeight: 800, color: Math.abs(reconciliationDifference) > 0.01 ? 'var(--warning)' : 'var(--success)' }}>{formatIDR(reconciliationDifference)}</div>
-              <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '5px' }}>COGS berbasis stok − OUT aktual − waste. Nilai ini dapat memuat selisih periode dan bukan bukti kehilangan secara otomatis.</div>
-            </div>
-            <div className="glass-card" style={{ padding: '18px 20px' }}>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '7px' }}>EOD Final Tercatat</div>
-              <div style={{ fontSize: '1.35rem', fontWeight: 800 }}>{closedEodSessions}</div>
-              <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '5px' }}>Sesi lokasi/tanggal yang dikunci selama periode ini.</div>
-            </div>
-          </div>
-          <div role="note" style={{ marginTop: '-12px', marginBottom: '24px', padding: '12px 14px', borderRadius: '10px', background: 'var(--bg-secondary)', color: 'var(--text-secondary)', fontSize: '0.76rem', lineHeight: 1.5 }}>
-            Catatan pengukuran: FULL dihitung dari saldo buku dan BROKEN yang ditimbang, bukan hitung fisik independen atas kemasan utuh. Karena itu, estimasi depletion harian dari ledger tidak boleh diperlakukan sebagai rekonsiliasi fisik mandiri; gunakan Stock Opname yang disahkan untuk rekonsiliasi stok independen.
+            )}
           </div>
 
           {/* Daily Table */}
-          <div className="glass-card" style={{ padding: '24px' }}>
+          <div className="glass-card" style={{ padding: '18px 20px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '12px' }}>
               <h3 style={{ fontSize: '1rem', fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Info size={16} style={{ color: 'var(--accent)' }} /> Daily Purchase vs Sales
+                <Info size={16} style={{ color: 'var(--accent)' }} /> Pembelian vs Penjualan Harian
               </h3>
 
-              <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
-                <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Filter Tanggal:</span>
-                <input
-                  type="date"
-                  className="form-control"
-                  style={{ padding: '4px 8px', fontSize: '0.8rem', width: '130px' }}
-                  value={dateFrom}
-                  onChange={(e) => setDateFrom(e.target.value)}
-                  min={`${period}-01`}
-                  max={`${period}-31`}
-                />
-                <span style={{ color: 'var(--text-muted)' }}>-</span>
-                <input
-                  type="date"
-                  className="form-control"
-                  style={{ padding: '4px 8px', fontSize: '0.8rem', width: '130px' }}
-                  value={dateTo}
-                  onChange={(e) => setDateTo(e.target.value)}
-                  min={dateFrom || `${period}-01`}
-                  max={`${period}-31`}
-                />
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', width: '100%', maxWidth: '420px' }}>
+                <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>Filter Tanggal:</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flex: '1 1 240px', minWidth: 0 }}>
+                  <input
+                    type="date"
+                    className="form-control"
+                    style={{ padding: '5px 8px', fontSize: '0.78rem', flex: '1 1 110px', minWidth: 0, width: '100%' }}
+                    value={dateFrom}
+                    onChange={(e) => setDateFrom(e.target.value)}
+                    min={`${period}-01`}
+                    max={(() => { const [y, m] = String(period || '').split('-').map(Number); return (y && m) ? `${period}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}` : `${period}-28`; })()}
+                  />
+                  <span style={{ color: 'var(--text-muted)', flexShrink: 0 }}>-</span>
+                  <input
+                    type="date"
+                    className="form-control"
+                    style={{ padding: '5px 8px', fontSize: '0.78rem', flex: '1 1 110px', minWidth: 0, width: '100%' }}
+                    value={dateTo}
+                    onChange={(e) => setDateTo(e.target.value)}
+                    min={dateFrom || `${period}-01`}
+                    max={(() => { const [y, m] = String(period || '').split('-').map(Number); return (y && m) ? `${period}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}` : `${period}-28`; })()}
+                  />
+                </div>
                 {(dateFrom || dateTo) && (
                   <button
                     className="btn btn-secondary"
-                    style={{ padding: '4px 8px', fontSize: '0.75rem' }}
+                    style={{ padding: '4px 8px', fontSize: '0.75rem', flexShrink: 0 }}
                     onClick={() => { setDateFrom(''); setDateTo(''); }}
                   >
-                    Clear
+                    Reset
                   </button>
                 )}
               </div>
@@ -522,17 +662,17 @@ export default function CostControl() {
 
             {dailyColumns.length === 0 ? (
               <div style={{ padding: '20px 0', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-                Tidak ada data transaksi harian tercatat untuk periode {period}.
+                Belum ada transaksi harian periode {period}.
               </div>
             ) : (
               <div className="table-container">
                 <table className="custom-table">
                   <thead>
                       <tr>
-                        <th>Date</th>
-                        <th style={{ textAlign: 'right' }}>Purchases</th>
-                        <th style={{ textAlign: 'right' }}>Sales Revenue</th>
-                        <th style={{ textAlign: 'right' }} title="Rasio pembelian terhadap penjualan harian">Beli/Jual %</th>
+                        <th>Tanggal</th>
+                        <th style={{ textAlign: 'right' }}>Pembelian</th>
+                        <th style={{ textAlign: 'right' }}>Penjualan</th>
+                        <th style={{ textAlign: 'right' }} title="Rasio pembelian terhadap penjualan">Beli/Jual %</th>
                         <th>Status</th>
                       </tr>
                   </thead>
@@ -545,7 +685,7 @@ export default function CostControl() {
                           <td style={{ textAlign: 'right', fontWeight: 500 }}>{formatIDR(row.purchase)}</td>
                           <td style={{ textAlign: 'right', fontWeight: 600 }}>{formatIDR(row.sales)}</td>
                           <td style={{ textAlign: 'right', fontWeight: 700, color: ratio > 50 ? 'var(--warning)' : 'var(--text-primary)' }}>{ratio.toFixed(1)}%</td>
-                          <td>{ratio > 50 ? <span className="badge badge-warning" style={{ fontSize: '0.65rem' }}>High</span> : <span className="badge badge-success" style={{ fontSize: '0.65rem' }}>OK</span>}</td>
+                          <td>{ratio > 50 ? <span className="badge badge-warning" style={{ fontSize: '0.65rem' }}>Tinggi</span> : <span className="badge badge-success" style={{ fontSize: '0.65rem' }}>OK</span>}</td>
                         </tr>
                       );
                     })}
@@ -554,7 +694,7 @@ export default function CostControl() {
                       <td style={{ textAlign: 'right', fontWeight: 800 }}>{formatIDR(totalPembelian)}</td>
                       <td style={{ textAlign: 'right', fontWeight: 800 }}>{formatIDR(totalSalesBeverage)}</td>
                       <td style={{ textAlign: 'right', fontWeight: 800, color: 'var(--accent)' }}>{totalSalesBeverage > 0 ? ((totalPembelian / totalSalesBeverage) * 100).toFixed(1) : '0.0'}%</td>
-                      <td><span className="badge badge-info" style={{ fontSize: '0.65rem' }}>Complete</span></td>
+                      <td><span className="badge badge-info" style={{ fontSize: '0.65rem' }}>Selesai</span></td>
                     </tr>
                   </tbody>
                 </table>

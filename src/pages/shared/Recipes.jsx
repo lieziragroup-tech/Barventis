@@ -1,12 +1,15 @@
+import { confirmAction } from '../../utils/confirmDialog';
 import { useState, useMemo, useEffect } from 'react';
-import { useLocation, useSearchParams } from 'react-router-dom';
-import { Search, Plus, Trash2, Save, X, UploadCloud, Coins, AlertTriangle, CheckCircle, ChefHat, RefreshCw, Download } from 'lucide-react';
+import { useLocation, useSearchParams, useNavigate } from 'react-router-dom';
+import { useAuth } from '../../contexts/AuthContext';
+import { getRecipeDivision, getUserDivisionScope } from '../../services/locationService';
+import { Search, Plus, Trash2, Save, X, UploadCloud, Coins, AlertTriangle, CheckCircle, ChefHat, RefreshCw, Download, Copy } from 'lucide-react';
 import BulkImport from '../../components/BulkImport';
 import Pagination from '../../components/shared/Pagination';
 import { useData } from '../../contexts/DataContext';
 import { api } from '../../services/api';
 import {
-  formatIDR, calculateIngredientCost, getPackUnitInfo, resolvePackInfo, computeRecipeCosts
+  formatIDR, calculateIngredientCost, getPackUnitInfo, resolvePackInfo, computeRecipeCosts, formatCleanFullPackLabel
 } from '../../services/costUtils';
 import ErrorBoundary from '../../components/ErrorBoundary';
 
@@ -16,8 +19,25 @@ const ensureUids = (arr = []) => arr.map(x => ({ ...x, _uid: x._uid ?? rowUid() 
 
 function RecipesInner({ categoryFilter } = {}) {
   const location = useLocation();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { stock, recipes, handleSaveRecipe: onSaveRecipe, handleAddRecipe: onAddRecipe, handleDeleteRecipe: onDeleteRecipe, refreshData, showToast, unitConversionMap } = useData();
+  const { profile } = useAuth();
+  const userDivisionScope = getUserDivisionScope(profile?.role);
+  const [divisionFilter, setDivisionFilter] = useState(() => (userDivisionScope === 'BAR' || userDivisionScope === 'KITCHEN') ? userDivisionScope : 'ALL');
+
+  useEffect(() => {
+    const qDiv = searchParams.get('division');
+    if (qDiv && ['BAR', 'KITCHEN', 'ALL'].includes(qDiv.toUpperCase())) {
+      setDivisionFilter(qDiv.toUpperCase());
+    } else if (userDivisionScope === 'BAR' || userDivisionScope === 'KITCHEN') {
+      setDivisionFilter(userDivisionScope);
+    }
+  }, [searchParams, userDivisionScope]);
+  const {
+    stock, recipes, handleSaveRecipe: onSaveRecipe, handleAddRecipe: onAddRecipe,
+    handleDeleteRecipe: onDeleteRecipe, refreshData, showToast, unitConversionMap,
+    branches, activeBranch, activeBranchId, canSwitchBranch
+  } = useData();
   const [recalculating, setRecalculating] = useState(false);
   const [activeRecipe, setActiveRecipe] = useState(recipes[0] || null);
   const [search, setSearch] = useState('');
@@ -40,6 +60,80 @@ function RecipesInner({ categoryFilter } = {}) {
   const [openDropdown, setOpenDropdown] = useState(null);
   const [selectedItems, setSelectedItems] = useState([]);
   const [showExportMenu, setShowExportMenu] = useState(false);
+
+  // Pull recipes from another branch modal
+  const [showPullBranchModal, setShowPullBranchModal] = useState(false);
+  const [pullSourceBranchId, setPullSourceBranchId] = useState('');
+  const [pullSourceRecipes, setPullSourceRecipes] = useState([]);
+  const [pullSelectedIds, setPullSelectedIds] = useState([]);
+  const [pullConflictMode, setPullConflictMode] = useState('SKIP');
+  const [loadingPullRecipes, setLoadingPullRecipes] = useState(false);
+  const [submittingPull, setSubmittingPull] = useState(false);
+
+  const otherBranches = useMemo(
+    () => (branches || []).filter(b => b.id !== activeBranchId && b.is_active !== false),
+    [branches, activeBranchId]
+  );
+
+  const loadSourceBranchRecipes = async (branchId) => {
+    if (!branchId) {
+      setPullSourceRecipes([]);
+      setPullSelectedIds([]);
+      return;
+    }
+    setLoadingPullRecipes(true);
+    try {
+      const list = await api.getRecipesByBranch(branchId);
+      setPullSourceRecipes(list || []);
+      setPullSelectedIds((list || []).map(r => r.id));
+    } catch (err) {
+      if (showToast) showToast(err.message || 'Gagal memuat menu cabang sumber.', 'error');
+      setPullSourceRecipes([]);
+    } finally {
+      setLoadingPullRecipes(false);
+    }
+  };
+
+  const openPullBranchModal = () => {
+    if (otherBranches.length === 0) {
+      if (showToast) showToast('Belum ada cabang lain yang tersedia.', 'info');
+      return;
+    }
+    const defaultSrc = otherBranches[0].id;
+    setPullSourceBranchId(defaultSrc);
+    setPullConflictMode('SKIP');
+    setShowPullBranchModal(true);
+    loadSourceBranchRecipes(defaultSrc);
+  };
+
+  const handleConfirmPullRecipes = async (e) => {
+    e.preventDefault();
+    if (!pullSourceBranchId || !activeBranchId || pullSelectedIds.length === 0) return;
+    setSubmittingPull(true);
+    try {
+      const res = await api.cloneBranchData({
+        sourceBranchId: pullSourceBranchId,
+        targetBranchId: activeBranchId,
+        copyMaterials: false,
+        copySuppliers: false,
+        copyRecipes: true,
+        selectedRecipeIds: pullSelectedIds,
+        conflictMode: pullConflictMode
+      });
+      if (refreshData) await refreshData();
+      if (showToast) {
+        showToast(
+          `Selesai: ${res.recipes_copied || 0} menu ditambahkan, ${res.recipes_updated || 0} diperbarui.`,
+          'success'
+        );
+      }
+      setShowPullBranchModal(false);
+    } catch (err) {
+      if (showToast) showToast(err.message || 'Gagal menarik menu cabang.', 'error');
+    } finally {
+      setSubmittingPull(false);
+    }
+  };
 
 
 
@@ -93,13 +187,17 @@ function RecipesInner({ categoryFilter } = {}) {
   useEffect(() => {
     if (recipes.length === 0) return;
     
-    // Check target recipe from searchParams (?targetRecipeId=...) or location.state
+    // Check target recipe from searchParams (?targetRecipeId=... or ?targetRecipeName=...) or location.state
     const targetParamId = searchParams.get('targetRecipeId') || location.state?.targetRecipeId;
-    if (targetParamId) {
-      const target = recipes.find(r => String(r.id) === String(targetParamId));
+    const targetParamName = searchParams.get('targetRecipeName') || location.state?.targetRecipeName;
+    if (targetParamId || targetParamName) {
+      const target = recipes.find(r =>
+        (targetParamId && String(r.id) === String(targetParamId)) ||
+        (targetParamName && String(r.menu_name || '').toLowerCase().trim() === String(targetParamName).toLowerCase().trim())
+      );
       if (target) {
         setTimeout(() => handleSelectRecipe(target), 0);
-        if (location.state?.targetRecipeId) {
+        if (location.state?.targetRecipeId || location.state?.targetRecipeName) {
           window.history.replaceState({}, document.title);
         }
         return;
@@ -118,20 +216,22 @@ function RecipesInner({ categoryFilter } = {}) {
     return ['ALL', ...Array.from(cats).sort()];
   }, [recipes]);
 
-  // Filter recipe list
+  // Filter recipe list by Role Division (Bar vs Kitchen), Category, and Search
   const filteredRecipes = useMemo(() => {
     return recipes.filter(r => {
-      const matchSearch = r.menu_name.toLowerCase().includes(search.toLowerCase());
+      const matchSearch = (r.menu_name || '').toLowerCase().includes(search.toLowerCase());
       const matchCategory = selectedCategoryFilter === 'ALL' || (r.category || '').toUpperCase() === selectedCategoryFilter.toUpperCase();
-      
+      const recDiv = getRecipeDivision(r);
+      const matchDivision = divisionFilter === 'ALL' || recDiv === divisionFilter;
+
       if (categoryFilter) {
         const cat = (r.category || '').toUpperCase();
         const matchProp = categoryFilter === 'BEER' ? cat === 'BEER' : cat !== 'BEER';
-        return matchSearch && matchCategory && matchProp;
+        return matchSearch && matchCategory && matchDivision && matchProp;
       }
-      return matchSearch && matchCategory;
+      return matchSearch && matchCategory && matchDivision;
     });
-  }, [recipes, search, selectedCategoryFilter, categoryFilter]);
+  }, [recipes, search, selectedCategoryFilter, divisionFilter, categoryFilter]);
 
   const RECIPES_PAGE_SIZE = 15;
   const [recipesPage, setRecipesPage] = useState(1);
@@ -159,7 +259,7 @@ function RecipesInner({ categoryFilter } = {}) {
     const rows = exportData.map(r => {
       const { liveBasicCost, liveFoodCostPct } = computeLiveRecipeCost(r);
       const row = {
-        'Kode Menu': r.recipe_code || '',
+        'Kode Menu': r.recipe_code || r.pos_code || '',
         'Nama Menu': r.menu_name || '',
         'Kategori': r.category || '',
         'Harga Jual': r.selling_price || 0,
@@ -194,7 +294,7 @@ function RecipesInner({ categoryFilter } = {}) {
   };
 
   const handleBulkDelete = async () => {
-    if (!window.confirm(`Hapus ${selectedItems.length} resep terpilih secara permanen?`)) return;
+    if (!(await confirmAction(`Hapus ${selectedItems.length} resep terpilih secara permanen?`))) return;
     const failed = [];
     for (const id of selectedItems) {
       if (id) {
@@ -211,7 +311,7 @@ function RecipesInner({ categoryFilter } = {}) {
     }
     if (failed.length > 0) {
       if (showToast) showToast(`${failed.length} resep gagal dihapus.`, 'error');
-      else alert(`${failed.length} resep gagal dihapus.`);
+      else window.dispatchEvent(new CustomEvent('barventis:toast', { detail: { message: `${failed.length} resep gagal dihapus.`, type: 'warning' } }));
     }
   };
 
@@ -304,7 +404,7 @@ function RecipesInner({ categoryFilter } = {}) {
 
   const handleSaveRecipe = async () => {
     if (!activeRecipe) return;
-    if (!window.confirm(`Konfirmasi simpan perubahan resep "${activeRecipe.menu_name}"?`)) return;
+    if (!(await confirmAction(`Simpan perubahan resep "${activeRecipe.menu_name}"?`))) return;
     const savedIngredients = editedIngredients
       .filter(ing => ing.item_name !== '')
       .map(ing => {
@@ -332,20 +432,20 @@ function RecipesInner({ categoryFilter } = {}) {
     };
     try {
       await onSaveRecipe(updatedRecipe);
-      if (showToast) showToast('Resep berhasil disimpan.', 'success');
+      if (showToast) showToast('Resep disimpan.', 'success');
     } catch (err) {
       if (showToast) showToast(err.message || 'Gagal menyimpan resep', 'error');
-      else alert('Gagal menyimpan resep: ' + err.message);
+      else window.dispatchEvent(new CustomEvent('barventis:toast', { detail: { message: 'Gagal menyimpan resep: ' + err.message, type: 'warning' } }));
     }
   };
 
 
   const handleRecalculateAll = async () => {
-    if (!window.confirm('Hitung ulang HPP & Food Cost% untuk SEMUA resep berdasarkan harga bahan terbaru? Resep yang datanya berubah akan otomatis tersimpan.')) return;
+    if (!(await confirmAction('Hitung ulang HPP semua resep sesuai harga bahan terbaru?'))) return;
     setRecalculating(true);
     try {
       const result = await api.recalculateAllRecipes();
-      showToast?.(`Selesai: ${result.updated} dari ${result.total} resep diperbarui angkanya.`, 'success');
+      showToast?.(`${result.updated} dari ${result.total} resep diperbarui.`, 'success');
       if (refreshData) await refreshData();
     } catch (err) {
       showToast?.(err.message || 'Gagal menghitung ulang resep', 'error');
@@ -382,7 +482,7 @@ function RecipesInner({ categoryFilter } = {}) {
       setEditedImageUrl(newImageUrl);
     } catch (err) {
       if (showToast) showToast(err.message || 'Gagal menambahkan resep', 'error');
-      else alert('Gagal menambahkan resep: ' + err.message);
+      else window.dispatchEvent(new CustomEvent('barventis:toast', { detail: { message: 'Gagal menambahkan resep: ' + err.message, type: 'warning' } }));
     }
   };
 
@@ -405,15 +505,47 @@ function RecipesInner({ categoryFilter } = {}) {
   const getPackLabel = (itemName) => {
     const info = stockMap[itemName];
     if (!info) return '';
-    return `${info.full_pack || ''} / ${(info.unit || 'pck').toUpperCase()}`;
+    return formatCleanFullPackLabel(info.full_pack, info.unit);
   };
 
   return (
     <div className="recipes-layout" style={{ display: 'flex', gap: '24px', height: 'calc(100vh - 180px)', fontFamily: 'var(--font-sans)', animation: 'fadeIn 0.3s ease' }}>
       {/* Left: Recipe List */}
       <div className="glass-card recipes-list-panel" style={{ width: '310px', display: 'flex', flexDirection: 'column', padding: '20px', flexShrink: 0, border: '1px solid var(--border)' }}>
-          {/* Search & Category Filter */}
+          {/* Division Scope & Search & Category Filter */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '14px' }}>
+            {userDivisionScope === 'ALL' ? (
+              <div style={{ display: 'flex', gap: '4px', padding: '3px', background: 'var(--bg-secondary)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)' }}>
+                {[
+                  { id: 'ALL', label: 'Semua Divisi' },
+                  { id: 'BAR', label: 'Resep Bar' },
+                  { id: 'KITCHEN', label: 'Resep Kitchen' }
+                ].map(d => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => { setDivisionFilter(d.id); setSelectedCategoryFilter('ALL'); setRecipesPage(1); }}
+                    style={{
+                      flex: 1,
+                      padding: '5px 6px',
+                      fontSize: '0.72rem',
+                      fontWeight: divisionFilter === d.id ? 700 : 600,
+                      borderRadius: '6px',
+                      border: 'none',
+                      cursor: 'pointer',
+                      background: divisionFilter === d.id ? 'var(--accent)' : 'transparent',
+                      color: divisionFilter === d.id ? '#fff' : 'var(--text-secondary)'
+                    }}
+                  >
+                    {d.label}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div style={{ padding: '6px 10px', background: 'var(--bg-secondary)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)', fontSize: '0.75rem', fontWeight: 700, color: 'var(--accent)' }}>
+                Divisi Aktif: {divisionFilter === 'KITCHEN' ? 'Kitchen (Resep & Masakan)' : 'Bar (Minuman & Kopi)'}
+              </div>
+            )}
             <div style={{ position: 'relative' }}>
               <Search size={16} style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
               <input 
@@ -431,10 +563,10 @@ function RecipesInner({ categoryFilter } = {}) {
               value={selectedCategoryFilter}
               onChange={e => { setSelectedCategoryFilter(e.target.value); setRecipesPage(1); }}
             >
-              <option value="ALL">📁 Semua Kategori ({recipes.length})</option>
+              <option value="ALL">Semua Kategori ({filteredRecipes.length})</option>
               {availableCategories.filter(c => c !== 'ALL').map(c => (
                 <option key={c} value={c}>
-                  🏷️ {c} ({recipes.filter(r => r.category === c).length})
+                  {c} ({recipes.filter(r => r.category === c && (divisionFilter === 'ALL' || getRecipeDivision(r) === divisionFilter)).length})
                 </option>
               ))}
             </select>
@@ -459,6 +591,16 @@ function RecipesInner({ categoryFilter } = {}) {
             >
               <Plus size={15} /> Tambah Menu
             </button>
+            {canSwitchBranch && otherBranches.length > 0 && (
+              <button
+                className="btn premium-btn premium-btn-secondary"
+                style={{ width: '38px', height: '38px', padding: 0, borderRadius: 'var(--radius-md)' }}
+                onClick={openPullBranchModal}
+                title="Tarik Menu & Harga dari Cabang Lain"
+              >
+                <Copy size={15} />
+              </button>
+            )}
             <button 
               className="btn premium-btn premium-btn-secondary" 
               style={{ width: '38px', height: '38px', padding: 0, borderRadius: 'var(--radius-md)' }} 
@@ -472,7 +614,7 @@ function RecipesInner({ categoryFilter } = {}) {
               style={{ width: '38px', height: '38px', padding: 0, borderRadius: 'var(--radius-md)' }}
               onClick={handleRecalculateAll}
               disabled={recalculating}
-              title="Hitung ulang HPP & Food Cost% semua resep berdasarkan harga bahan terbaru (perlu dijalankan setelah memperbaiki data bahan)"
+              title="Hitung ulang HPP semua resep"
             >
               <RefreshCw size={15} className={recalculating ? 'spin' : ''} />
             </button>
@@ -590,10 +732,10 @@ function RecipesInner({ categoryFilter } = {}) {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '18px', marginBottom: '18px', borderBottom: '1px solid var(--border)', flexWrap: 'wrap', gap: '16px' }}>
             <div>
               <span className="badge" style={{ marginBottom: '6px', background: 'var(--accent-glow)', color: 'var(--accent)', border: '1px solid rgba(79,110,247,0.15)', fontSize: '0.65rem', padding: '3px 8px' }}>
-                Resep & Harga Pokok
+                Resep & HPP
               </span>
               <h2 style={{ fontSize: '1.4rem', fontWeight: 800, color: 'var(--text-primary)', margin: 0 }}>{activeRecipe.menu_name}</h2>
-              <p style={{ color: 'var(--text-secondary)', fontSize: '0.8rem', marginTop: '2px' }}>Kelola komposisi bahan baku dari inventory per porsi</p>
+              <p style={{ color: 'var(--text-secondary)', fontSize: '0.8rem', marginTop: '2px' }}>Atur takaran bahan per porsi.</p>
             </div>
             
             <div style={{ display: 'flex', gap: '12px', flexShrink: 0 }}>
@@ -609,9 +751,7 @@ function RecipesInner({ categoryFilter } = {}) {
                 minWidth: '150px',
                 boxShadow: '0 4px 12px rgba(0,0,0,0.15)'
               }}>
-                <div style={{ width: '32px', height: '32px', borderRadius: 'var(--radius-md)', background: 'var(--accent-glow)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--accent)' }}>
-                  <Coins size={16} />
-                </div>
+
                 <div>
                   <div style={{ fontSize: '0.6rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: 700 }}>HPP (Basic Cost)</div>
                   <div style={{ fontWeight: 800, fontSize: '1.05rem', color: 'var(--text-primary)', marginTop: '1px' }}>{formatIDR(basicCost)}</div>
@@ -638,22 +778,7 @@ function RecipesInner({ categoryFilter } = {}) {
                 minWidth: '150px',
                 boxShadow: '0 4px 12px rgba(0,0,0,0.15)'
               }}>
-                <div style={{ 
-                  width: '32px', height: '32px', borderRadius: 'var(--radius-md)', 
-                  background: foodCostPct < 0.27 
-                    ? 'rgba(81, 207, 102, 0.1)' 
-                    : foodCostPct <= 0.3 
-                      ? 'rgba(252, 196, 25, 0.1)' 
-                      : 'rgba(255, 107, 107, 0.1)', 
-                  display: 'flex', alignItems: 'center', justifyContent: 'center', 
-                  color: foodCostPct < 0.27 
-                    ? 'var(--success)' 
-                    : foodCostPct <= 0.3 
-                      ? 'var(--warning)' 
-                      : 'var(--danger)' 
-                }}>
-                  {foodCostPct < 0.27 ? <CheckCircle size={16} /> : <AlertTriangle size={16} />}
-                </div>
+
                 <div>
                   <div style={{ fontSize: '0.6rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: 700 }}>Food Cost %</div>
                   <div style={{ 
@@ -673,7 +798,7 @@ function RecipesInner({ categoryFilter } = {}) {
           </div>
 
           {/* Selling Price + Category */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', marginBottom: '20px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '20px', marginBottom: '20px' }}>
             <div className="form-group" style={{ marginBottom: 0 }}>
               <label className="form-label" style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Kategori Menu</label>
               <select
@@ -682,12 +807,22 @@ function RecipesInner({ categoryFilter } = {}) {
                 onChange={e => setEditedCategory(e.target.value)}
                 style={{ height: '40px' }}
               >
-                <option value="KOPI">Kopi</option>
-                <option value="NON-KOPI">Non-Kopi</option>
-                <option value="MOCKTAIL">Mocktail</option>
-                <option value="JUICE">Juice</option>
-                <option value="TEA">Tea</option>
-                <option value="BEER">Beer & Alcohol</option>
+                <optgroup label="Menu Bar & Minuman">
+                  <option value="KOPI">Kopi</option>
+                  <option value="NON-KOPI">Non-Kopi</option>
+                  <option value="MOCKTAIL">Mocktail</option>
+                  <option value="JUICE">Juice</option>
+                  <option value="TEA">Tea</option>
+                  <option value="BEER">Beer &amp; Alcohol</option>
+                </optgroup>
+                <optgroup label="Menu Kitchen & Masakan">
+                  <option value="MAIN COURSE">Main Course / Hidangan Utama</option>
+                  <option value="APPETIZER">Appetizer &amp; Snack</option>
+                  <option value="PASTA & NOODLE">Pasta &amp; Noodle</option>
+                  <option value="SOUP & SALAD">Soup &amp; Salad</option>
+                  <option value="DESSERT">Dessert &amp; Pastry</option>
+                  <option value="SAUCE & PREP">Sauce &amp; Bumbu Prep Dapur</option>
+                </optgroup>
               </select>
             </div>
             <div className="form-group" style={{ marginBottom: 0 }}>
@@ -730,7 +865,7 @@ function RecipesInner({ categoryFilter } = {}) {
           {/* Ingredients Header */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
             <h3 style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', letterSpacing: '1px' }}>
-              Komposisi Bahan Baku (Recipe List)
+              Komposisi Bahan Baku
             </h3>
             <button 
               className="btn premium-btn premium-btn-secondary" 
@@ -747,11 +882,11 @@ function RecipesInner({ categoryFilter } = {}) {
               <thead>
                 <tr>
                   <th style={{ width: '28%' }}>Bahan Baku</th>
-                  <th style={{ width: '12%', textAlign: 'right' }}>Qty</th>
+                  <th style={{ width: '12%', textAlign: 'right' }}>Jumlah</th>
                   <th style={{ width: '12%' }}>Satuan</th>
-                  <th style={{ width: '18%' }}>Pack Info</th>
+                  <th style={{ width: '18%' }}>Kemasan</th>
                   <th style={{ width: '15%', textAlign: 'right' }}>Harga/Pack</th>
-                  <th style={{ width: '12%', textAlign: 'right' }}>Amount</th>
+                  <th style={{ width: '12%', textAlign: 'right' }}>Subtotal</th>
                   <th style={{ width: '3%', textAlign: 'center' }}></th>
                 </tr>
               </thead>
@@ -766,22 +901,46 @@ function RecipesInner({ categoryFilter } = {}) {
                   return (
                     <tr key={ing._uid ?? idx} style={unresolved ? { background: 'rgba(224,82,82,0.07)' } : undefined}
                         title={unresolved ? `Bahan "${ing.item_name}" tidak ditemukan di inventory — hapus dari inventory atau periksa nama bahan.` : undefined}>
-                      {/* Item Name with Autocomplete */}
+                      {/* Item Name with Autocomplete + Direct Shortcut to Stock Ledger Debounced Search */}
                       <td style={{ position: 'relative' }}>
-                        <input
-                          type="text"
-                          className="form-control premium-input table-input"
-                          placeholder="Ketik nama bahan..."
-                          value={ing.item_name}
-                          onFocus={() => setOpenDropdown(idx)}
-                          onChange={(e) => {
-                            const updated = [...editedIngredients];
-                            updated[idx] = { ...updated[idx], item_name: e.target.value };
-                            setEditedIngredients(updated);
-                            setOpenDropdown(idx);
-                          }}
-                          onBlur={() => setTimeout(() => setOpenDropdown(null), 250)}
-                        />
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <input
+                            type="text"
+                            className="form-control premium-input table-input"
+                            style={{ flex: 1 }}
+                            placeholder="Ketik nama bahan..."
+                            value={ing.item_name}
+                            onFocus={() => setOpenDropdown(idx)}
+                            onChange={(e) => {
+                              const updated = [...editedIngredients];
+                              updated[idx] = { ...updated[idx], item_name: e.target.value };
+                              setEditedIngredients(updated);
+                              setOpenDropdown(idx);
+                            }}
+                            onBlur={() => setTimeout(() => setOpenDropdown(null), 250)}
+                          />
+                          {ing.item_name && ing.item_name.trim() !== '' && (
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              style={{
+                                padding: '5px 8px',
+                                fontSize: '0.7rem',
+                                fontWeight: 700,
+                                whiteSpace: 'nowrap',
+                                borderRadius: '6px',
+                                color: 'var(--accent)',
+                                borderColor: 'rgba(16, 185, 129, 0.35)',
+                                background: 'rgba(16, 185, 129, 0.08)',
+                                flexShrink: 0
+                              }}
+                              title={`Lihat detail "${ing.item_name}" di Buku Stok (Stock Ledger)`}
+                              onClick={() => navigate(`/dashboard/sistem?tab=stock-ledger&search=${encodeURIComponent(ing.item_name.trim())}`)}
+                            >
+                              Cek Stok ↗
+                            </button>
+                          )}
+                        </div>
                         {openDropdown === idx && (
                           <ul className="search-results-list glass-scrollbar" style={{ 
                             background: 'var(--bg-secondary)', 
@@ -878,7 +1037,7 @@ function RecipesInner({ categoryFilter } = {}) {
                 {editedIngredients.length === 0 && (
                   <tr>
                     <td colSpan="7" style={{ textAlign: 'center', padding: '48px 16px', color: 'var(--text-muted)', fontStyle: 'italic', fontSize: '0.825rem' }}>
-                      Belum ada bahan baku terhubung. Klik "Tambah Bahan" untuk meracik resep.
+                      Belum ada bahan. Klik Tambah Bahan.
                     </td>
                   </tr>
                 )}
@@ -916,19 +1075,19 @@ function RecipesInner({ categoryFilter } = {}) {
                   className="btn premium-btn premium-btn-danger" 
                   style={{ padding: '10px 20px', fontSize: '0.85rem', borderRadius: 'var(--radius-md)', display: 'flex', gap: '8px', background: 'var(--danger-glow)', color: 'var(--danger-text)', border: '1px solid rgba(220, 38, 38, 0.2)' }} 
                   onClick={async () => {
-                    if (window.confirm(`Yakin ingin menghapus resep menu "${activeRecipe.menu_name}"?`)) {
+                    if ((await confirmAction(`Hapus resep "${activeRecipe.menu_name}"?`))) {
                       try {
                         await onDeleteRecipe(activeRecipe.id);
                         setActiveRecipe(null);
-                        if (showToast) showToast('Resep berhasil dihapus.', 'success');
+                        if (showToast) showToast('Resep dihapus.', 'success');
                       } catch (err) {
                         if (showToast) showToast(err.message || 'Gagal menghapus resep', 'error');
-                        else alert('Gagal menghapus resep: ' + err.message);
+                        else window.dispatchEvent(new CustomEvent('barventis:toast', { detail: { message: 'Gagal menghapus resep: ' + err.message, type: 'warning' } }));
                       }
                     }
                   }}
                 >
-                  <Trash2 size={15} /> Hapus Resep
+                  <Trash2 size={15} /> Hapus
                 </button>
               )}
               <button 
@@ -936,7 +1095,7 @@ function RecipesInner({ categoryFilter } = {}) {
                 style={{ padding: '10px 20px', fontSize: '0.85rem', borderRadius: 'var(--radius-md)', display: 'flex', gap: '8px' }} 
                 onClick={handleSaveRecipe}
               >
-                <Save size={15} /> Simpan Resep
+                <Save size={15} /> Simpan
               </button>
             </div>
           </div>
@@ -944,8 +1103,8 @@ function RecipesInner({ categoryFilter } = {}) {
       ) : (
         <div className="glass-card" style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', minHeight: '60vh', border: '1px solid var(--border)' }}>
           <ChefHat size={48} style={{ opacity: 0.2, marginBottom: '16px' }} />
-          <h4 style={{ fontWeight: 700, color: 'var(--text-primary)', fontSize: '0.95rem', marginBottom: '4px' }}>Tidak Ada Resep Terpilih</h4>
-          <p style={{ fontSize: '0.85rem', maxWidth: '240px', textAlign: 'center' }}>Pilih resep dari menu di sebelah kiri atau buat resep baru.</p>
+          <h4 style={{ fontWeight: 700, color: 'var(--text-primary)', fontSize: '0.95rem', marginBottom: '4px' }}>Pilih Resep Menu</h4>
+          <p style={{ fontSize: '0.85rem', maxWidth: '240px', textAlign: 'center' }}>Pilih menu di kiri atau tambah baru.</p>
         </div>
       )}
 
@@ -954,7 +1113,7 @@ function RecipesInner({ categoryFilter } = {}) {
         <div style={{ position: 'fixed', top: 0, right: 0, bottom: 0, left: 0, background: 'rgba(0,0,0,0.4)', backdropFilter: 'blur(4px)', zIndex: 3000, display: 'flex', justifyContent: 'flex-end', animation: 'fadeIn 0.2s ease' }} onClick={() => setShowAddModal(false)}>
           <div style={{ width: '100%', maxWidth: '400px', background: 'var(--bg-primary)', height: '100vh', padding: '32px 24px', overflowY: 'auto', borderLeft: '1px solid var(--border)', boxShadow: '-10px 0 30px rgba(0,0,0,0.1)', animation: 'slideInRight 0.3s ease' }} onClick={e => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
-              <h3 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-primary)', margin: 0 }}>Tambah Resep Baru</h3>
+              <h3 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-primary)', margin: 0 }}>Tambah Resep</h3>
               <button style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: '50%', width: '32px', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: 'var(--text-muted)' }} onClick={() => setShowAddModal(false)}>
                 <X size={16} />
               </button>
@@ -1029,8 +1188,8 @@ function RecipesInner({ categoryFilter } = {}) {
         isOpen={showBulkImport}
         onClose={() => setShowBulkImport(false)}
         type="recipes"
-        title="Bulk Import Resep & Harga Jual"
-        description="Upload data menu, harga jual, dan resep sekaligus dari file Excel."
+        title="Import Resep & Harga"
+        description="Unggah data menu dari Excel."
         onCommit={async (rows) => {
 
           const normalizedRows = rows.map(row => {
@@ -1100,6 +1259,141 @@ function RecipesInner({ categoryFilter } = {}) {
           { key: 'qty_10', label: 'QTY 10', required: false, type: 'number', description: 'Jumlah bahan baku 10', sample: '' }
         ]}
       />
+
+      {showPullBranchModal && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-[var(--bg-secondary)] border border-[var(--border)] rounded-xl w-full max-w-lg overflow-hidden shadow-2xl flex flex-col max-h-[85vh]">
+            <div className="p-5 border-b border-[var(--border)] flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-[var(--text-primary)] m-0">Tarik Menu dari Cabang</h3>
+                <p className="text-xs text-[var(--text-secondary)] m-0 mt-0.5">
+                  Salin menu dan harga ke {activeBranch?.name || 'cabang aktif'}.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPullBranchModal(false)}
+                className="text-[var(--text-muted)] hover:text-[var(--text-primary)] p-1"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmPullRecipes} className="p-5 flex-1 overflow-y-auto space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="form-label block mb-1 text-xs font-semibold">Cabang Sumber</label>
+                  <select
+                    className="form-control w-full text-xs py-2 px-2.5"
+                    value={pullSourceBranchId}
+                    onChange={(e) => {
+                      setPullSourceBranchId(e.target.value);
+                      loadSourceBranchRecipes(e.target.value);
+                    }}
+                  >
+                    {otherBranches.map(b => (
+                      <option key={b.id} value={b.id}>{b.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="form-label block mb-1 text-xs font-semibold">Jika Menu Sudah Ada</label>
+                  <select
+                    className="form-control w-full text-xs py-2 px-2.5"
+                    value={pullConflictMode}
+                    onChange={(e) => setPullConflictMode(e.target.value)}
+                  >
+                    <option value="SKIP">Lewati menu sama</option>
+                    <option value="OVERWRITE">Timpa harga & resep</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-semibold text-[var(--text-primary)]">
+                    Daftar Menu ({pullSelectedIds.length}/{pullSourceRecipes.length})
+                  </span>
+                  {pullSourceRecipes.length > 0 && (
+                    <button
+                      type="button"
+                      className="text-xs font-semibold text-[var(--accent)] bg-transparent border-0 cursor-pointer p-0"
+                      onClick={() => {
+                        if (pullSelectedIds.length === pullSourceRecipes.length) setPullSelectedIds([]);
+                        else setPullSelectedIds(pullSourceRecipes.map(r => r.id));
+                      }}
+                    >
+                      {pullSelectedIds.length === pullSourceRecipes.length ? 'Batal Pilih' : 'Pilih Semua'}
+                    </button>
+                  )}
+                </div>
+
+                {loadingPullRecipes ? (
+                  <div className="py-8 text-center text-xs text-[var(--text-muted)]">Memuat menu cabang...</div>
+                ) : pullSourceRecipes.length === 0 ? (
+                  <div className="py-8 text-center text-xs text-[var(--text-muted)] border border-dashed border-[var(--border)] rounded-lg">
+                    Belum ada resep menu di cabang sumber.
+                  </div>
+                ) : (
+                  <div className="border border-[var(--border)] rounded-lg max-h-[260px] overflow-y-auto divide-y divide-[var(--border)]">
+                    {pullSourceRecipes.map(sr => {
+                      const alreadyExists = recipes.some(
+                        r => String(r.menu_name || '').trim().toLowerCase() === String(sr.menu_name || '').trim().toLowerCase()
+                      );
+                      const checked = pullSelectedIds.includes(sr.id);
+                      return (
+                        <label
+                          key={sr.id}
+                          className="flex items-center justify-between gap-3 px-3 py-2.5 text-xs cursor-pointer hover:bg-[var(--bg-tertiary)]/50"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => {
+                                setPullSelectedIds(prev =>
+                                  prev.includes(sr.id) ? prev.filter(id => id !== sr.id) : [...prev, sr.id]
+                                );
+                              }}
+                            />
+                            <div className="min-w-0">
+                              <div className="font-semibold text-[var(--text-primary)] truncate">{sr.menu_name}</div>
+                              <div className="text-[11px] text-[var(--text-muted)]">
+                                {sr.category || '-'} · {alreadyExists ? 'Sudah ada di cabang ini' : 'Menu baru'}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="font-mono tabular-nums font-bold text-[var(--text-primary)] shrink-0">
+                            {formatIDR(sr.selling_price || 0)}
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-[var(--border)]">
+                <button
+                  type="button"
+                  className="btn btn-secondary text-xs px-3.5 py-2"
+                  onClick={() => setShowPullBranchModal(false)}
+                  disabled={submittingPull}
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary text-xs px-4 py-2"
+                  disabled={submittingPull || pullSelectedIds.length === 0}
+                >
+                  {submittingPull ? 'Menyalin...' : `Salin ${pullSelectedIds.length} Menu`}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
     </div>
   );

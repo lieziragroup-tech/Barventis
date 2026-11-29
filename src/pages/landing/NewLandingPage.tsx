@@ -452,113 +452,102 @@ export default function App() {
               transition={{ duration: 0.4 }}
             >
               
-              {/* Hero Section */}
-              <section className="relative px-6 md:px-12 pt-12 pb-24 overflow-hidden bg-[#FDFBF7]">
-                <div className="absolute top-0 right-0 w-96 h-96 bg-primary-light/40 rounded-full blur-3xl -z-10 translate-x-1/3 -translate-y-1/4"></div>
-                <div className="absolute bottom-0 left-0 w-96 h-96 bg-[#ffddb8]/30 rounded-full blur-3xl -z-10 -translate-x-1/3 translate-y-1/4"></div>
-                
+              {/* Hero Section — Nia v6.0 Anti-AI-Slop Editorial B2B SaaS */}
+              <section className="relative px-6 md:px-12 pt-14 pb-20 bg-[#FAFBFA]">
                 <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
-                  <div className="lg:col-span-7 flex flex-col gap-6 text-left">
-                    <div className="inline-flex items-center self-start gap-1 bg-white border border-[#bcc9c6]/30 px-3.5 py-1.5 rounded-full shadow-sm">
-                      <div className="flex gap-0.5">
-                        {[1,2,3,4,5].map((s) => (
-                          <span key={s} className="material-symbols-outlined text-[14px] text-[#ffb95f]" style={{ fontVariationSettings: "'FILL' 1" }}>star</span>
-                        ))}
-                      </div>
-                      <span className="font-handwriting text-lg text-[#515f74] rotate-[-1deg] ml-1">
-                        Dipercaya 200+ Pemilik Kafe & Restoran di Indonesia
+                  <div className="lg:col-span-6 flex flex-col gap-6 text-left">
+                    <div className="inline-flex items-center self-start gap-2 bg-white border border-slate-200 px-3.5 py-1.5 rounded-full">
+                      <span className="w-2 h-2 rounded-full bg-emerald-600"></span>
+                      <span className="text-xs font-semibold text-slate-700 tracking-wide">
+                        Platform Operasional &amp; Kontrol HPP F&amp;B Multi-Cabang
                       </span>
                     </div>
 
-                    <h1 className="font-serif text-4xl md:text-4xl lg:text-5xl font-black text-[#191C1E] leading-tight tracking-tight">
-                      Kembalikan <span className="text-primary italic font-semibold underline decoration-accent decoration-wavy decoration-3">Waktu & Ketenangan</span> Anda dalam Mengelola Restoran.
+                    <h1 className="font-serif text-4xl md:text-5xl font-black text-[#111618] leading-[1.12] tracking-tight">
+                      Kontrol HPP, Stok Harian, dan Pembelian Restoran dalam Satu Sistem.
                     </h1>
-                    
-                    <p className="text-base md:text-lg text-[#515f74] leading-relaxed max-w-xl">
-                      Barventis membantu Anda mengontrol HPP secara otomatis, meminimalkan sisa bahan baku (waste), dan mengidentifikasi kebocoran stok instan secara real-time. Fokuslah pada pelayanan pelanggan, biar kami yang menghitung angkanya.
+
+                    <p className="text-base md:text-lg text-slate-600 leading-relaxed max-w-xl">
+                      Barventis menyatukan pencatatan stok harian, 7 tahapan Purchase Order, mutasi Gudang Central, olah bahan, hingga Berita Acara PDF tanpa spreadsheet terpisah.
                     </p>
 
-                    <div className="flex flex-col sm:flex-row gap-4 mt-4">
-                      <button 
+                    <div className="flex flex-col sm:flex-row gap-3 mt-2">
+                      <button
                         onClick={() => setActiveTab("playground")}
-                        className="bg-primary hover:bg-primary-hover text-white h-14 px-8 rounded-full font-bold text-base shadow-xl shadow-primary/20 flex items-center justify-center gap-2 active:scale-[0.98] transition-transform cursor-pointer"
+                        className="bg-primary hover:bg-primary-hover text-white h-12 px-7 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
                       >
-                        Buka AI Costing Simulator
+                        Buka Simulator HPP Interaktif
                       </button>
-                      <button 
+                      <button
                         onClick={() => {
                           const el = document.getElementById("features");
                           if (el) el.scrollIntoView({ behavior: "smooth" });
                         }}
-                        className="bg-transparent text-primary hover:bg-primary-light/30 border border-primary/20 h-14 px-8 rounded-full font-bold text-base flex items-center justify-center gap-1 active:scale-[0.98] transition-all"
+                        className="bg-white text-slate-800 hover:bg-slate-50 border border-slate-300 h-12 px-7 rounded-xl font-semibold text-sm flex items-center justify-center gap-1 transition-colors cursor-pointer"
                       >
-                        Pelajari Fitur Kami
+                        Lihat Arsitektur Fitur
                       </button>
                     </div>
 
-                    <div className="flex items-center gap-6 mt-6 pt-6 border-t border-[#bcc9c6]/20">
-                      <div className="flex -space-x-3">
-                        <img className="w-10 h-10 rounded-full border-2 border-white object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBLIvcEmjDduXvLFoJsMxAhGkxvsoWqzO69UZk1RoMt-8Qf2dRalDSP75aUWajt40udk6zpW4wRsOse-Rx861bdbrsVHEw9688GvKNiQbqpaYvNsbQQCHez6ntdGA4N8m7e0nXy0TsmpgoF2z8Gvltq2IQWcDPxXkJnmt_atgkxX2x-2DJoEycGdfLD7_8K5PKZ_k43rAynaVMqUjBsgzVG5Wd3_RcnGV3RnBVKNwbmZS7vdHznF3cSJw" alt="Rina" referrerPolicy="no-referrer" />
-                        <img className="w-10 h-10 rounded-full border-2 border-white object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAy_kpGIGkSNRKypx2RFd2BBrurRSxpvzr2YUDKMDCQFfpjILkK5Zh-ffFLM3IuZ2kC_YbR0UgLLtrg_vWcs2W_75bL0JYVuSF5pZCeHCRpDckashsGptJBKzos451qer-pcWTtGr1hINO0C8OP0Mh4d3FZPSXpmFXL31Dzz7HAwJjP2BZmE7zE_RXn7NitF4MRGmOP1mIZEmNKxETi-4opSoTX1o7bprNjVB8ait9USz2LcgkVASV_9Q" alt="Budi" referrerPolicy="no-referrer" />
-                        <div className="w-10 h-10 rounded-full border-2 border-white bg-accent text-primary font-bold text-xs flex items-center justify-center">
-                          +200
-                        </div>
-                      </div>
-                      <p className="text-xs text-[#515f74] font-medium leading-normal">
-                        Rina (Kopi Kebon), Budi (Resto Sedap Malam) <br />
-                        dan ratusan pengusaha F&B Indonesia lainnya telah bergabung.
+                    <div className="mt-4 pt-5 border-t border-slate-200">
+                      <p className="text-xs text-slate-600 font-medium leading-relaxed">
+                        Pemisahan akses operasional ketat untuk <strong className="text-slate-900">Owner</strong>, <strong className="text-slate-900">Purchasing</strong>, <strong className="text-slate-900">Gudang Central</strong>, <strong className="text-slate-900">Head Bar</strong>, dan <strong className="text-slate-900">Barista</strong>.
                       </p>
                     </div>
                   </div>
 
-                  {/* Collage-style Hero Image Section */}
-                  <div className="lg:col-span-5 relative mt-8 lg:mt-0">
-                    <div className="relative max-w-sm mx-auto">
-                      <div className="relative z-10 organic-shape-1 overflow-hidden shadow-2xl border-4 border-white transform rotate-2 transition-transform hover:rotate-0 duration-500">
-                        <img 
-                          className="w-full h-auto object-cover aspect-[4/5]" 
-                          src="https://lh3.googleusercontent.com/aida-public/AB6AXuABtykWVJEIUKga4mgjvh_DEMKIMneSPgCxpuj1SeZfjfirLf_fbnP9144g2io_yHn1E9-NZZ4QISUbv6bM2UVXgyC0VuEprpHrs35rirbXzD6qw9DewinVlsaBp_8fXPThM0tMaN1EREVote707hN6MxKAHY1iUV9CC_bPEDWsBrY18W5anxj9Js-VWpC0eCsGw6BFTbnkGmUauqzXRINGChO5MtBNe4LkZGCFp5lMMDKgDDJkrhjb5A" 
-                          alt="Restoran Dashboard Barventis" 
-                          referrerPolicy="no-referrer" 
-                        />
-                      </div>
-                      {/* Floating graphical cards — positioned against the
-                          actual image box (not the wider outer grid column)
-                          so they stay visually attached to the image on mobile */}
-                      <div className="absolute top-10 left-0 md:-left-6 glass-card p-4 rounded-2xl shadow-xl z-20 flex flex-col gap-0.5 transform -rotate-3 border border-[#bcc9c6]/30 max-w-[45%]">
-                        <span className="text-[10px] text-[#515f74] uppercase tracking-wider font-bold">Kebocoran Bahan</span>
-                        <span className="text-sm font-bold text-emerald-700">-37% Less Waste</span>
+                  {/* Self-Contained Crisp Operational Preview (Zero Broken External Images, Zero Blobs) */}
+                  <div className="lg:col-span-6">
+                    <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
+                      <div className="flex items-center justify-between pb-4 mb-5 border-b border-slate-100">
+                        <div>
+                          <div className="text-xs font-semibold text-emerald-700">Pratinjau Alur Operasional</div>
+                          <div className="text-base font-bold text-slate-900 mt-0.5">Siklus Kontrol Stok &amp; HPP Harian</div>
+                        </div>
+                        <span className="text-xs font-mono text-slate-500 bg-slate-50 border border-slate-200 px-2.5 py-1 rounded-md">v6.0 Ready</span>
                       </div>
 
-                      <div className="absolute bottom-8 right-0 md:-right-4 glass-card p-4 rounded-2xl shadow-xl z-20 flex flex-col gap-0.5 transform rotate-3 border border-[#bcc9c6]/30 max-w-[45%]">
-                        <span className="text-[10px] text-[#515f74] uppercase tracking-wider font-bold">Rekomendasi AI</span>
-                        <span className="text-sm font-bold text-primary">Saran HPP Akurat</span>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                        <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-200/80">
+                          <div className="text-xs font-semibold text-slate-500">01 · Pengadaan</div>
+                          <div className="text-sm font-bold text-slate-900 mt-1">7 Tahapan PO Terlacak</div>
+                          <p className="text-xs text-slate-600 mt-1 leading-relaxed">Requested hingga Completed dengan validasi supplier dan faktur otomatis.</p>
+                        </div>
+                        <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-200/80">
+                          <div className="text-xs font-semibold text-slate-500">02 · Distribusi</div>
+                          <div className="text-sm font-bold text-slate-900 mt-1">Mutasi Central Rp 0</div>
+                          <p className="text-xs text-slate-600 mt-1 leading-relaxed">Gudang Central fokus pada kuantitas fisik tanpa eksposur harga modal.</p>
+                        </div>
+                        <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-200/80">
+                          <div className="text-xs font-semibold text-slate-500">03 · Produksi Bar</div>
+                          <div className="text-sm font-bold text-slate-900 mt-1">Olah Bahan Multi-Output</div>
+                          <p className="text-xs text-slate-600 mt-1 leading-relaxed">Catat bahan baku terpecah, satuan fleksibel, dan opsi 0-waste.</p>
+                        </div>
+                        <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-200/80">
+                          <div className="text-xs font-semibold text-slate-500">04 · Akuntabilitas</div>
+                          <div className="text-sm font-bold text-slate-900 mt-1">Stok Harian &amp; Berita Acara</div>
+                          <p className="text-xs text-slate-600 mt-1 leading-relaxed">Rekonsiliasi EOD, opname gelas/alat bar, dan ekspor PDF siap tanda tangan.</p>
+                        </div>
                       </div>
-
-                      {/* Background blob decorations */}
-                      <div className="absolute -top-6 -right-6 w-32 h-32 bg-accent/40 rounded-full opacity-60 blur-md -z-10"></div>
-                      <div className="absolute -bottom-6 -left-6 w-32 h-32 bg-primary/20 rounded-full opacity-60 blur-md -z-10"></div>
                     </div>
                   </div>
                 </div>
               </section>
 
-              {/* Dynamic Stats Banner */}
-              <section className="bg-[#FAFAF8] py-10 border-y border-[#bcc9c6]/20 relative">
-                <div className="max-w-7xl mx-auto px-6 md:px-12 flex flex-wrap justify-center gap-8 md:gap-16">
-                  <div className="flex flex-col items-center text-center">
-                    <span className="text-3xl md:text-4xl font-serif font-black text-primary">Rp 2.4 Miliar+</span>
-                    <span className="text-xs md:text-sm text-[#515f74] font-medium mt-1">Stok Bahan Baku Terlacak Aman</span>
+              {/* Factual Product Capabilities Strip (Zero Fabricated Claims) */}
+              <section className="bg-white py-10 border-y border-slate-200">
+                <div className="max-w-7xl mx-auto px-6 md:px-12 grid grid-cols-1 md:grid-cols-3 gap-8 text-center md:text-left">
+                  <div className="flex flex-col gap-1">
+                    <span className="text-2xl md:text-3xl font-serif font-black text-primary">7 Tahapan PO</span>
+                    <span className="text-xs md:text-sm text-slate-600 font-medium">Alur pengadaan terlacak dari permintaan cabang hingga terima barang</span>
                   </div>
-                  <div className="w-px bg-[#bcc9c6]/30 self-stretch hidden md:block"></div>
-                  <div className="flex flex-col items-center text-center">
-                    <span className="text-3xl md:text-4xl font-serif font-black text-tertiary">37.2%</span>
-                    <span className="text-xs md:text-sm text-[#515f74] font-medium mt-1">Rata-rata Penurunan Sisa Bahan Baku</span>
+                  <div className="flex flex-col gap-1 md:border-l md:border-slate-200 md:pl-8">
+                    <span className="text-2xl md:text-3xl font-serif font-black text-slate-900">5 Peran Terpisah</span>
+                    <span className="text-xs md:text-sm text-slate-600 font-medium">Batasan harga modal otomatis untuk Gudang Central dan Barista</span>
                   </div>
-                  <div className="w-px bg-[#bcc9c6]/30 self-stretch hidden md:block"></div>
-                  <div className="flex flex-col items-center text-center">
-                    <span className="text-3xl md:text-4xl font-serif font-black text-emerald-600">A+ Profit Score</span>
-                    <span className="text-xs md:text-sm text-[#515f74] font-medium mt-1">Kategori Kesehatan Keuangan Kafe</span>
+                  <div className="flex flex-col gap-1 md:border-l md:border-slate-200 md:pl-8">
+                    <span className="text-2xl md:text-3xl font-serif font-black text-emerald-700">Multi-Cabang</span>
+                    <span className="text-xs md:text-sm text-slate-600 font-medium">Isolasi data per tenant dan cabang dengan kontrol HPP real-time</span>
                   </div>
                 </div>
               </section>
@@ -636,7 +625,7 @@ export default function App() {
 
               {/* Before vs After Section */}
               <section className="bg-[#2A3130] text-[#eff1f3] py-24 px-6 md:px-12 relative overflow-hidden">
-                <div className="absolute top-0 right-0 w-80 h-80 bg-primary/20 rounded-full blur-3xl -z-10 translate-x-1/2"></div>
+                
                 
                 <div className="max-w-4xl mx-auto flex flex-col gap-12">
                   <div className="text-center">
@@ -726,65 +715,34 @@ export default function App() {
                       </div>
                     </div>
 
-                      <div className="lg:col-span-7 relative flex items-center justify-center mt-8 lg:mt-0">
-                        <div className="organic-shape-2 overflow-hidden shadow-2xl border-4 border-white/80 relative z-10 w-full max-w-lg mx-auto">
-                        <img 
-                          className="w-full h-80 object-cover object-center" 
-                          src="https://lh3.googleusercontent.com/aida-public/AB6AXuCFYwG3HIDJOSiE04Q5iJbKB3zRCXDoIVrOsxCw_8rtE_TImqhiQmtpeeaZURaVJrYye5apj3dkwll9_D0BaqosjF8V8dGZNjhLXlPVRxZ6rSawG0GkwU0plH1YXtJfM6u1Oe0Ue7DDZ3wg2M72eBaR0qcl90jO83bHzd8ASiQTFn-gGrtYLMTzSwIuRYNPUysmZ9IwDoFpq1pUC_Kdsl7DBIj2xhWHs3ako00H9GEztd597QxwVZRlZQ" 
-                          alt="Komunitas Dapur Restoran" 
-                          referrerPolicy="no-referrer" 
-                        />
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/40 to-transparent"></div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </section>
-
-              {/* Chat-Style Testimonials */}
-              <section className="px-6 md:px-12 py-24 bg-white border-t border-[#bcc9c6]/20">
-                <div className="max-w-4xl mx-auto">
-                  <div className="text-center flex flex-col gap-3 mb-16">
-                    <span className="font-handwriting text-2xl text-primary font-bold">Kata Sahabat Barventis</span>
-                    <h2 className="font-serif text-3xl md:text-4xl font-black tracking-tight text-[#191C1E]">
-                      Cerita Asli dari Balik Meja Bar &amp; Kasir
-                    </h2>
-                  </div>
-
-                  <div className="flex flex-col gap-10">
-                    {/* Testimonial 1 */}
-                    <div className="flex flex-col items-start gap-2 max-w-xl pr-6">
-                      <div className="flex items-end gap-3">
-                        <div className="w-12 h-12 rounded-full overflow-hidden shrink-0 border-2 border-primary/20 shadow-md">
-                          <img className="w-full h-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBLIvcEmjDduXvLFoJsMxAhGkxvsoWqzO69UZk1RoMt-8Qf2dRalDSP75aUWajt40udk6zpW4wRsOse-Rx861bdbrsVHEw9688GvKNiQbqpaYvNsbQQCHez6ntdGA4N8m7e0nXy0TsmpgoF2z8Gvltq2IQWcDPxXkJnmt_atgkxX2x-2DJoEycGdfLD7_8K5PKZ_k43rAynaVMqUjBsgzVG5Wd3_RcnGV3RnBVKNwbmZS7vdHznF3cSJw" alt="Rina Sari" referrerPolicy="no-referrer" />
-                        </div>
-                        <div className="bg-[#FAFAF8] p-5 rounded-2xl rounded-bl-none shadow-sm border border-[#bcc9c6]/20 text-sm md:text-base text-[#191C1E] relative">
-                          <p className="italic leading-relaxed">
-                            "Sumpah, sejak pakai Barventis, waste bahan baku susu dan sirup di kafe saya turun drastis. Dulu cuma tebak-tebak buah manggis pas stok opname, sekarang tidurnya tenang banget karena semua kecatat presisi datanya."
-                          </p>
+                      <div className="lg:col-span-7 flex items-center justify-center mt-8 lg:mt-0">
+                        <div className="w-full max-w-lg bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
+                          <div className="text-xs font-semibold text-emerald-700">Transparansi Tanpa Kebocoran Harga</div>
+                          <div className="text-lg font-bold text-slate-900 mt-1">Alur Terpisah untuk Setiap Bagian Tim</div>
+                          <div className="mt-5 flex flex-col gap-3">
+                            <div className="flex items-start justify-between gap-4 pb-3 border-b border-slate-100">
+                              <span className="text-xs font-bold text-slate-900 w-28 shrink-0">Owner</span>
+                              <span className="text-xs text-slate-600 flex-1">Akses penuh HPP, margin resep, audit log, valuasi stok, dan persetujuan lintas cabang.</span>
+                            </div>
+                            <div className="flex items-start justify-between gap-4 pb-3 border-b border-slate-100">
+                              <span className="text-xs font-bold text-slate-900 w-28 shrink-0">Purchasing</span>
+                              <span className="text-xs text-slate-600 flex-1">Kelola 7 tahapan PO, validasi harga supplier, impor faktur Excel, dan pembayaran.</span>
+                            </div>
+                            <div className="flex items-start justify-between gap-4 pb-3 border-b border-slate-100">
+                              <span className="text-xs font-bold text-slate-900 w-28 shrink-0">Gudang Central</span>
+                              <span className="text-xs text-slate-600 flex-1">Terima stok pusat dan distribusi mutasi cabang berbasis kuantitas (Rp 0 / tanpa harga modal).</span>
+                            </div>
+                            <div className="flex items-start justify-between gap-4 pb-3 border-b border-slate-100">
+                              <span className="text-xs font-bold text-slate-900 w-28 shrink-0">Head Bar</span>
+                              <span className="text-xs text-slate-600 flex-1">Kontrol stok harian cabang, verifikasi olah bahan, dan cetak Berita Acara PDF.</span>
+                            </div>
+                            <div className="flex items-start justify-between gap-4">
+                              <span className="text-xs font-bold text-slate-900 w-28 shrink-0">Barista</span>
+                              <span className="text-xs text-slate-600 flex-1">Input stok harian EOD, olah bahan, dan opname gelas/alat bar tanpa melihat data harga.</span>
+                            </div>
+                          </div>
                         </div>
                       </div>
-                      <div className="ml-15 pl-1 text-xs text-[#515f74] font-bold">
-                        Rina Sari <span className="font-normal text-gray-400">• Owner Kopi Kebon, Bandung</span>
-                      </div>
-                    </div>
-
-                    {/* Testimonial 2 */}
-                    <div className="flex flex-col items-end gap-2 max-w-xl ml-auto pl-6">
-                      <div className="flex items-end gap-3 flex-row-reverse">
-                        <div className="w-12 h-12 rounded-full overflow-hidden shrink-0 border-2 border-primary/20 shadow-md">
-                          <img className="w-full h-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAy_kpGIGkSNRKypx2RFd2BBrurRSxpvzr2YUDKMDCQFfpjILkK5Zh-ffFLM3IuZ2kC_YbR0UgLLtrg_vWcs2W_75bL0JYVuSF5pZCeHCRpDckashsGptJBKzos451qer-pcWTtGr1hINO0C8OP0Mh4d3FZPSXpmFXL31Dzz7HAwJjP2BZmE7zE_RXn7NitF4MRGmOP1mIZEmNKxETi-4opSoTX1o7bprNjVB8ait9USz2LcgkVASV_9Q" alt="Budi" referrerPolicy="no-referrer" />
-                        </div>
-                        <div className="bg-primary/5 p-5 rounded-2xl rounded-br-none shadow-sm border border-primary/10 text-sm md:text-base text-[#191C1E] relative">
-                          <p className="italic leading-relaxed">
-                            "Integrasi ke POS-nya luar biasa mulus. Stok resep terpotong rapi otomatis seiring struk keluar. Stok opname mingguan yang biasanya bikin pusing berjam-jam, sekarang sambil ngopi 10 menit beres. Terima kasih banyak Barventis!"
-                          </p>
-                        </div>
-                      </div>
-                      <div className="mr-15 pr-1 text-xs text-[#515f74] font-bold">
-                        Budi Harsono <span className="font-normal text-gray-400">• Owner Resto Sedap Malam, Surabaya</span>
-                      </div>
-                    </div>
                   </div>
                 </div>
               </section>
@@ -793,7 +751,7 @@ export default function App() {
               <section id="roi-calc" className="px-6 md:px-12 py-24 bg-[#FDFBF7]">
                 <div className="max-w-4xl mx-auto">
                   <div className="bg-white p-8 md:p-12 rounded-[2.5rem] shadow-xl border border-[#bcc9c6]/30 flex flex-col gap-8 relative overflow-hidden">
-                    <div className="absolute top-0 right-0 w-48 h-48 bg-primary-light/40 rounded-full blur-3xl -z-10 translate-x-1/2 -translate-y-1/2"></div>
+                    
                     
                     <div className="text-center">
                       <span className="font-handwriting text-2xl text-tertiary font-bold">Mari Berhitung Sejenak</span>
@@ -1208,7 +1166,7 @@ export default function App() {
                       </div>
                       <button
                         onClick={saveRecipeToCollection}
-                        className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1 cursor-pointer shadow-sm ${saveSuccess ? "bg-emerald-600 text-white animate-pulse" : "bg-primary/10 hover:bg-primary/15 text-primary"}`}
+                        className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1 cursor-pointer shadow-sm ${saveSuccess ? "bg-emerald-600 text-white" : "bg-primary/10 hover:bg-primary/15 text-primary"}`}
                       >
                         <span className="material-symbols-outlined text-[15px]">
                           {saveSuccess ? "check_circle" : "bookmark_add"}
@@ -1570,7 +1528,7 @@ export default function App() {
                         </>
                       ) : (
                         <>
-                          <Sparkles className="w-4.5 h-4.5 text-accent animate-pulse" />
+                          <Sparkles className="w-4.5 h-4.5 text-accent" />
                           <span>Konsultasikan Resep dengan AI</span>
                         </>
                       )}

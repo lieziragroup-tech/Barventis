@@ -1,7 +1,7 @@
 /* Custom classes for the beautiful glass effects and organic shape transformations */
 .glass-card {
   background: rgba(255, 253, 250, 0.85);
-  backdrop-filter: blur(12px);
+  backdrop-filter: none;
   border: 1px solid rgba(109, 122, 119, 0.12);
 }
 

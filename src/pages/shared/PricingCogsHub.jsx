@@ -1,15 +1,16 @@
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
 import React, { Suspense } from 'react';
 import { Tag, Utensils, BarChart3 } from 'lucide-react';
 import TabContainer from '../../components/shared/TabContainer';
 
-const MenuPricing = React.lazy(() => import('./MenuPricing'));
-const Recipes = React.lazy(() => import('./Recipes'));
-const MenuEngineering = React.lazy(() => import('./MenuEngineering'));
+const MenuPricing = lazyWithRetry(() => import('./MenuPricing'));
+const Recipes = lazyWithRetry(() => import('./Recipes'));
+const MenuEngineering = lazyWithRetry(() => import('./MenuEngineering'));
 
 const TABS = [
-  { key: 'pricing', label: 'Menu Pricing & Simulasi Margin', icon: Tag },
-  { key: 'cogs-all', label: 'COGS All Beverage (Semua Resep & Bir)', icon: Utensils },
-  { key: 'engineering', label: 'Menu Engineering Matrix', icon: BarChart3 },
+  { key: 'pricing', label: 'Simulasi Harga', icon: Tag },
+  { key: 'cogs-all', label: 'Resep & HPP', icon: Utensils },
+  { key: 'engineering', label: 'Performa Menu', icon: BarChart3 },
 ];
 
 const Loading = () => (

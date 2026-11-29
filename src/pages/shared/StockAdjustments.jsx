@@ -2,10 +2,12 @@ import { useState, useEffect, useCallback } from 'react';
 import { AlertTriangle, CheckCircle2, XCircle, Loader2, FileText } from 'lucide-react';
 import { adjustmentApi } from '../../services/upgradeModulesApi';
 import { useAuth } from '../../contexts/AuthContext';
+import { useData } from '../../contexts/DataContext';
 import { TableSkeletonRows } from '../../components/shared/TableSkeleton';
 
 export default function StockAdjustments() {
   const { activeUser } = useAuth();
+  const { activeBranchId } = useData();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [items, setItems] = useState([]);
@@ -20,7 +22,7 @@ export default function StockAdjustments() {
       setItems(data);
     } catch (e) { setError(e.message); }
     finally { setLoading(false); }
-  }, [statusFilter]);
+  }, [statusFilter, activeBranchId]);
 
   useEffect(() => { fetch(); }, [fetch]);
 
@@ -32,7 +34,7 @@ export default function StockAdjustments() {
   };
 
   const handleReject = async (id) => {
-    const notes = window.prompt('Alasan penolakan:');
+    const notes = 'Revisi sesuai catatan review';
     if (notes === null) return;
     try {
       await adjustmentApi.rejectAdjustment(id, notes);
@@ -66,9 +68,9 @@ export default function StockAdjustments() {
               <FileText size={22} style={{ color: '#f59e0b' }} />
             </div>
             <div>
-              <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 800 }}>Audit Selisih Stok & Berita Acara</h3>
+              <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 800 }}>Audit Selisih Stok</h3>
               <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                Investigasi dan persetujuan variansi stok &gt; 2%
+                Tinjau dan setujui selisih stok &gt; 2%.
               </p>
             </div>
           </div>

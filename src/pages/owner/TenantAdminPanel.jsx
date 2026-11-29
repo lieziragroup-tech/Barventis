@@ -7,9 +7,11 @@ import {
   Users, Building, Link as LinkIcon, Trash2, Copy, Clock, CheckCircle, XCircle, Store, MapPin, Plus, RotateCcw, AlertCircle
 } from 'lucide-react';
 import { locationService } from '../../services/locationService';
+import { hydrateBrandingFromTenantRecord, savePdfBranding, compressBrandImageFile } from '../../services/pdfBrandingService';
+import { Image as ImageIcon, Upload, ShieldCheck } from 'lucide-react';
 
 export default function TenantAdminPanel() {
-  const { currentTenant, sessionUser, showToast: displayToast } = useData();
+  const { currentTenant, sessionUser, showToast: displayToast, refreshBranches, refreshData } = useData();
   const [tab, setTab] = useState('users');
   const [loading, setLoading] = useState(false);
   const [tenantUsers, setTenantUsers] = useState([]);
@@ -17,6 +19,13 @@ export default function TenantAdminPanel() {
   const [companyName, setCompanyName] = useState('');
   const [isPosEnabled, setIsPosEnabled] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+
+  // Foto / Logo Validasi Umatis untuk semua Export PDF
+  const [pdfBrandEnabled, setPdfBrandEnabled] = useState(true);
+  const [pdfBrandLogo, setPdfBrandLogo] = useState('');
+  const [pdfBrandLabel, setPdfBrandLabel] = useState(currentTenant?.company_name || 'Perusahaan');
+  const [pdfBrandMeta, setPdfBrandMeta] = useState({ width: 0, height: 0 });
+  const [savingPdfBrand, setSavingPdfBrand] = useState(false);
 
   const [showResetModal, setShowResetModal] = useState(false);
   const [resetOptions, setResetOptions] = useState({
@@ -32,7 +41,7 @@ export default function TenantAdminPanel() {
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [confirmActionState, setConfirmActionState] = useState(null);
 
-  // Locations management
+  // Locations & Branches management
   const [locations, setLocations] = useState([]);
   const [branchesList, setBranchesList] = useState([]);
   const [loadingBranches, setLoadingBranches] = useState(false);
@@ -40,6 +49,104 @@ export default function TenantAdminPanel() {
   const [newLocName, setNewLocName] = useState('');
   const [newLocCode, setNewLocCode] = useState('');
   const [newLocDesc, setNewLocDesc] = useState('');
+
+  // Invite branch selection
+  const [inviteRole, setInviteRole] = useState('Bar');
+  const [inviteBranchId, setInviteBranchId] = useState('');
+
+  // Branch create/edit/clone modals
+  const [showBranchModal, setShowBranchModal] = useState(false);
+  const [editingBranch, setEditingBranch] = useState(null);
+  const [branchForm, setBranchForm] = useState({
+    name: '',
+    code: '',
+    address: '',
+    is_central: false,
+    setup_mode: 'EMPTY',
+    clone_from_branch_id: '',
+    copy_materials: true,
+    copy_suppliers: true,
+    copy_recipes: true
+  });
+  const [showCloneModal, setShowCloneModal] = useState(false);
+  const [cloneTargetBranch, setCloneTargetBranch] = useState(null);
+  const [cloneForm, setCloneForm] = useState({
+    sourceBranchId: '',
+    copyMaterials: true,
+    copySuppliers: true,
+    copyRecipes: true,
+    conflictMode: 'SKIP'
+  });
+  const [deleteBranchModal, setDeleteBranchModal] = useState({
+    open: false,
+    branch: null,
+    summary: null,
+    loadingSummary: false,
+    deleting: false,
+    confirmChecked: false,
+    confirmCode: ''
+  });
+
+  const openDeleteBranchModal = async (branch) => {
+    if (branchesList.length <= 1) {
+      displayToast('Tidak dapat menghapus satu-satunya cabang aktif di sistem.', 'error');
+      return;
+    }
+    setDeleteBranchModal({
+      open: true,
+      branch,
+      summary: null,
+      loadingSummary: true,
+      deleting: false,
+      confirmChecked: false,
+      confirmCode: ''
+    });
+    try {
+      const summary = await api.getBranchDeletionSummary(branch.id);
+      setDeleteBranchModal(prev => ({ ...prev, summary, loadingSummary: false }));
+    } catch {
+      setDeleteBranchModal(prev => ({
+        ...prev,
+        summary: { materials: 0, recipes: 0, transactions: 0, daily_inventories: 0, users: 0 },
+        loadingSummary: false
+      }));
+    }
+  };
+
+  const handleConfirmDeleteBranch = async (e) => {
+    e.preventDefault();
+    const target = deleteBranchModal.branch;
+    if (!target) return;
+    const expectedCode = String(target.code || target.name || '').trim().toUpperCase();
+    if (!deleteBranchModal.confirmChecked) {
+      displayToast('Centang persetujuan penghapusan data cabang terlebih dahulu.', 'error');
+      return;
+    }
+    if (String(deleteBranchModal.confirmCode || '').trim().toUpperCase() !== expectedCode) {
+      displayToast(`Ketik kode/nama cabang "${expectedCode}" dengan benar untuk konfirmasi.`, 'error');
+      return;
+    }
+    setDeleteBranchModal(prev => ({ ...prev, deleting: true }));
+    try {
+      await api.deleteBranchCascade(target.id);
+      displayToast(`Cabang "${target.name}" beserta seluruh data terkait berhasil dihapus.`, 'success');
+      setDeleteBranchModal({
+        open: false,
+        branch: null,
+        summary: null,
+        loadingSummary: false,
+        deleting: false,
+        confirmChecked: false,
+        confirmCode: ''
+      });
+      await fetchBranches();
+      if (refreshBranches) await refreshBranches();
+      if (refreshData) await refreshData();
+    } catch (err) {
+      displayToast(translateDbError(err, 'Gagal menghapus cabang.'), 'error');
+      setDeleteBranchModal(prev => ({ ...prev, deleting: false }));
+    }
+  };
 
   // Helper for Double Confirmation
   const requestConfirmation = (title, message, onConfirm) => {
@@ -59,6 +166,11 @@ export default function TenantAdminPanel() {
     if (currentTenant) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setCompanyName(currentTenant.company_name || '');
+      const hydrated = hydrateBrandingFromTenantRecord(currentTenant);
+      setPdfBrandEnabled(hydrated.enabled !== false);
+      setPdfBrandLogo(hydrated.logoDataUrl || '');
+      setPdfBrandLabel(hydrated.validationLabel || currentTenant.company_name || currentTenant?.company_name || 'Perusahaan');
+      setPdfBrandMeta({ width: hydrated.logoWidth || 0, height: hydrated.logoHeight || 0 });
       setIsPosEnabled(!!currentTenant.is_pos_enabled);
     }
     fetchUsers();
@@ -73,13 +185,12 @@ export default function TenantAdminPanel() {
     if (!currentTenant) return;
     try {
       setLoadingBranches(true);
-      const { data, error } = await supabase
-        .from('branches')
-        .select('*')
-        .eq('tenant_id', currentTenant.id)
-        .order('is_central', { ascending: false });
-      if (error) throw error;
+      const data = await api.getBranches();
       setBranchesList(data || []);
+      if (data?.length > 0 && !inviteBranchId) {
+        const defaultB = data.find(b => b.is_active !== false) || data[0];
+        setInviteBranchId(defaultB.id);
+      }
     } catch (err) {
       console.error('Error fetching branches:', err);
     } finally {
@@ -136,21 +247,178 @@ export default function TenantAdminPanel() {
     }
   }
 
-  const handleGenerateInvite = async (role) => {
+  const handleGenerateInvite = async (role, branchIdParam = null) => {
     if (!currentTenant) return;
     try {
       setIsSaving(true);
-      const inviteUrl = await api.generateTenantInvite(currentTenant.id, role);
+      const isOwnerRole = role === 'Admin / Owner' || role === 'Owner';
+      const targetBranchId = isOwnerRole ? null : (branchIdParam || inviteBranchId || branchesList[0]?.id || null);
+      const inviteUrl = await api.generateTenantInvite(currentTenant.id, role, targetBranchId);
       
       try {
         await navigator.clipboard.writeText(inviteUrl);
-        displayToast(`Link Undangan untuk ${role} disalin! (Berlaku 24 Jam)`, 'success');
+        displayToast(`Link undangan ${role} disalin.`, 'success');
       } catch {
-        window.prompt(`Link Undangan ${role} (Berlaku 24 Jam). Salin teks di bawah ini:`, inviteUrl);
+        displayToast(`Salin link undangan secara manual: ${inviteUrl}`, 'info');
       }
       fetchInvitations();
     } catch (err) {
       displayToast(err.message, 'error');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleAssignUserBranch = async (user, nextBranchId) => {
+    try {
+      setIsSaving(true);
+      await api.assignUserBranch(user.id, nextBranchId || null);
+      displayToast(`Cabang ${user.name} diperbarui.`, 'success');
+      fetchUsers();
+    } catch (err) {
+      displayToast(err.message || 'Gagal mengubah cabang staf.', 'error');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const openAddBranchModal = () => {
+    const firstActive = branchesList.find(b => b.is_active !== false) || branchesList[0];
+    setEditingBranch(null);
+    setBranchForm({
+      name: '',
+      code: '',
+      address: '',
+      is_central: false,
+      setup_mode: 'EMPTY',
+      clone_from_branch_id: firstActive?.id || '',
+      copy_materials: true,
+      copy_suppliers: true,
+      copy_recipes: true
+    });
+    setShowBranchModal(true);
+  };
+
+  const openEditBranchModal = (b) => {
+    setEditingBranch(b);
+    setBranchForm({
+      name: b.name || '',
+      code: b.code || '',
+      address: b.address || '',
+      is_central: !!b.is_central,
+      setup_mode: 'EMPTY',
+      clone_from_branch_id: '',
+      copy_materials: false,
+      copy_suppliers: false,
+      copy_recipes: false
+    });
+    setShowBranchModal(true);
+  };
+
+  const handleSaveBranch = async (e) => {
+    e.preventDefault();
+    if (!branchForm.name.trim()) {
+      displayToast('Nama cabang wajib diisi.', 'error');
+      return;
+    }
+    try {
+      setIsSaving(true);
+      if (editingBranch) {
+        await api.updateBranch(editingBranch.id, {
+          name: branchForm.name,
+          code: branchForm.code,
+          address: branchForm.address,
+          is_central: branchForm.is_central
+        });
+        displayToast('Cabang diperbarui.', 'success');
+      } else {
+        const res = await api.createBranch({
+          name: branchForm.name,
+          code: branchForm.code,
+          address: branchForm.address,
+          is_central: branchForm.is_central,
+          clone_from_branch_id: branchForm.setup_mode === 'CLONE' ? branchForm.clone_from_branch_id : null,
+          clone_options: branchForm.setup_mode === 'CLONE' ? {
+            materials: branchForm.copy_materials,
+            suppliers: branchForm.copy_suppliers,
+            recipes: branchForm.copy_recipes
+          } : {}
+        });
+        const c = res?.cloneSummary;
+        const msg = c
+          ? `Cabang dibuat (${c.recipes_copied || 0} menu, ${c.materials_copied || 0} bahan disalin).`
+          : 'Cabang baru ditambahkan.';
+        displayToast(msg, 'success');
+      }
+      setShowBranchModal(false);
+      await fetchBranches();
+      if (refreshBranches) await refreshBranches();
+    } catch (err) {
+      displayToast(err.message || 'Gagal menyimpan cabang.', 'error');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleToggleBranchStatus = (branch) => {
+    const nextActive = branch.is_active === false;
+    requestConfirmation(
+      nextActive ? 'Aktifkan Cabang' : 'Nonaktifkan Cabang',
+      `${nextActive ? 'Aktifkan kembali' : 'Nonaktifkan'} cabang "${branch.name}"?`,
+      async () => {
+        try {
+          setIsSaving(true);
+          await api.updateBranch(branch.id, { is_active: nextActive });
+          displayToast(`Cabang ${nextActive ? 'diaktifkan' : 'dinonaktifkan'}.`, 'success');
+          await fetchBranches();
+          if (refreshBranches) await refreshBranches();
+        } catch (err) {
+          displayToast(err.message, 'error');
+        } finally {
+          setIsSaving(false);
+        }
+      }
+    );
+  };
+
+  const openCloneToBranchModal = (targetBranch) => {
+    const otherBranches = branchesList.filter(b => b.id !== targetBranch.id);
+    if (otherBranches.length === 0) {
+      displayToast('Butuh minimal 2 cabang untuk menyalin data.', 'info');
+      return;
+    }
+    setCloneTargetBranch(targetBranch);
+    setCloneForm({
+      sourceBranchId: otherBranches[0].id,
+      copyMaterials: true,
+      copySuppliers: true,
+      copyRecipes: true,
+      conflictMode: 'SKIP'
+    });
+    setShowCloneModal(true);
+  };
+
+  const handleExecuteCloneBranch = async (e) => {
+    e.preventDefault();
+    if (!cloneTargetBranch || !cloneForm.sourceBranchId) return;
+    try {
+      setIsSaving(true);
+      const res = await api.cloneBranchData({
+        sourceBranchId: cloneForm.sourceBranchId,
+        targetBranchId: cloneTargetBranch.id,
+        copyMaterials: cloneForm.copyMaterials,
+        copySuppliers: cloneForm.copySuppliers,
+        copyRecipes: cloneForm.copyRecipes,
+        conflictMode: cloneForm.conflictMode
+      });
+      displayToast(
+        `Berhasil disalin: ${res.recipes_copied || 0} menu baru, ${res.recipes_updated || 0} diperbarui, ${res.materials_copied || 0} bahan.`,
+        'success'
+      );
+      setShowCloneModal(false);
+      if (refreshData) await refreshData();
+    } catch (err) {
+      displayToast(err.message || 'Gagal menyalin data cabang.', 'error');
     } finally {
       setIsSaving(false);
     }
@@ -169,13 +437,13 @@ export default function TenantAdminPanel() {
 
   const handleDeleteUser = async (user) => {
     if (user.id === sessionUser.id) {
-      displayToast('Anda tidak dapat menghapus diri sendiri.', 'error');
+      displayToast('Tidak bisa menghapus akun sendiri.', 'error');
       return;
     }
     
     requestConfirmation(
       'Hapus Pengguna',
-      `Apakah Anda yakin ingin menghapus staf ${user.name} (${user.email})?`,
+      `Hapus akses staf ${user.name} (${user.email})?`,
       async () => {
         try {
           setLoading(true);
@@ -186,11 +454,11 @@ export default function TenantAdminPanel() {
 
           if (error) {
             if (error.code === '23503') {
-              throw new Error('Tidak dapat menghapus pengguna ini karena sudah memiliki riwayat aktivitas (transaksi, opname, dll).');
+              throw new Error('Tidak bisa menghapus pengguna yang memiliki riwayat aktivitas.');
             }
             throw error;
           }
-          displayToast('Pengguna berhasil dihapus.', 'success');
+          displayToast('Pengguna dihapus.', 'success');
           fetchUsers();
         } catch (err) {
           displayToast('Gagal menghapus pengguna: ' + translateDbError(err), 'error');
@@ -203,7 +471,7 @@ export default function TenantAdminPanel() {
   const handleCancelReset = (requestId) => {
     requestConfirmation(
       'Batalkan Permintaan Reset',
-      'Batalkan permintaan reset yang masih menunggu persetujuan ini? Anda bisa mengajukan permintaan baru setelahnya.',
+      'Batalkan permintaan reset yang sedang menunggu persetujuan?',
       async () => {
         try {
           setIsSaving(true);
@@ -222,13 +490,13 @@ export default function TenantAdminPanel() {
   const executeFactoryReset = async () => {
     setShowResetModal(false);
     requestConfirmation(
-      'Hapus Data (Reset)',
-      `Anda akan MENGHAPUS data terpilih untuk resto "${currentTenant?.company_name}". Data akan TERHAPUS SECARA PERMANEN sekarang juga dan Super Admin akan menerima notifikasi.`,
+      'Reset Data Permanen',
+      `Data terpilih untuk "${currentTenant?.company_name}" akan dihapus permanen sekarang.`,
       async () => {
         try {
           setIsSaving(true);
           await api.executeTenantResetImmediate(currentTenant.id, resetOptions);
-          displayToast('Data berhasil dihapus secara permanen.', 'success');
+          displayToast('Data berhasil direset.', 'success');
           fetchResetRequests();
         } catch (err) {
           displayToast('Gagal menghapus data: ' + translateDbError(err), 'error');
@@ -239,11 +507,73 @@ export default function TenantAdminPanel() {
     );
   };
 
+  const handleUploadPdfBrandPhoto = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      setSavingPdfBrand(true);
+      const { dataUrl, width, height } = await compressBrandImageFile(file, 480);
+      setPdfBrandLogo(dataUrl);
+      setPdfBrandMeta({ width, height });
+      setPdfBrandEnabled(true);
+      await savePdfBranding(currentTenant?.id, {
+        enabled: true,
+        logoDataUrl: dataUrl,
+        logoWidth: width,
+        logoHeight: height,
+        validationLabel: pdfBrandLabel || currentTenant?.company_name || currentTenant?.company_name || 'Perusahaan'
+      });
+      displayToast('Logo kop dokumen resmi tersimpan dan langsung aktif di semua Export PDF.', 'success');
+    } catch (err) {
+      displayToast(err.message || 'Gagal memproses foto validasi.', 'error');
+    } finally {
+      setSavingPdfBrand(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleSavePdfBrandingSettings = async () => {
+    try {
+      setSavingPdfBrand(true);
+      await savePdfBranding(currentTenant?.id, {
+        enabled: pdfBrandEnabled,
+        logoDataUrl: pdfBrandLogo,
+        logoWidth: pdfBrandMeta.width,
+        logoHeight: pdfBrandMeta.height,
+        validationLabel: pdfBrandLabel || currentTenant?.company_name || currentTenant?.company_name || 'Perusahaan'
+      });
+      displayToast('Setelan foto validasi Export PDF berhasil disimpan.', 'success');
+    } catch (err) {
+      displayToast('Gagal menyimpan setelan PDF: ' + err.message, 'error');
+    } finally {
+      setSavingPdfBrand(false);
+    }
+  };
+
+  const handleRemovePdfBrandPhoto = async () => {
+    try {
+      setSavingPdfBrand(true);
+      setPdfBrandLogo('');
+      setPdfBrandMeta({ width: 0, height: 0 });
+      await savePdfBranding(currentTenant?.id, {
+        enabled: false,
+        logoDataUrl: '',
+        logoWidth: 0,
+        logoHeight: 0,
+        validationLabel: pdfBrandLabel || currentTenant?.company_name || currentTenant?.company_name || 'Perusahaan'
+      });
+      setPdfBrandEnabled(false);
+      displayToast('Foto validasi PDF dihapus.', 'info');
+    } finally {
+      setSavingPdfBrand(false);
+    }
+  };
+
   const handleSaveProfile = async (e) => {
     e.preventDefault();
     requestConfirmation(
       'Simpan Profil',
-      'Apakah Anda yakin ingin menyimpan perubahan profil pengaturan resto ini?',
+      'Simpan perubahan pengaturan resto ini?',
       async () => {
         try {
           setIsSaving(true);
@@ -287,17 +617,17 @@ export default function TenantAdminPanel() {
 
   const handleDeleteLocation = (loc) => {
     if (loc.isSystem) {
-      displayToast('Lokasi bawaan sistem tidak dapat dihapus.', 'error');
+      displayToast('Lokasi bawaan tidak dapat dihapus.', 'error');
       return;
     }
     requestConfirmation(
-      'Hapus Lokasi Operasional',
-      `Apakah Anda yakin ingin menghapus lokasi "${loc.name}" (${loc.code})? Filterisasi di Stock Ledger dan modul operasional lainnya akan diperbarui.`,
+      'Hapus Lokasi',
+      `Hapus lokasi "${loc.name}" (${loc.code})?`,
       () => {
         try {
           locationService.deleteLocation(currentTenant?.id, loc.id);
           setLocations(locationService.getLocations(currentTenant?.id));
-          displayToast(`Lokasi "${loc.name}" berhasil dihapus.`, 'success');
+          displayToast(`Lokasi "${loc.name}" dihapus.`, 'success');
         } catch (err) {
           displayToast(err.message, 'error');
         }
@@ -307,12 +637,12 @@ export default function TenantAdminPanel() {
 
   const handleResetLocations = () => {
     requestConfirmation(
-      'Reset Lokasi ke Default',
-      'Kembalikan daftar lokasi ke konfigurasi standar sistem (Resto, Central, Kitchen, Service)? Semua lokasi kustom akan dihapus.',
+      'Reset Lokasi',
+      'Kembalikan daftar lokasi ke standar sistem?',
       () => {
         const defs = locationService.resetToDefault(currentTenant?.id);
         setLocations(defs);
-        displayToast('Daftar lokasi berhasil dikembalikan ke default.', 'success');
+        displayToast('Lokasi dikembalikan ke default.', 'success');
       }
     );
   };
@@ -324,19 +654,19 @@ export default function TenantAdminPanel() {
           <Store size={20} style={{ color: 'var(--accent)' }} /> Pengaturan Resto
         </h2>
         <p style={{ color: 'var(--text-secondary)', margin: 0, fontSize: '0.8rem' }}>
-          Kelola profil resto dan hak akses staf Anda.
+          Kelola profil resto dan akses staf.
         </p>
       </div>
 
       {/* Sleek Sub Menu Capsule Navigation Bar */}
       <div className="flex items-center gap-1.5 p-1.5 bg-[var(--bg-tertiary)]/70 border border-[var(--border)] rounded-2xl mb-4 overflow-x-auto scrollbar-hide shrink-0">
         {[
-          { id: 'users', label: 'Manajemen Pengguna', icon: Users },
-          { id: 'invites', label: 'Link Undangan', icon: LinkIcon },
+          { id: 'users', label: 'Pengguna', icon: Users },
+          { id: 'invites', label: 'Undangan', icon: LinkIcon },
           { id: 'profile', label: 'Profil Resto', icon: Building },
-          { id: 'addons', label: 'Add-Ons & Kuota', icon: Store },
-          { id: 'locations', label: 'Manajemen Lokasi', icon: MapPin },
-          { id: 'branches', label: 'Cabang / Outlet', icon: Store },
+          { id: 'addons', label: 'Add-Ons', icon: Store },
+          { id: 'locations', label: 'Lokasi Gudang', icon: MapPin },
+          { id: 'branches', label: 'Cabang', icon: Store },
         ].map((item) => {
           const isActive = tab === item.id;
           const Icon = item.icon;
@@ -350,7 +680,6 @@ export default function TenantAdminPanel() {
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-secondary)]'
               }`}
             >
-              <Icon size={14} className={isActive ? 'text-white' : 'text-[var(--text-muted)]'} />
               <span>{item.label}</span>
             </button>
           );
@@ -362,34 +691,47 @@ export default function TenantAdminPanel() {
           <div>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
               <div>
-                <h3 className="text-sm md:text-base font-bold text-[var(--text-primary)] m-0">Daftar Pengguna Aktif</h3>
+                <h3 className="text-sm md:text-base font-bold text-[var(--text-primary)] m-0">Daftar Pengguna</h3>
                 <p className="text-xs text-[var(--text-secondary)] m-0 mt-0.5">
-                  Kelola staf yang memiliki akses ke modul restoran Anda.
+                  Kelola staf yang mengakses sistem.
                 </p>
               </div>
-              <div className="flex items-center gap-2 w-full sm:w-auto">
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                 <select
                   id={`inviteRoleSelect-${tab}`}
                   className="form-control text-xs py-1.5 px-2.5 flex-1 sm:flex-initial"
+                  value={inviteRole}
+                  onChange={(e) => setInviteRole(e.target.value)}
                 >
                   <option value="Admin / Owner">Owner</option>
-                  <option value="Bar">Bar</option>
+                  <option value="Head Bar">Head Bar (Pimpinan Bar Cabang)</option>
+                      <option value="Barista">Barista (Staf Harian Bar)</option>
+                      <option value="Bar">Bar</option>
                   <option value="Kitchen">Kitchen</option>
                   <option value="Central">Central</option>
                   <option value="Service">Service</option>
                   <option value="Purchasing">Purchasing</option>
                   <option value="Staff">Staff (General)</option>
                 </select>
+                {inviteRole !== 'Admin / Owner' && branchesList.length > 0 && (
+                  <select
+                    className="form-control text-xs py-1.5 px-2.5 flex-1 sm:flex-initial"
+                    value={inviteBranchId}
+                    onChange={(e) => setInviteBranchId(e.target.value)}
+                    title="Cabang Penugasan Staf"
+                  >
+                    {branchesList.filter(b => b.is_active !== false).map(b => (
+                      <option key={b.id} value={b.id}>{b.name}</option>
+                    ))}
+                  </select>
+                )}
                 <button
                   className="btn btn-primary text-xs py-1.5 px-3 flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                  onClick={() => {
-                    const role = document.getElementById(`inviteRoleSelect-${tab}`).value;
-                    handleGenerateInvite(role);
-                  }}
+                  onClick={() => handleGenerateInvite(inviteRole, inviteBranchId)}
                   disabled={isSaving}
                 >
                   <LinkIcon size={13} />
-                  <span>Buat Link Undangan</span>
+                  <span>Buat Undangan</span>
                 </button>
               </div>
             </div>
@@ -404,6 +746,7 @@ export default function TenantAdminPanel() {
                 <div className="block sm:hidden space-y-2.5">
                   {tenantUsers.map((u) => {
                     const isSelf = u.id === sessionUser?.id;
+                    const isUserOwner = u.role === 'Admin / Owner' || u.role === 'Owner';
                     return (
                       <div
                         key={u.id}
@@ -419,9 +762,28 @@ export default function TenantAdminPanel() {
                               <div className="text-[11px] text-[var(--text-secondary)] truncate">{u.email}</div>
                             </div>
                           </div>
-                          <span className="badge badge-info text-[10px] px-2 py-0.5 rounded-full font-bold whitespace-nowrap shrink-0">
+                          <span className="text-[10px] font-semibold text-[var(--accent)] whitespace-nowrap shrink-0">
                             {u.role.toUpperCase()}
                           </span>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="text-[var(--text-muted)]">Cabang:</span>
+                          {isUserOwner ? (
+                            <span className="font-medium text-[var(--text-primary)]">Semua Cabang</span>
+                          ) : (
+                            <select
+                              className="form-control text-xs py-1 px-2 max-w-[170px]"
+                              value={u.branch_id || ''}
+                              onChange={(e) => handleAssignUserBranch(u, e.target.value)}
+                              disabled={isSaving}
+                            >
+                              <option value="">Pilih Cabang</option>
+                              {branchesList.map(b => (
+                                <option key={b.id} value={b.id}>{b.name}</option>
+                              ))}
+                            </select>
+                          )}
                         </div>
 
                         <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)] pt-2 border-t border-[var(--border)]/60">
@@ -449,6 +811,7 @@ export default function TenantAdminPanel() {
                         <th className="whitespace-nowrap">Nama Pengguna</th>
                         <th className="whitespace-nowrap">Email</th>
                         <th className="whitespace-nowrap">Role</th>
+                        <th className="whitespace-nowrap">Cabang Tugas</th>
                         <th className="whitespace-nowrap">Bergabung Pada</th>
                         <th className="whitespace-nowrap text-right">Aksi</th>
                       </tr>
@@ -456,14 +819,30 @@ export default function TenantAdminPanel() {
                     <tbody>
                       {tenantUsers.map((u) => {
                         const isSelf = u.id === sessionUser?.id;
+                        const isUserOwner = u.role === 'Admin / Owner' || u.role === 'Owner';
                         return (
                           <tr key={u.id}>
                             <td className="whitespace-nowrap font-bold text-[var(--text-primary)]">{u.name}</td>
                             <td className="whitespace-nowrap text-[var(--text-secondary)]">{u.email}</td>
+                            <td className="whitespace-nowrap text-[var(--text-primary)] font-semibold">
+                              {u.role}
+                            </td>
                             <td className="whitespace-nowrap">
-                              <span className="badge badge-info text-[10px] px-2.5 py-0.5 rounded-full font-bold whitespace-nowrap inline-flex items-center">
-                                {u.role.toUpperCase()}
-                              </span>
+                              {isUserOwner ? (
+                                <span className="text-xs text-[var(--text-secondary)] font-medium">Semua Cabang</span>
+                              ) : (
+                                <select
+                                  className="form-control text-xs py-1 px-2 max-w-[180px]"
+                                  value={u.branch_id || ''}
+                                  onChange={(e) => handleAssignUserBranch(u, e.target.value)}
+                                  disabled={isSaving}
+                                >
+                                  <option value="">Belum ditetapkan</option>
+                                  {branchesList.map(b => (
+                                    <option key={b.id} value={b.id}>{b.name}</option>
+                                  ))}
+                                </select>
+                              )}
                             </td>
                             <td className="whitespace-nowrap">{new Date(u.created_at).toLocaleDateString('id-ID')}</td>
                             <td className="whitespace-nowrap text-right">
@@ -492,16 +871,18 @@ export default function TenantAdminPanel() {
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', gap: '12px', flexWrap: 'wrap' }}>
               <div>
-                <h3 style={{ margin: 0, color: 'var(--text-primary)', fontSize: '1rem', fontWeight: 700 }}>Kelola Link Undangan</h3>
+                <h3 style={{ margin: 0, color: 'var(--text-primary)', fontSize: '1rem', fontWeight: 700 }}>Link Undangan</h3>
                 <p style={{ margin: '2px 0 0 0', fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                  Buat link undangan untuk merekrut staf baru ke sistem Anda.
+                  Buat tautan undangan staf baru.
                 </p>
               </div>
-              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
                 <select
                   id={`inviteRoleSelect-${tab}`}
                   className="input-field"
                   style={{ padding: '6px 10px', fontSize: '0.78rem', height: '32px' }}
+                  value={inviteRole}
+                  onChange={(e) => setInviteRole(e.target.value)}
                 >
                   <option value="Admin / Owner">Owner</option>
                   <option value="Bar">Bar</option>
@@ -511,16 +892,25 @@ export default function TenantAdminPanel() {
                   <option value="Purchasing">Purchasing</option>
                   <option value="Staff">Staff (General)</option>
                 </select>
+                {inviteRole !== 'Admin / Owner' && branchesList.length > 0 && (
+                  <select
+                    className="input-field"
+                    style={{ padding: '6px 10px', fontSize: '0.78rem', height: '32px' }}
+                    value={inviteBranchId}
+                    onChange={(e) => setInviteBranchId(e.target.value)}
+                  >
+                    {branchesList.filter(b => b.is_active !== false).map(b => (
+                      <option key={b.id} value={b.id}>{b.name}</option>
+                    ))}
+                  </select>
+                )}
                 <button
                   className="btn btn-primary"
-                  onClick={() => {
-                    const role = document.getElementById(`inviteRoleSelect-${tab}`).value;
-                    handleGenerateInvite(role);
-                  }}
+                  onClick={() => handleGenerateInvite(inviteRole, inviteBranchId)}
                   disabled={isSaving}
                   style={{ display: 'flex', gap: '4px', alignItems: 'center', fontSize: '0.78rem', padding: '6px 10px', height: '32px' }}
                 >
-                  <LinkIcon size={12} /> Buat Link Undangan
+                  <LinkIcon size={12} /> Buat Undangan
                 </button>
               </div>
             </div>
@@ -598,7 +988,7 @@ export default function TenantAdminPanel() {
         )}
 
         {tab === 'profile' && (
-          <div style={{ maxWidth: '400px' }}>
+          <div style={{ maxWidth: '580px' }}>
             <h3 style={{ margin: '0 0 16px 0', color: 'var(--text-primary)', fontSize: '1rem', fontWeight: 700 }}>Profil Restoran</h3>
             <form onSubmit={handleSaveProfile} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div>
@@ -673,6 +1063,115 @@ export default function TenantAdminPanel() {
                 </div>
               </div>
 
+              <div style={{ marginTop: '4px', padding: '16px', background: 'rgba(13, 148, 136, 0.05)', border: '1px solid rgba(13, 148, 136, 0.25)', borderRadius: 'var(--radius-md)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', marginBottom: '12px' }}>
+                  <div>
+                    <h4 style={{ margin: '0 0 4px 0', fontSize: '0.9rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <ShieldCheck size={16} style={{ color: '#0d9488' }} /> Logo & Kop Dokumen PDF
+                    </h4>
+                    <p style={{ margin: 0, fontSize: '0.76rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                      Pasang logo resmi perusahaan agar otomatis tampil di kop setiap Export PDF (PO, Berita Acara, dan Laporan).
+                    </p>
+                  </div>
+                  <label className="toggle-switch" style={{ position: 'relative', display: 'inline-block', width: '44px', height: '24px', flexShrink: 0 }}>
+                    <input
+                      type="checkbox"
+                      checked={pdfBrandEnabled}
+                      onChange={async (e) => {
+                        const nextVal = e.target.checked;
+                        setPdfBrandEnabled(nextVal);
+                        await savePdfBranding(currentTenant?.id, {
+                          enabled: nextVal,
+                          logoDataUrl: pdfBrandLogo,
+                          logoWidth: pdfBrandMeta.width,
+                          logoHeight: pdfBrandMeta.height,
+                          validationLabel: pdfBrandLabel
+                        });
+                        displayToast(`Foto validasi PDF ${nextVal ? 'diaktifkan' : 'dimatikan'}.`, 'info');
+                      }}
+                      style={{ opacity: 0, width: 0, height: 0 }}
+                    />
+                    <span style={{
+                      position: 'absolute', cursor: 'pointer', top: 0, left: 0, right: 0, bottom: 0,
+                      backgroundColor: pdfBrandEnabled ? '#0d9488' : 'var(--surface-active)', border: '1px solid ' + (pdfBrandEnabled ? '#0d9488' : 'var(--border)'), transition: '.3s', borderRadius: '34px'
+                    }}>
+                      <span style={{
+                        position: 'absolute', height: '18px', width: '18px', left: '2px', bottom: '2px',
+                        backgroundColor: pdfBrandEnabled ? '#ffffff' : 'var(--text-muted)', transition: '.3s', borderRadius: '50%', boxShadow: '0 1px 3px rgba(0,0,0,0.3)',
+                        transform: pdfBrandEnabled ? 'translateX(20px)' : 'translateX(0)'
+                      }}></span>
+                    </span>
+                  </label>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap', marginBottom: '12px' }}>
+                  <div style={{
+                    width: '76px', height: '76px', borderRadius: '10px',
+                    border: '1px dashed var(--border)', background: '#ffffff',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', flexShrink: 0
+                  }}>
+                    {pdfBrandLogo ? (
+                      <img src={pdfBrandLogo} alt="Logo Perusahaan" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', padding: '4px' }} />
+                    ) : (
+                      <ImageIcon size={24} style={{ color: 'var(--text-muted)' }} />
+                    )}
+                  </div>
+                  <div style={{ flex: 1, minWidth: '200px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                      <label className="btn btn-primary" style={{ padding: '6px 12px', fontSize: '0.78rem', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px', margin: 0 }}>
+                        <Upload size={13} /> {pdfBrandLogo ? 'Ganti Logo' : 'Upload Logo Perusahaan'}
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          onChange={handleUploadPdfBrandPhoto}
+                          disabled={savingPdfBrand}
+                          style={{ display: 'none' }}
+                        />
+                      </label>
+                      {pdfBrandLogo && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          onClick={handleRemovePdfBrandPhoto}
+                          disabled={savingPdfBrand}
+                          style={{ padding: '6px 10px', fontSize: '0.76rem', color: 'var(--danger-text)', borderColor: 'var(--danger)' }}
+                        >
+                          <Trash2 size={12} style={{ marginRight: '4px' }} /> Hapus
+                        </button>
+                      )}
+                    </div>
+                    <small style={{ color: 'var(--text-muted)', fontSize: '0.72rem' }}>
+                      Format PNG/JPG/WebP (maks 5 MB). Disarankan logo berlatar bersih/transparan agar tajam saat dicetak.
+                    </small>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-end', flexWrap: 'wrap' }}>
+                  <div style={{ flex: 1, minWidth: '200px' }}>
+                    <label className="form-label" style={{ display: 'block', marginBottom: '4px', color: 'var(--text-secondary)', fontSize: '0.74rem' }}>
+                      Nama Validasi di Stempel PDF
+                    </label>
+                    <input
+                      type="text"
+                      className="form-control"
+                      value={pdfBrandLabel}
+                      onChange={(e) => setPdfBrandLabel(e.target.value)}
+                      placeholder="Contoh: Nama Resto / Perusahaan Anda"
+                      style={{ width: '100%', padding: '7px 10px', fontSize: '0.8rem' }}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={handleSavePdfBrandingSettings}
+                    disabled={savingPdfBrand}
+                    style={{ padding: '7px 12px', fontSize: '0.78rem', fontWeight: 600 }}
+                  >
+                    {savingPdfBrand ? 'Menyimpan...' : 'Simpan Label'}
+                  </button>
+                </div>
+              </div>
+
               <div style={{ background: 'rgba(245, 158, 11, 0.05)', padding: '12px', borderRadius: 'var(--radius-sm)', border: '1px solid rgba(245, 158, 11, 0.1)', marginBottom: '16px' }}>
                 <h4 style={{ margin: '0 0 4px 0', color: 'var(--warning)', fontSize: '0.82rem', fontWeight: '700' }}>Status Kunci Pembukuan</h4>
                 <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
@@ -683,9 +1182,9 @@ export default function TenantAdminPanel() {
               </div>
 
               <div style={{ background: 'rgba(239, 68, 68, 0.05)', padding: '12px', borderRadius: 'var(--radius-sm)', border: '1px solid rgba(239, 68, 68, 0.1)', marginBottom: '16px' }}>
-                <h4 style={{ margin: '0 0 4px 0', color: 'var(--danger)', fontSize: '0.82rem', fontWeight: '700' }}>Zona Berbahaya (Danger Zone)</h4>
+                <h4 style={{ margin: '0 0 4px 0', color: 'var(--danger)', fontSize: '0.82rem', fontWeight: '700' }}>Reset Transaksi</h4>
                 <p style={{ margin: '0 0 12px 0', fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                  Reset seluruh statistik penjualan dan transaksi (mengulang dari 0). Bahan baku dan resep tidak akan dihapus.
+                  Hapus data transaksi. Bahan dan resep tetap aman.
                 </p>
                 <button
                   type="button"
@@ -694,7 +1193,7 @@ export default function TenantAdminPanel() {
                   className="btn btn-secondary"
                   style={{ padding: '6px 12px', fontSize: '0.75rem', color: 'var(--danger-text)', borderColor: 'var(--danger)' }}
                 >
-                  <Trash2 size={12} style={{ marginRight: 4 }} /> Reset Data Transaksi (0)
+                  <Trash2 size={12} style={{ marginRight: 4 }} /> Reset Transaksi
                 </button>
               </div>
 
@@ -707,7 +1206,7 @@ export default function TenantAdminPanel() {
                   marginTop: '8px', display: 'flex', justifyContent: 'center', fontSize: '0.8rem'
                 }}
               >
-                {isSaving ? 'Menyimpan...' : 'Simpan Perubahan'}
+                {isSaving ? 'Menyimpan...' : 'Simpan'}
               </button>
             </form>
           </div>
@@ -715,9 +1214,9 @@ export default function TenantAdminPanel() {
         
         {tab === 'addons' && (
           <div>
-            <h3 style={{ margin: '0 0 4px 0', color: 'var(--text-primary)', fontSize: '1.2rem', fontWeight: 700 }}>Upgrade & Beli Add-Ons</h3>
+            <h3 style={{ margin: '0 0 4px 0', color: 'var(--text-primary)', fontSize: '1.2rem', fontWeight: 700 }}>Add-Ons & Paket</h3>
             <p style={{ margin: '0 0 20px 0', color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
-              Tingkatkan kapasitas sistem Barventis sesuai kebutuhan bisnis Anda tanpa harus upgrade ke paket yang lebih mahal.
+              Tingkatkan kuota transaksi dan resep.
             </p>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px' }}>
@@ -805,9 +1304,9 @@ export default function TenantAdminPanel() {
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '16px', gap: '12px', flexWrap: 'wrap' }}>
               <div>
-                <h3 style={{ margin: 0, color: 'var(--text-primary)', fontSize: '1rem', fontWeight: 700 }}>Daftar Lokasi & Gudang Operasional</h3>
+                <h3 style={{ margin: 0, color: 'var(--text-primary)', fontSize: '1rem', fontWeight: 700 }}>Lokasi & Gudang</h3>
                 <p style={{ margin: '2px 0 0 0', fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                  Kelola lokasi gudang, dapur (Kitchen), area floor (Service), dan titik penyimpanan bahan baku. Lokasi ini otomatis muncul pada filter Stock Ledger dan pencatatan mutasi.
+                  Kelola area gudang dan filter stok.
                 </p>
               </div>
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
@@ -833,10 +1332,10 @@ export default function TenantAdminPanel() {
               <table className="table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
                 <thead>
                   <tr style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border)', textAlign: 'left' }}>
-                    <th style={{ padding: '10px 14px' }}>Kode Filter</th>
-                    <th style={{ padding: '10px 14px' }}>Nama Lokasi</th>
+                    <th style={{ padding: '10px 14px' }}>Kode Lokasi</th>
+                    <th style={{ padding: '10px 14px' }}>Nama Lokasi & Role</th>
                     <th style={{ padding: '10px 14px' }}>Tipe</th>
-                    <th style={{ padding: '10px 14px' }}>Deskripsi & Peruntukan</th>
+                    <th style={{ padding: '10px 14px' }}>Filter Kategori Bahan (Role)</th>
                     <th style={{ padding: '10px 14px', textAlign: 'center', width: '100px' }}>Aksi</th>
                   </tr>
                 </thead>
@@ -844,21 +1343,30 @@ export default function TenantAdminPanel() {
                   {locations.map((loc) => (
                     <tr key={loc.id || loc.code} style={{ borderBottom: '1px solid var(--border)' }}>
                       <td style={{ padding: '10px 14px' }}>
-                        <span style={{ 
-                          fontFamily: 'monospace', 
-                          fontWeight: 700, 
-                          padding: '2px 8px', 
-                          borderRadius: '4px', 
-                          background: 'var(--bg-secondary)', 
-                          border: '1px solid var(--border)',
-                          color: 'var(--accent)',
-                          fontSize: '0.75rem'
-                        }}>
-                          {loc.code}
-                        </span>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                          <span style={{ 
+                            fontFamily: 'monospace', 
+                            fontWeight: 700, 
+                            padding: '2px 8px', 
+                            borderRadius: '4px', 
+                            background: 'var(--bg-secondary)', 
+                            border: '1px solid var(--border)',
+                            color: 'var(--accent)',
+                            fontSize: '0.75rem',
+                            width: 'fit-content'
+                          }}>
+                            {loc.code}
+                          </span>
+                          <span style={{ fontFamily: 'monospace', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                            
+                          </span>
+                        </div>
                       </td>
                       <td style={{ padding: '10px 14px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                        {loc.name}
+                        <div>{loc.name}</div>
+                        <div style={{ fontSize: '0.72rem', color: 'var(--accent)', fontWeight: 700, marginTop: '2px' }}>
+                          Role: {loc.roleClassification || 'Bar'}
+                        </div>
                       </td>
                       <td style={{ padding: '10px 14px' }}>
                         {loc.isSystem ? (
@@ -886,7 +1394,10 @@ export default function TenantAdminPanel() {
                         )}
                       </td>
                       <td style={{ padding: '10px 14px', color: 'var(--text-secondary)' }}>
-                        {loc.description || '-'}
+                        <div>{loc.description || '-'}</div>
+                        <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+                          Kategori: {(loc.allowedCategories && loc.allowedCategories.length > 0) ? loc.allowedCategories.join(', ') : 'Semua Kategori Bahan'}
+                        </div>
                       </td>
                       <td style={{ padding: '10px 14px', textAlign: 'center' }}>
                         {loc.isSystem ? (
@@ -909,11 +1420,460 @@ export default function TenantAdminPanel() {
             </div>
             <div style={{ marginTop: '12px', display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-muted)', fontSize: '0.75rem' }}>
               <AlertCircle size={14} />
-              <span>Lokasi yang aktif di sini langsung tersedia sebagai opsi filter tab di halaman Stock Ledger dan modul penyesuaian stok.</span>
+              <span>Lokasi yang aktif langsung muncul di filter Buku Stok.</span>
             </div>
           </div>
         )}
+
+        {tab === 'branches' && (
+          <div>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+              <div>
+                <h3 className="text-sm md:text-base font-bold text-[var(--text-primary)] m-0">Daftar Cabang Resto</h3>
+                <p className="text-xs text-[var(--text-secondary)] m-0 mt-0.5">
+                  Tambah dan kelola outlet cabang.
+                </p>
+              </div>
+              <button
+                className="btn btn-primary text-xs py-2 px-3.5 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                onClick={openAddBranchModal}
+              >
+                <Plus size={14} /> Tambah Cabang
+              </button>
+            </div>
+
+            {loadingBranches ? (
+              <div className="text-center py-8 text-xs text-[var(--text-muted)]">Memuat daftar cabang...</div>
+            ) : branchesList.length === 0 ? (
+              <div className="text-center py-10 border border-dashed border-[var(--border)] rounded-xl">
+                <p className="text-sm font-semibold text-[var(--text-primary)] mb-1">Belum ada cabang</p>
+                <p className="text-xs text-[var(--text-secondary)] mb-4">Tambahkan cabang pertama untuk mulai mengelola stok terpisah.</p>
+                <button className="btn btn-primary text-xs py-2 px-4" onClick={openAddBranchModal}>
+                  Tambah Cabang
+                </button>
+              </div>
+            ) : (
+              <div className="overflow-x-auto border border-[var(--border)] rounded-lg">
+                <table className="custom-table w-full text-xs">
+                  <thead>
+                    <tr>
+                      <th className="whitespace-nowrap">Kode</th>
+                      <th className="whitespace-nowrap">Nama Cabang</th>
+                      <th className="whitespace-nowrap">Tipe</th>
+                      <th className="whitespace-nowrap">Status</th>
+                      <th className="whitespace-nowrap">Alamat</th>
+                      <th className="whitespace-nowrap text-right">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {branchesList.map(b => {
+                      const active = b.is_active !== false;
+                      return (
+                        <tr key={b.id}>
+                          <td className="font-mono font-bold text-[var(--accent)] whitespace-nowrap">{b.code || '-'}</td>
+                          <td className="font-bold text-[var(--text-primary)] whitespace-nowrap">{b.name}</td>
+                          <td className="whitespace-nowrap text-[var(--text-secondary)]">
+                            {b.is_central ? 'Central' : 'Outlet'}
+                          </td>
+                          <td className="whitespace-nowrap font-semibold" style={{ color: active ? 'var(--success)' : 'var(--text-muted)' }}>
+                            {active ? 'Aktif' : 'Nonaktif'}
+                          </td>
+                          <td className="text-[var(--text-secondary)] max-w-[220px] truncate">{b.address || '-'}</td>
+                          <td className="whitespace-nowrap text-right">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                className="btn btn-secondary text-xs py-1 px-2.5"
+                                onClick={() => openEditBranchModal(b)}
+                              >
+                                Edit
+                              </button>
+                              {branchesList.length > 1 && (
+                                <button
+                                  className="btn btn-secondary text-xs py-1 px-2.5 flex items-center gap-1"
+                                  onClick={() => openCloneToBranchModal(b)}
+                                  title="Tarik menu, bahan, atau supplier dari cabang lain"
+                                >
+                                  <Copy size={12} /> Salin Data
+                                </button>
+                              )}
+                              <button
+                                className="btn btn-secondary text-xs py-1 px-2.5"
+                                onClick={() => handleToggleBranchStatus(b)}
+                                style={{ color: active ? 'var(--warning)' : 'var(--success)' }}
+                              >
+                                {active ? 'Nonaktifkan' : 'Aktifkan'}
+                              </button>
+                              {branchesList.length > 1 && (
+                                <button
+                                  className="btn btn-secondary text-xs py-1 px-2.5 flex items-center gap-1"
+                                  onClick={() => openDeleteBranchModal(b)}
+                                  style={{ color: 'var(--danger)', borderColor: 'rgba(239, 68, 68, 0.35)' }}
+                                  title="Hapus cabang beserta seluruh data terkait"
+                                >
+                                  <Trash2 size={12} /> Hapus
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
       </div>
+
+      {/* Delete Branch Cascade Confirmation Modal */}
+      {deleteBranchModal.open && deleteBranchModal.branch && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-[var(--bg-secondary)] border border-red-500/40 rounded-xl w-full max-w-lg overflow-hidden shadow-2xl">
+            <div className="p-5">
+              <div className="flex items-start gap-3 mb-3">
+                <div className="w-9 h-9 rounded-lg bg-red-500/10 border border-red-500/30 flex items-center justify-center text-red-500 shrink-0">
+                  <AlertCircle size={18} />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-[var(--text-primary)] m-0">
+                    Konfirmasi Hapus Cabang &ldquo;{deleteBranchModal.branch.name}&rdquo;
+                  </h3>
+                  <p className="text-xs text-[var(--text-secondary)] mt-1 m-0">
+                    Tindakan ini bersifat permanen dan akan menghapus seluruh data operasional yang terikat pada cabang <strong>{deleteBranchModal.branch.code || deleteBranchModal.branch.name}</strong>.
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-lg bg-[var(--bg-primary)]/70 border border-[var(--border)] mb-4 space-y-2 text-xs">
+                <div className="font-bold text-[var(--text-primary)] mb-1">
+                  Ringkasan Data Terkait yang Akan Dihapus:
+                </div>
+                {deleteBranchModal.loadingSummary ? (
+                  <div className="text-[var(--text-muted)] py-2">Menghitung keterkaitan data cabang...</div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="p-2 rounded bg-[var(--bg-secondary)] border border-[var(--border)] flex justify-between">
+                      <span className="text-[var(--text-secondary)]">Materials &amp; Stok:</span>
+                      <strong className="text-[var(--text-primary)]">{deleteBranchModal.summary?.materials ?? 0} item</strong>
+                    </div>
+                    <div className="p-2 rounded bg-[var(--bg-secondary)] border border-[var(--border)] flex justify-between">
+                      <span className="text-[var(--text-secondary)]">Resep &amp; HPP:</span>
+                      <strong className="text-[var(--text-primary)]">{deleteBranchModal.summary?.recipes ?? 0} menu</strong>
+                    </div>
+                    <div className="p-2 rounded bg-[var(--bg-secondary)] border border-[var(--border)] flex justify-between">
+                      <span className="text-[var(--text-secondary)]">Mutasi &amp; Pembelian:</span>
+                      <strong className="text-[var(--text-primary)]">{deleteBranchModal.summary?.transactions ?? 0} log</strong>
+                    </div>
+                    <div className="p-2 rounded bg-[var(--bg-secondary)] border border-[var(--border)] flex justify-between">
+                      <span className="text-[var(--text-secondary)]">EOD &amp; Stock Opname:</span>
+                      <strong className="text-[var(--text-primary)]">{deleteBranchModal.summary?.daily_inventories ?? 0} sesi</strong>
+                    </div>
+                    <div className="col-span-2 p-2 rounded bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-700">
+                      Staf terdaftar di cabang ini (<strong>{deleteBranchModal.summary?.users ?? 0} akun</strong>) tidak akan dihapus, melainkan dipindahkan otomatis ke cabang aktif utama agar akun login tetap aman.
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <form onSubmit={handleConfirmDeleteBranch} className="space-y-3">
+                <label className="flex items-start gap-2 text-xs text-[var(--text-primary)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={deleteBranchModal.confirmChecked}
+                    onChange={(e) => setDeleteBranchModal(prev => ({ ...prev, confirmChecked: e.target.checked }))}
+                  />
+                  <span>
+                    Saya memahami bahwa seluruh Materials, Resep, Riwayat Mutasi, Daily Inventory, dan Stock Opname pada cabang <strong>{deleteBranchModal.branch.name}</strong> akan dihapus permanen.
+                  </span>
+                </label>
+
+                <div>
+                  <label className="form-label block mb-1 text-xs font-semibold">
+                    Ketik kode cabang <span className="font-mono text-red-500">{String(deleteBranchModal.branch.code || deleteBranchModal.branch.name).toUpperCase()}</span> untuk konfirmasi:
+                  </label>
+                  <input
+                    type="text"
+                    className="form-control w-full text-xs py-2 px-2.5 font-mono uppercase"
+                    placeholder={String(deleteBranchModal.branch.code || deleteBranchModal.branch.name).toUpperCase()}
+                    value={deleteBranchModal.confirmCode}
+                    onChange={(e) => setDeleteBranchModal(prev => ({ ...prev, confirmCode: e.target.value }))}
+                    required
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    className="btn btn-secondary text-xs py-2 px-3.5"
+                    onClick={() => setDeleteBranchModal({ open: false, branch: null, summary: null, loadingSummary: false, deleting: false, confirmChecked: false, confirmCode: '' })}
+                    disabled={deleteBranchModal.deleting}
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn text-xs py-2 px-4 font-bold text-white"
+                    style={{ background: 'var(--danger)', opacity: (!deleteBranchModal.confirmChecked || deleteBranchModal.deleting) ? 0.6 : 1 }}
+                    disabled={!deleteBranchModal.confirmChecked || deleteBranchModal.deleting}
+                  >
+                    {deleteBranchModal.deleting ? 'Menghapus Cabang...' : 'Hapus Cabang & Data Terkait'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add / Edit Branch Modal */}
+      {showBranchModal && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-[var(--bg-secondary)] border border-[var(--border)] rounded-xl w-full max-w-md overflow-hidden shadow-2xl">
+            <div className="p-5">
+              <h3 className="text-base font-bold text-[var(--text-primary)] mb-1">
+                {editingBranch ? 'Edit Cabang' : 'Tambah Cabang Baru'}
+              </h3>
+              <p className="text-xs text-[var(--text-secondary)] mb-4">
+                {editingBranch ? 'Perbarui profil outlet cabang.' : 'Buat outlet baru atau salin katalog cabang lain.'}
+              </p>
+
+              <form onSubmit={handleSaveBranch} className="space-y-3.5">
+                <div>
+                  <label className="form-label block mb-1 text-xs font-semibold">Nama Cabang *</label>
+                  <input
+                    type="text"
+                    className="form-control w-full text-xs py-2 px-2.5"
+                    placeholder="Contoh: Outlet Kemang"
+                    value={branchForm.name}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setBranchForm(prev => ({
+                        ...prev,
+                        name: val,
+                        code: editingBranch ? prev.code : (prev.code === '' || prev.code === prev.name.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8)
+                          ? val.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8)
+                          : prev.code)
+                      }));
+                    }}
+                    required
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="form-label block mb-1 text-xs font-semibold">Kode Cabang *</label>
+                    <input
+                      type="text"
+                      className="form-control w-full text-xs py-2 px-2.5 font-mono uppercase"
+                      placeholder="KEMANG"
+                      value={branchForm.code}
+                      onChange={(e) => setBranchForm(prev => ({ ...prev, code: e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, '') }))}
+                      required
+                    />
+                  </div>
+                  <div className="flex items-end pb-2">
+                    <label className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={branchForm.is_central}
+                        onChange={(e) => setBranchForm(prev => ({ ...prev, is_central: e.target.checked }))}
+                      />
+                      <span>Gudang Central</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="form-label block mb-1 text-xs font-semibold">Alamat (Opsional)</label>
+                  <input
+                    type="text"
+                    className="form-control w-full text-xs py-2 px-2.5"
+                    placeholder="Jalan / kota cabang..."
+                    value={branchForm.address}
+                    onChange={(e) => setBranchForm(prev => ({ ...prev, address: e.target.value }))}
+                  />
+                </div>
+
+                {!editingBranch && branchesList.length > 0 && (
+                  <div className="p-3 rounded-lg border border-[var(--border)] bg-[var(--bg-primary)]/40 space-y-2.5">
+                    <div className="text-xs font-bold text-[var(--text-primary)]">Data Awal Cabang</div>
+                    <div className="flex gap-4 text-xs">
+                      <label className="flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="branchSetupMode"
+                          checked={branchForm.setup_mode === 'EMPTY'}
+                          onChange={() => setBranchForm(prev => ({ ...prev, setup_mode: 'EMPTY' }))}
+                        />
+                        <span>Isi Manual (Kosong)</span>
+                      </label>
+                      <label className="flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="branchSetupMode"
+                          checked={branchForm.setup_mode === 'CLONE'}
+                          onChange={() => setBranchForm(prev => ({ ...prev, setup_mode: 'CLONE' }))}
+                        />
+                        <span>Tarik dari Cabang Lain</span>
+                      </label>
+                    </div>
+
+                    {branchForm.setup_mode === 'CLONE' && (
+                      <div className="space-y-2 pt-1">
+                        <select
+                          className="form-control w-full text-xs py-1.5 px-2"
+                          value={branchForm.clone_from_branch_id}
+                          onChange={(e) => setBranchForm(prev => ({ ...prev, clone_from_branch_id: e.target.value }))}
+                        >
+                          {branchesList.map(b => (
+                            <option key={b.id} value={b.id}>Sumber: {b.name}</option>
+                          ))}
+                        </select>
+                        <div className="flex flex-wrap gap-3 text-xs text-[var(--text-secondary)]">
+                          <label className="flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={branchForm.copy_recipes}
+                              onChange={(e) => setBranchForm(prev => ({ ...prev, copy_recipes: e.target.checked }))}
+                            />
+                            <span>Menu & Harga</span>
+                          </label>
+                          <label className="flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={branchForm.copy_materials}
+                              onChange={(e) => setBranchForm(prev => ({ ...prev, copy_materials: e.target.checked }))}
+                            />
+                            <span>Katalog Bahan</span>
+                          </label>
+                          <label className="flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={branchForm.copy_suppliers}
+                              onChange={(e) => setBranchForm(prev => ({ ...prev, copy_suppliers: e.target.checked }))}
+                            />
+                            <span>Supplier</span>
+                          </label>
+                        </div>
+                        <p className="text-[11px] text-[var(--text-muted)] m-0">Stok awal cabang baru dimulai dari 0.</p>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    className="btn btn-secondary text-xs px-3.5 py-2"
+                    onClick={() => setShowBranchModal(false)}
+                    disabled={isSaving}
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn btn-primary text-xs px-4 py-2"
+                    disabled={isSaving}
+                  >
+                    {isSaving ? 'Menyimpan...' : 'Simpan'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Clone Data Between Branches Modal */}
+      {showCloneModal && cloneTargetBranch && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-[var(--bg-secondary)] border border-[var(--border)] rounded-xl w-full max-w-md overflow-hidden shadow-2xl">
+            <div className="p-5">
+              <h3 className="text-base font-bold text-[var(--text-primary)] mb-1">
+                Salin Data ke {cloneTargetBranch.name}
+              </h3>
+              <p className="text-xs text-[var(--text-secondary)] mb-4">
+                Tarik katalog atau menu dari cabang lain.
+              </p>
+
+              <form onSubmit={handleExecuteCloneBranch} className="space-y-3.5">
+                <div>
+                  <label className="form-label block mb-1 text-xs font-semibold">Ambil dari Cabang</label>
+                  <select
+                    className="form-control w-full text-xs py-2 px-2.5"
+                    value={cloneForm.sourceBranchId}
+                    onChange={(e) => setCloneForm(prev => ({ ...prev, sourceBranchId: e.target.value }))}
+                  >
+                    {branchesList.filter(b => b.id !== cloneTargetBranch.id).map(b => (
+                      <option key={b.id} value={b.id}>{b.name}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1.5 text-xs">
+                  <div className="font-semibold text-[var(--text-primary)]">Data yang Disalin</div>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={cloneForm.copyRecipes}
+                      onChange={(e) => setCloneForm(prev => ({ ...prev, copyRecipes: e.target.checked }))}
+                    />
+                    <span>Menu, Resep & Harga Jual</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={cloneForm.copyMaterials}
+                      onChange={(e) => setCloneForm(prev => ({ ...prev, copyMaterials: e.target.checked }))}
+                    />
+                    <span>Katalog Bahan Baku (Stok 0)</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={cloneForm.copySuppliers}
+                      onChange={(e) => setCloneForm(prev => ({ ...prev, copySuppliers: e.target.checked }))}
+                    />
+                    <span>Master Supplier</span>
+                  </label>
+                </div>
+
+                <div>
+                  <label className="form-label block mb-1 text-xs font-semibold">Jika Nama Menu Sudah Ada</label>
+                  <select
+                    className="form-control w-full text-xs py-2 px-2.5"
+                    value={cloneForm.conflictMode}
+                    onChange={(e) => setCloneForm(prev => ({ ...prev, conflictMode: e.target.value }))}
+                  >
+                    <option value="SKIP">Lewati menu yang sama</option>
+                    <option value="OVERWRITE">Perbarui harga dan resep</option>
+                  </select>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    className="btn btn-secondary text-xs px-3.5 py-2"
+                    onClick={() => setShowCloneModal(false)}
+                    disabled={isSaving}
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn btn-primary text-xs px-4 py-2"
+                    disabled={isSaving || (!cloneForm.copyRecipes && !cloneForm.copyMaterials && !cloneForm.copySuppliers)}
+                  >
+                    {isSaving ? 'Menyalin...' : 'Salin Data'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Add Location Modal */}
       {showAddLocationModal && (
@@ -921,10 +1881,10 @@ export default function TenantAdminPanel() {
           <div className="bg-[var(--bg-secondary)] border border-[var(--border)] rounded-xl w-full max-w-md overflow-hidden shadow-2xl">
             <div className="p-5">
               <h3 className="text-base font-bold text-[var(--text-primary)] mb-1 flex items-center gap-2">
-                <MapPin size={18} className="text-[var(--accent)]" /> Tambah Lokasi / Gudang Baru
+                <MapPin size={18} className="text-[var(--accent)]" /> Tambah Lokasi
               </h3>
               <p className="text-xs text-[var(--text-secondary)] mb-4">
-                Tambahkan divisi, dapur, atau area penyimpanan baru untuk mempermudah filterisasi stok.
+                Tambah area gudang atau dapur baru.
               </p>
 
               <form onSubmit={handleAddLocation} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
@@ -1057,7 +2017,7 @@ export default function TenantAdminPanel() {
           <div className="bg-[var(--bg-secondary)] border border-[var(--border)] rounded-xl w-full max-w-md overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
             <div className="p-5 border-b border-[var(--border)] flex justify-between items-center bg-[rgba(239,68,68,0.05)]">
               <h3 className="text-lg font-bold text-[var(--danger)] flex items-center gap-2 m-0">
-                <Trash2 size={20} /> Reset Data Spesifik
+                <Trash2 size={20} /> Reset Data
               </h3>
               <button onClick={() => setShowResetModal(false)} className="text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors">
                 <XCircle size={20} />
@@ -1066,7 +2026,7 @@ export default function TenantAdminPanel() {
             
             <div className="p-5 overflow-y-auto">
               <p className="text-sm text-[var(--text-secondary)] mb-4">
-                Pilih kategori data yang ingin Anda ajukan untuk dihapus. Data Anda akan <strong>langsung terhapus secara permanen</strong> saat Anda menyetujui peringatan di bawah.
+                Pilih kategori data yang akan dihapus permanen.
               </p>
 
               {resetRequests.some(r => r.status?.toLowerCase() === 'pending') && (
@@ -1168,9 +2128,9 @@ export default function TenantAdminPanel() {
                 className="btn premium-btn-danger px-4"
                 onClick={executeFactoryReset}
                 disabled={!Object.values(resetOptions).some(v => v) || resetRequests.some(r => r.status?.toLowerCase() === 'pending')}
-                title={resetRequests.some(r => r.status?.toLowerCase() === 'pending') ? 'Masih ada permintaan yang menunggu persetujuan' : undefined}
+                title={resetRequests.some(r => r.status?.toLowerCase() === 'pending') ? 'Masih ada permintaan menunggu persetujuan' : undefined}
               >
-                Hapus Data Secara Permanen
+                Reset Data
               </button>
             </div>
           </div>

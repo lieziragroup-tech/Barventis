@@ -1,14 +1,14 @@
 # Project State — Barventis
 
-- Project: Barventis (Daily Inventory & Cost Control — F&B Bar & Kitchen)
-- Baseline version: 0.1.0
-- Current stage: In Progress
-- Current objective: Fix HTTP 400 on transactions enum & materials NOT NULL constraint
+- Project: Barventis (Daily Inventory & Cost Control — F&B Bar & Kitchen, Multi-Branch ERP)
+- Baseline version: 1.0.0 (Arsitektur v6.0.0 — Production Hardening & Anti-AI-Slop)
+- Current stage: Release Ready
+- Current objective: Rilis Barventis v6.0: Hardening integritas data, mitigasi kompleksitas kode McCabe, penyempurnaan UI flat-crisp, dan konsolidasi migrasi SQL
 - Current branch / commit: main
-- Worktree changes: src/data/materialsRepo.js, src/services/api.js, docs/ayling/
-- Last confirmed verification run: 2026-10-27 (Vitest: 276/276 PASS across 13 test files; Build: PASS)
-- Known blockers: Perlu eksekusi SQL di Supabase SQL Editor jika ingin enum TRANSFER_REQUEST aktif permanen
-- Risks / limitations: Mengikuti spesifikasi Barventis & alur bisnis F&B (13 sheets / Obsidian vault)
-- Next smallest useful action: Commit & push ke GitHub origin/main
-- Last updated: 2026-10-27
-- Updated by: Ayling / Izumi
+- Worktree changes: Hardening across services, pages, migrations, tests, docs
+- Last confirmed verification run: 2026-11-29 (Build `vite build && esbuild`: PASS; Unit Logic Tests: 119/119 PASS)
+- Known blockers: Eksekusi migrasi `20261129_v6_0_integrity_hardening.sql` di Supabase live
+- Risks / limitations: Mengikuti alur bisnis F&B Umatis Kasuna; soft-delete resep menu mempertahankan integritas historical transaksi POS
+- Next smallest useful action: Push commit v6.0 ke GitHub origin/main dan terapkan patch SQL ke Supabase dashboard
+- Last updated: 2026-11-29
+- Updated by: Ayling / Kei / Nia / Izumi

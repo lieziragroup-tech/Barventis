@@ -1,3 +1,4 @@
+import { confirmAction } from '../../utils/confirmDialog';
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   Search,
@@ -27,9 +28,11 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { api } from '../../services/api';
 import Pagination from '../../components/shared/Pagination';
+import MaterialAutocomplete from '../../components/shared/MaterialAutocomplete';
 import { formatIDR, calculateIngredientCost } from '../../services/costUtils';
 import { exportToExcel } from '../../services/export/excelExporter';
 import { getBrokenUnitLabel, getLocalDateISO, isBrokenTrackingEnabled } from '../../services/dailyInventoryMath';
+import BeritaAcaraMonthly from './BeritaAcaraMonthly';
 
 const WASTE_TYPES = [
   { value: 'WASTE', label: 'Basi / Kualitas Drop / Spoilage', color: 'bg-red-500/15 text-red-600 border-red-500/20' },
@@ -51,7 +54,7 @@ const QUICK_REASONS = [
 ];
 
 export default function WasteLogs() {
-  const { stock, refreshData } = useData();
+  const { stock, refreshData, activeBranchId } = useData();
   const { role } = useAuth();
   const toast = useToast();
 
@@ -62,6 +65,7 @@ export default function WasteLogs() {
 
   // Modals
   const [showInputModal, setShowInputModal] = useState(false);
+  const [showBeritaAcaraView, setShowBeritaAcaraView] = useState(false);
   const [selectedDetailLog, setSelectedDetailLog] = useState(null);
   const [logToDelete, setLogToDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
@@ -83,6 +87,8 @@ export default function WasteLogs() {
     date: new Date().toISOString().split('T')[0],
     reason: '',
     notes: '',
+    staff_responsible_name: '',
+    pack_size_label: '1440 grm',
     photo_evidence: null
   });
   const [photoPreview, setPhotoPreview] = useState(null);
@@ -147,7 +153,7 @@ export default function WasteLogs() {
     } finally {
       setBrokenLoading(false);
     }
-  }, [brokenDate, brokenLocation]);
+  }, [brokenDate, brokenLocation, activeBranchId]);
 
   useEffect(() => {
     if (showBrokenModal) loadBrokenRows();
@@ -196,7 +202,7 @@ export default function WasteLogs() {
           broken_unit: row.unit,
         }))
       );
-      toast.showSuccess(`BROKEN closing berhasil disimpan untuk ${changedRows.length} material. Stok tidak dipotong oleh pencatatan ini.`);
+      toast.showSuccess(`BROKEN closing disimpan untuk ${changedRows.length} bahan.`);
       setShowBrokenModal(false);
     } catch (err) {
       setBrokenError(err.message || 'Gagal menyimpan BROKEN closing.');
@@ -217,7 +223,7 @@ export default function WasteLogs() {
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  }, [toast, activeBranchId]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -477,10 +483,10 @@ export default function WasteLogs() {
             </div>
             <div>
               <h1 className="text-xl md:text-2xl font-bold tracking-tight text-[var(--text-primary)]">
-                Consolidated Waste Logs
+                Catatan Limbah
               </h1>
               <p className="text-xs md:text-sm text-[var(--text-secondary)] mt-0.5">
-                Pencatatan dan audit kerugian limbah bar, sisa trimming kitchen, pecah, dan expired.
+                Catat bahan rusak, pecah, dan kedaluwarsa.
               </p>
             </div>
           </div>
@@ -520,7 +526,15 @@ export default function WasteLogs() {
             title="Input sisa kemasan terbuka saat closing"
           >
             <Package size={16} />
-            <span>Input BROKEN Closing</span>
+            <span>Input BROKEN</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary text-xs md:text-sm flex items-center gap-2 py-2 px-3.5 font-bold"
+            style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}
+            onClick={() => setShowBeritaAcaraView(!showBeritaAcaraView)}
+          >
+            <span>{showBeritaAcaraView ? 'Tutup Berita Acara' : 'Berita Acara Bulanan (Waste & Gelas Pecah)'}</span>
           </button>
           <button
             type="button"
@@ -531,10 +545,12 @@ export default function WasteLogs() {
             }}
           >
             <Plus size={17} />
-            <span>Catat Limbah Baru</span>
+            <span>Catat Limbah</span>
           </button>
         </div>
       </div>
+
+      {showBeritaAcaraView && <BeritaAcaraMonthly />}
 
       {/* KPI METRIC CARDS */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -555,7 +571,7 @@ export default function WasteLogs() {
           </div>
           <div className="mt-2 text-[11px] text-[var(--text-secondary)] flex items-center gap-1.5">
             <span className="inline-block w-2 h-2 rounded-full bg-red-500"></span>
-            <span>Berdasarkan {filteredLogs.length} entri terfilter</span>
+            <span>{filteredLogs.length} entri</span>
           </div>
         </div>
 
@@ -573,10 +589,10 @@ export default function WasteLogs() {
             <span className="text-2xl md:text-3xl font-extrabold text-[var(--text-primary)]">
               {kpis.totalUnits.toLocaleString('id-ID', { maximumFractionDigits: 2 })}
             </span>
-            <span className="text-xs text-[var(--text-secondary)] ml-1.5 font-medium">Unit / Pcs</span>
+            <span className="text-xs text-[var(--text-secondary)] ml-1.5 font-medium">Unit</span>
           </div>
           <div className="mt-2 text-[11px] text-[var(--text-secondary)]">
-            Akumulasi fisik bahan yang dipotong dari stok
+            Total stok terpotong
           </div>
         </div>
 
@@ -597,7 +613,7 @@ export default function WasteLogs() {
             <span className="text-xs text-[var(--text-secondary)] ml-1.5 font-medium">Insiden</span>
           </div>
           <div className="mt-2 text-[11px] text-[var(--text-secondary)]">
-            Terekam dalam buku besar inventory
+            Tercatat di sistem
           </div>
         </div>
 
@@ -617,7 +633,7 @@ export default function WasteLogs() {
             </span>
           </div>
           <div className="mt-2 text-[11px] text-[var(--text-secondary)]">
-            Pendorong nilai kerugian tertinggi
+            Penyebab kerugian tertinggi
           </div>
         </div>
       </div>
@@ -1027,8 +1043,8 @@ export default function WasteLogs() {
               <div className="flex items-center gap-3">
                 <div className="p-2.5 rounded-xl bg-amber-500/15 text-amber-600"><Package size={20} /></div>
                 <div>
-                  <h2 className="text-base md:text-lg font-bold text-[var(--text-primary)]">BROKEN — Sisa Kemasan Terbuka</h2>
-                  <p className="text-xs text-[var(--text-secondary)]">Masukkan hasil timbang closing gabungan per material. Ini tidak memotong stok dan bukan transaksi waste.</p>
+                  <h2 className="text-base md:text-lg font-bold text-[var(--text-primary)]">BROKEN Closing</h2>
+                  <p className="text-xs text-[var(--text-secondary)]">Input sisa kemasan terbuka saat closing.</p>
                 </div>
               </div>
               <button type="button" className="btn-icon p-1.5 rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)]" onClick={() => !brokenSaving && setShowBrokenModal(false)} title="Tutup"><X size={20} /></button>
@@ -1043,16 +1059,18 @@ export default function WasteLogs() {
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="space-y-1">
                   <label className="text-xs font-semibold text-[var(--text-primary)]">Tanggal EOD</label>
-                  <input type="date" className="form-control text-sm py-2" value={brokenDate} disabled={brokenSaving} onChange={e => {
-                    if (brokenRows.some(row => row.dirty) && !window.confirm('Perubahan BROKEN belum disimpan. Ganti tanggal dan buang perubahan tersebut?')) return;
-                    setBrokenDate(e.target.value);
+                  <input type="date" className="form-control text-sm py-2" value={brokenDate} disabled={brokenSaving} onChange={async (e) => {
+                    const nextDate = e.target.value;
+                    if (brokenRows.some(row => row.dirty) && !(await confirmAction('Perubahan BROKEN belum disimpan. Ganti tanggal dan buang perubahan tersebut?'))) return;
+                    setBrokenDate(nextDate);
                   }} />
                 </div>
                 <div className="space-y-1">
                   <label className="text-xs font-semibold text-[var(--text-primary)]">Lokasi</label>
-                  <select className="form-control text-sm py-2" value={brokenLocation} disabled={brokenSaving} onChange={e => {
-                    if (brokenRows.some(row => row.dirty) && !window.confirm('Perubahan BROKEN belum disimpan. Ganti lokasi dan buang perubahan tersebut?')) return;
-                    setBrokenLocation(e.target.value);
+                  <select className="form-control text-sm py-2" value={brokenLocation} disabled={brokenSaving} onChange={async (e) => {
+                    const nextLoc = e.target.value;
+                    if (brokenRows.some(row => row.dirty) && !(await confirmAction('Perubahan BROKEN belum disimpan. Ganti lokasi dan buang perubahan tersebut?'))) return;
+                    setBrokenLocation(nextLoc);
                   }}>
                     <option value="RESTO">Resto</option><option value="CENTRAL">Central</option>
                   </select>
@@ -1072,7 +1090,7 @@ export default function WasteLogs() {
                         <tr><td colSpan={2} className="px-4 py-8 text-center text-[var(--text-secondary)]">Memuat material...</td></tr>
                       ) : visibleBrokenRows.length ? visibleBrokenRows.map(row => (
                         <tr key={row.material_id} className="border-t border-[var(--border)]">
-                          <td className="px-4 py-3"><div className="font-semibold text-[var(--text-primary)]">{row.name}</div><div className="text-xs text-[var(--text-secondary)]">ID {row.material_id}</div></td>
+                          <td className="px-4 py-3"><div className="font-semibold text-[var(--text-primary)]">{row.name}</div></td>
                           <td className="px-4 py-3"><div className="flex items-center gap-2"><input type="number" min="0" step="any" className="form-control text-right font-mono" value={row.broken_qty} disabled={brokenSaving || brokenSessionLocked || !brokenSessionExists} onChange={e => handleBrokenChange(row.material_id, e.target.value)} aria-label={`BROKEN closing ${row.name}`} placeholder="0" /><span className="text-xs text-[var(--text-secondary)] min-w-8">{row.unit}</span></div></td>
                         </tr>
                       )) : (
@@ -1113,10 +1131,10 @@ export default function WasteLogs() {
                 </div>
                 <div>
                   <h2 className="text-base md:text-lg font-bold text-[var(--text-primary)]">
-                    Catat Limbah & Kerugian Bahan (Waste)
+                    Catat Limbah
                   </h2>
                   <p className="text-xs text-[var(--text-secondary)]">
-                    Stok bahan baku akan terpotong otomatis dari sistem inventory.
+                    Stok bahan terpotong otomatis setelah disimpan.
                   </p>
                 </div>
               </div>
@@ -1152,39 +1170,17 @@ export default function WasteLogs() {
                     )}
                   </label>
 
-                  {/* Material Search & Select */}
-                  <div className="space-y-2">
-                    <div className="relative">
-                      <Search
-                        size={14}
-                        className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-secondary)]"
-                      />
-                      <input
-                        type="text"
-                        className="form-control pl-8 text-xs py-1.5 w-full"
-                        placeholder="Ketik untuk memfilter bahan..."
-                        value={materialSearch}
-                        onChange={(e) => setMaterialSearch(e.target.value)}
-                      />
-                    </div>
-
-                    <select
-                      className="form-control text-xs md:text-sm py-2 w-full"
-                      value={wasteForm.item_id}
-                      onChange={(e) => {
-                        setWasteForm({ ...wasteForm, item_id: e.target.value });
-                        setError('');
-                      }}
-                      required
-                    >
-                      <option value="">-- Pilih Bahan Baku ({filteredMaterials.length} tersedia) --</option>
-                      {filteredMaterials.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name} ({m.unit}) {m.category ? `• ${m.category}` : ''}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  {/* Material Search & Select via Debounced Autocomplete */}
+                  <MaterialAutocomplete
+                    materials={stock || []}
+                    value={wasteForm.item_id}
+                    sourceLocation={wasteForm.location}
+                    placeholder="Ketik nama bahan atau SKU yang rusak/tumpah..."
+                    onSelect={(m) => {
+                      setWasteForm({ ...wasteForm, item_id: m ? String(m.id) : '' });
+                      setError('');
+                    }}
+                  />
 
                   {/* Stock Availability Info */}
                   {selectedMaterial && (
@@ -1257,6 +1253,34 @@ export default function WasteLogs() {
                       onChange={(e) => setWasteForm({ ...wasteForm, date: e.target.value })}
                       max={new Date().toISOString().split('T')[0]}
                       required
+                    />
+                  </div>
+                </div>
+
+                {/* Field Tambahan Berita Acara: Nama Karyawan (Gelas Pecah) & Kemasan (Waste) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="font-semibold text-[var(--text-primary)]">
+                      Nama Karyawan / Pihak (Berita Acara Gelas Pecah)
+                    </label>
+                    <input
+                      type="text"
+                      className="form-control text-xs md:text-sm py-2"
+                      placeholder="Mis. ayat, Putri, Ali partime, costumer, fajar..."
+                      value={wasteForm.staff_responsible_name || ''}
+                      onChange={(e) => setWasteForm({ ...wasteForm, staff_responsible_name: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="font-semibold text-[var(--text-primary)]">
+                      Kemasan Barang (Berita Acara Waste)
+                    </label>
+                    <input
+                      type="text"
+                      className="form-control text-xs md:text-sm py-2"
+                      placeholder="Mis. 1440 grm / 1 box / 1 pcs"
+                      value={wasteForm.pack_size_label || ''}
+                      onChange={(e) => setWasteForm({ ...wasteForm, pack_size_label: e.target.value })}
                     />
                   </div>
                 </div>
@@ -1439,7 +1463,7 @@ export default function WasteLogs() {
                     ) : (
                       <>
                         <Trash2 size={15} />
-                        Simpan & Potong Stok
+                        Simpan
                       </>
                     )}
                   </button>

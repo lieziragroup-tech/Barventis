@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { Plus, Edit2, Search, Trash2, Calendar, ShoppingCart, User, UploadCloud } from 'lucide-react';
+import { Plus, Edit2, Search, Trash2, Calendar, ShoppingCart, User, UploadCloud, Package, CheckCircle2, AlertTriangle, RotateCcw, Save } from 'lucide-react';
 import { api } from '../../services/api';
 import ExportButton from '../../components/shared/ExportButton';
 import PrintButton from '../../components/shared/PrintButton';
@@ -9,21 +9,74 @@ import BulkImport from '../../components/BulkImport';
 import SwipeableItem from '../../components/shared/SwipeableItem';
 import { TableSkeletonRows, TableLoadingOverlay } from '../../components/shared/TableSkeleton';
 import { useAuth } from '../../contexts/AuthContext';
+import { useData } from '../../contexts/DataContext';
+import useIsMobile from '../../hooks/useIsMobile';
+import PurchasingMatrixAndPettyCash from '../../components/shared/PurchasingMatrixAndPettyCash';
 
 const formatIDR = (val) => 'Rp ' + Number(val || 0).toLocaleString('id-ID');
 
 const PAGE_SIZE = 15;
 
-export default function Purchasing() {
+// WBS 1.6 (Cyclomatic Complexity Refactor): Pure purchase batch helpers (V(G) <= 8)
+function isInvalidPurchaseCartItem(item) {
+  const q = parseFloat(item.qty);
+  const p = parseFloat(item.unit_price);
+  return isNaN(q) || q <= 0 || isNaN(p) || p < 0;
+}
+
+function buildPurchaseEntryPayload(item, defaults) {
+  const dest = item.destination || defaults.destination || 'RESTO';
+  const noteText = item.delivery_notes || defaults.deliveryNotes || `Pembelian Harian oleh ${defaults.userName}`;
+  return {
+    date: item.date || defaults.purchaseDate,
+    material_id: item.material_id,
+    supplier_id: item.supplier_id || null,
+    qty: parseFloat(item.qty),
+    unit: item.unit,
+    unit_price: parseFloat(item.unit_price),
+    notes: `[Tujuan: ${dest}] ${noteText}`.trim(),
+    destination: item.destination || 'RESTO',
+    expiry_date: item.expiry_date || null,
+    request_key: item.request_key || String(item.cart_id)
+  };
+}
+
+function summarizePurchaseBatch(results, cartItems) {
+  const succeededIds = new Set();
+  const failedReasons = [];
+  results.forEach((res, idx) => {
+    if (res.status === 'fulfilled') {
+      succeededIds.add(cartItems[idx].cart_id);
+    } else {
+      failedReasons.push(`${cartItems[idx].name || 'Item'}: ${res.reason?.message || 'gagal disimpan'}`);
+    }
+  });
+  return { succeededIds, failedReasons };
+}
+
+export default function Purchasing({ standaloneTab = null } = {}) {
   const { activeUser } = useAuth();
+  const { refreshData, activeBranchId } = useData();
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState('PURCHASES'); // 'PURCHASES', 'SUPPLIERS'
+  const [tab, setTab] = useState(standaloneTab || 'PURCHASES');
+  useEffect(() => { if (standaloneTab) setTab(standaloneTab); }, [standaloneTab]);
 
   // Supplier State
   const [suppliers, setSuppliers] = useState([]);
+  const [supplierSearch, setSupplierSearch] = useState('');
   const [editingSupplier, setEditSupplier] = useState(null);
+  const [selectedSupplierMaterialIds, setSelectedSupplierMaterialIds] = useState([]);
+  const [modalMaterialSearch, setModalMaterialSearch] = useState('');
+  const [modalMaterialFilter, setModalMaterialFilter] = useState('ALL'); // 'ALL' | 'SELECTED' | 'UNASSIGNED'
+  const [savingSupplier, setSavingSupplier] = useState(false);
   const [supplierDrawer, setSupplierDrawer] = useState(null);
+  const [drawerDraftMaterialIds, setDrawerDraftMaterialIds] = useState([]);
   const [drawerPOs, setDrawerPOs] = useState([]);
+  const [drawerMaterialSearch, setDrawerMaterialSearch] = useState('');
+  const [savingDrawerMapping, setSavingDrawerMapping] = useState(false);
+
+  // Double-Check Confirmation Popup Modal State (replaces blocked window.confirm)
+  const [doubleCheckModal, setDoubleCheckModal] = useState(null);
 
   // Materials Master
   const [materials, setMaterials] = useState([]);
@@ -61,6 +114,12 @@ export default function Purchasing() {
   // --- CART STATES ---
   const [cart, setCart] = useState([]);
   const [purchaseDate, setPurchaseDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [defaultDestination, setDefaultDestination] = useState('RESTO'); // FT-04.1 & FT-04.2: RESTO vs CENTRAL
+  const [defaultDeliveryNotes, setDefaultDeliveryNotes] = useState('');
+  const [entryCategory, setEntryCategory] = useState('PO_SUPPLIER');
+  const [monthlyAverageRows, setMonthlyAverageRows] = useState([]);
+  const [loadingMonthlyAvg, setLoadingMonthlyAvg] = useState(false);
+  const [monthlyAvgSearch, setMonthlyAvgSearch] = useState('');
 
   // Search Autocomplete
   const [searchQuery, setSearchQuery] = useState('');
@@ -101,8 +160,9 @@ export default function Purchasing() {
 
   // New Material Modal
   const [showNewMaterialModal, setShowNewMaterialModal] = useState(false);
-  const isMobile = window.innerWidth < 768;
-  const [newMaterialData, setNewMaterialData] = useState({ name: '', category: 'Bahan Baku Dasar', unit: 'pcs', price: '', min_stock: 15 });
+  const isMobile = useIsMobile(768);
+  const [editingPurchase, setEditingPurchase] = useState(null);
+  const [newMaterialData, setNewMaterialData] = useState({ name: '', category: 'Bahan Baku Dasar', unit: 'pcs', price: '', min_stock: 15, supplier: '' });
 
   const fetchHistory = useCallback(async (targetPage, targetSearch, targetPeriod) => {
     setHistoryLoading(true);
@@ -127,7 +187,17 @@ export default function Purchasing() {
         api.getMaterials()
       ]);
       setSuppliers(supData || []);
-      setMaterials((matData || []).map(m => ({ id: m.id, name: m.name, unit: m.unit, price: m.new_price || 0, supplier: m.supplier })));
+      setMaterials((matData || []).map(m => {
+        const rawSup = String(m.supplier || '').trim();
+        return {
+          id: m.id,
+          name: m.name,
+          category: m.category || 'Bahan Baku Dasar',
+          unit: m.unit,
+          price: m.new_price || m.price || 0,
+          supplier: rawSup === '-' ? '' : rawSup
+        };
+      }));
     } catch (err) {
       setNotification({ type: 'error', text: err.message });
     } finally {
@@ -136,12 +206,15 @@ export default function Purchasing() {
   };
 
   useEffect(() => {
+    setCart([]);
+    setSelectedPurchases([]);
+    setSupplierDrawer(null);
     fetchMasterData();
-  }, []);
+  }, [activeBranchId]);
 
   useEffect(() => {
     fetchHistory(page, search, period);
-  }, [page, search, period, fetchHistory]);
+  }, [page, search, period, fetchHistory, activeBranchId]);
 
   useEffect(() => {
     if (supplierDrawer) {
@@ -151,7 +224,7 @@ export default function Purchasing() {
     }
   }, [supplierDrawer]);
 
-  // Click outside to close dropdown — use mousedown on the wrapper so the
+  // Click outside to close dropdown - use mousedown on the wrapper so the
   // dropdown is still alive when any child receives a click event
   useEffect(() => {
 
@@ -165,37 +238,306 @@ export default function Purchasing() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // --- Handlers ---
-  const handleSaveSupplier = async (e) => {
-    e.preventDefault();
-    if (!window.confirm(`Konfirmasi simpan data supplier ${editingSupplier.name}?`)) return;
-    try {
-      await api.saveSupplier(editingSupplier);
-      setEditSupplier(null);
-      setNotification({ type: 'success', text: 'Supplier tersimpan.' });
-      fetchMasterData();
-    } catch (err) {
-      setNotification({ type: 'error', text: err.message });
+  const normalizeSupplierName = useCallback((val) => {
+    const s = String(val || '').trim();
+    return s === '-' ? '' : s;
+  }, []);
+
+  // Helper: check if material belongs to supplier name (case-insensitive, trimmed - identical to PO boundary logic)
+  const isMaterialInSupplier = useCallback((materialSupplier, targetSupplierName) => {
+    const a = normalizeSupplierName(materialSupplier).toLowerCase();
+    const b = normalizeSupplierName(targetSupplierName).toLowerCase();
+    return Boolean(a && b && a === b);
+  }, [normalizeSupplierName]);
+
+  const openSupplierDrawer = useCallback((supplierObj) => {
+    if (!supplierObj) return;
+    setDrawerMaterialSearch('');
+    setSupplierDrawer(supplierObj);
+    const initialIds = materials
+      .filter(m => isMaterialInSupplier(m.supplier, supplierObj.name))
+      .map(m => m.id);
+    setDrawerDraftMaterialIds(initialIds);
+  }, [materials, isMaterialInSupplier]);
+
+  const openSupplierModal = (supplierObj = null) => {
+    const base = supplierObj
+      ? { ...supplierObj }
+      : { name: '', phone: '', address: '', contact_person: '' };
+    setEditSupplier(base);
+    setModalMaterialSearch('');
+    setModalMaterialFilter('ALL');
+    if (supplierObj?.name) {
+      const preselected = materials
+        .filter(m => isMaterialInSupplier(m.supplier, supplierObj.name))
+        .map(m => m.id);
+      setSelectedSupplierMaterialIds(preselected);
+    } else {
+      setSelectedSupplierMaterialIds([]);
     }
   };
 
-  const addToCart = (material) => {
+  const toggleMaterialInSupplierModal = (materialId) => {
+    setSelectedSupplierMaterialIds(prev =>
+      prev.includes(materialId) ? prev.filter(id => id !== materialId) : [...prev, materialId]
+    );
+  };
+
+  // --- Handlers: Modal Supplier Save (Step 1: Prepare Double-Check -> Step 2: Execute) ---
+  const handleSaveSupplier = (e) => {
+    e.preventDefault();
+    const cleanName = String(editingSupplier?.name || '').trim();
+    if (!cleanName) {
+      setNotification({ type: 'error', text: 'Nama supplier wajib diisi.' });
+      return;
+    }
+
+    const originalSupplier = editingSupplier.id
+      ? suppliers.find(s => s.id === editingSupplier.id)
+      : null;
+    const oldName = originalSupplier?.name || editingSupplier.name || '';
+    const selectedSet = new Set(selectedSupplierMaterialIds);
+
+    const addedMats = materials.filter(
+      m =>
+        selectedSet.has(m.id) &&
+        !isMaterialInSupplier(m.supplier, cleanName) &&
+        !(oldName && isMaterialInSupplier(m.supplier, oldName))
+    );
+    const removedMats = materials.filter(
+      m =>
+        !selectedSet.has(m.id) &&
+        (isMaterialInSupplier(m.supplier, cleanName) ||
+          (oldName && isMaterialInSupplier(m.supplier, oldName)))
+    );
+
+    setDoubleCheckModal({
+      type: 'SAVE_SUPPLIER_MODAL',
+      title: editingSupplier.id ? 'Simpan Perubahan Supplier?' : 'Simpan Supplier Baru?',
+      subtitle: '',
+      supplierName: cleanName,
+      isEdit: Boolean(editingSupplier.id),
+      oldName: oldName && oldName !== cleanName ? oldName : null,
+      totalSelected: selectedSupplierMaterialIds.length,
+      addedMats,
+      removedMats
+    });
+  };
+
+  const executeSaveSupplier = async () => {
+    if (!editingSupplier) return;
+    const cleanName = String(editingSupplier?.name || '').trim();
+    setSavingSupplier(true);
+    try {
+      const originalSupplier = editingSupplier.id
+        ? suppliers.find(s => s.id === editingSupplier.id)
+        : null;
+      const oldName = originalSupplier?.name || editingSupplier.name || '';
+
+      const saved = await api.saveSupplier({
+        ...editingSupplier,
+        name: cleanName
+      });
+
+      const finalSupplierName = saved?.name || cleanName;
+      const selectedSet = new Set(selectedSupplierMaterialIds);
+
+      const toAssign = materials.filter(
+        m => selectedSet.has(m.id) && !isMaterialInSupplier(m.supplier, finalSupplierName)
+      );
+      const toUnassign = materials.filter(
+        m =>
+          !selectedSet.has(m.id) &&
+          (isMaterialInSupplier(m.supplier, finalSupplierName) ||
+            (oldName && isMaterialInSupplier(m.supplier, oldName)))
+      );
+
+      await Promise.all([
+        ...toAssign.map(m => api.updateMaterial(m.id, { supplier: finalSupplierName }, activeUser?.id)),
+        ...toUnassign.map(m => api.updateMaterial(m.id, { supplier: '' }, activeUser?.id))
+      ]);
+
+      setDoubleCheckModal(null);
+      setEditSupplier(null);
+      setNotification({
+        type: 'success',
+        text: `Supplier "${finalSupplierName}" berhasil disimpan (${selectedSupplierMaterialIds.length} bahan).`
+      });
+
+      await fetchMasterData();
+      if (typeof refreshData === 'function') await refreshData();
+
+      if (supplierDrawer && (supplierDrawer.id === saved?.id || isMaterialInSupplier(supplierDrawer.name, oldName))) {
+        setSupplierDrawer(saved);
+        setDrawerDraftMaterialIds(Array.from(selectedSet));
+      }
+    } catch (err) {
+      setNotification({ type: 'error', text: err.message });
+    } finally {
+      setSavingSupplier(false);
+    }
+  };
+
+  // --- Handlers: Delete Supplier (Step 1: Prepare Double-Check -> Step 2: Execute) ---
+  const handleDeleteSupplier = (supplier) => {
+    if (!supplier?.id) return;
+    const linkedMats = materials.filter(m => isMaterialInSupplier(m.supplier, supplier.name));
+    setDoubleCheckModal({
+      type: 'DELETE_SUPPLIER',
+      title: `Hapus Supplier "${supplier.name}"?`,
+      subtitle: '',
+      supplier,
+      removedMats: linkedMats
+    });
+  };
+
+  const executeDeleteSupplier = async (supplier) => {
+    if (!supplier?.id) return;
+    setSavingSupplier(true);
+    setLoading(true);
+    try {
+      await api.deleteSupplier(supplier.id);
+      setDoubleCheckModal(null);
+      if (supplierDrawer?.id === supplier.id) {
+        setSupplierDrawer(null);
+      }
+      setNotification({
+        type: 'success',
+        text: `Supplier "${supplier.name}" berhasil dihapus.`
+      });
+      await fetchMasterData();
+      if (typeof refreshData === 'function') await refreshData();
+    } catch (err) {
+      setNotification({ type: 'error', text: err.message });
+    } finally {
+      setSavingSupplier(false);
+      setLoading(false);
+    }
+  };
+
+  // --- Handlers: Interactive Staged Material Mapping in Supplier Drawer ---
+  const handleStageAssignInDrawer = (material) => {
+    if (!material?.id) return;
+    setDrawerDraftMaterialIds(prev => (prev.includes(material.id) ? prev : [...prev, material.id]));
+    setDrawerMaterialSearch('');
+  };
+
+  const handleStageUnassignInDrawer = (materialId) => {
+    if (!materialId) return;
+    setDrawerDraftMaterialIds(prev => prev.filter(id => id !== materialId));
+  };
+
+  const handleUndoUnassignInDrawer = (materialId) => {
+    if (!materialId) return;
+    setDrawerDraftMaterialIds(prev => (prev.includes(materialId) ? prev : [...prev, materialId]));
+  };
+
+  const handleResetDrawerDraft = () => {
+    if (!supplierDrawer) return;
+    const originalIds = materials
+      .filter(m => isMaterialInSupplier(m.supplier, supplierDrawer.name))
+      .map(m => m.id);
+    setDrawerDraftMaterialIds(originalIds);
+  };
+
+  const handlePrepareSaveDrawerMapping = () => {
+    if (!supplierDrawer) return;
+    const originalIds = materials
+      .filter(m => isMaterialInSupplier(m.supplier, supplierDrawer.name))
+      .map(m => m.id);
+    const draftSet = new Set(drawerDraftMaterialIds);
+    const origSet = new Set(originalIds);
+
+    const addedMats = materials.filter(m => draftSet.has(m.id) && !origSet.has(m.id));
+    const removedMats = materials.filter(m => origSet.has(m.id) && !draftSet.has(m.id));
+
+    if (addedMats.length === 0 && removedMats.length === 0) {
+      setNotification({ type: 'success', text: 'Belum ada perubahan.' });
+      return;
+    }
+
+    setDoubleCheckModal({
+      type: 'SAVE_DRAWER_MAPPING',
+      title: 'Simpan Perubahan?',
+      subtitle: '',
+      supplierName: supplierDrawer.name,
+      totalSelected: drawerDraftMaterialIds.length,
+      addedMats,
+      removedMats
+    });
+  };
+
+  const executeSaveDrawerMapping = async () => {
+    if (!supplierDrawer) return;
+    const targetSupplierName = supplierDrawer.name.trim();
+    const originalIds = materials
+      .filter(m => isMaterialInSupplier(m.supplier, targetSupplierName))
+      .map(m => m.id);
+    const draftSet = new Set(drawerDraftMaterialIds);
+    const origSet = new Set(originalIds);
+
+    const addedMats = materials.filter(m => draftSet.has(m.id) && !origSet.has(m.id));
+    const removedMats = materials.filter(m => origSet.has(m.id) && !draftSet.has(m.id));
+
+    setSavingDrawerMapping(true);
+    try {
+      await Promise.all([
+        ...addedMats.map(m => api.updateMaterial(m.id, { supplier: targetSupplierName }, activeUser?.id)),
+        ...removedMats.map(m => api.updateMaterial(m.id, { supplier: '' }, activeUser?.id))
+      ]);
+
+      setDoubleCheckModal(null);
+      setNotification({
+        type: 'success',
+        text: `Katalog "${targetSupplierName}" tersimpan (+${addedMats.length} / -${removedMats.length}).`
+      });
+
+      await fetchMasterData();
+      if (typeof refreshData === 'function') await refreshData();
+    } catch (err) {
+      setNotification({ type: 'error', text: err.message });
+    } finally {
+      setSavingDrawerMapping(false);
+    }
+  };
+
+  const addToCart = (material, overrideQty = '', overrideDest = null) => {
+    const matchedSup = suppliers.find(s => (s.name || '').toLowerCase().trim() === String(material.supplier || '').toLowerCase().trim());
     setCart(prev => [...prev, {
       cart_id: Date.now() + Math.random(),
       request_key: `purchase-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
       material_id: material.id,
       name: material.name,
       unit: material.unit,
-      qty: '',
+      qty: overrideQty !== '' ? String(overrideQty) : '1',
       unit_price: material.price || '',
-      supplier_id: material.supplier || '',
+      supplier_id: matchedSup?.id || material.supplier_id || '',
       date: purchaseDate,
-      destination: 'RESTO',
+      destination: overrideDest || defaultDestination || 'RESTO',
+      delivery_notes: defaultDeliveryNotes || '',
       expiry_date: ''
     }]);
     setSearchQuery('');
     setShowSearchDropdown(false);
   };
+
+  useEffect(() => {
+    if (tab !== 'MONTHLY_AVG') return;
+    let active = true;
+    setLoadingMonthlyAvg(true);
+    api.getMonthlyStockAverageFromRealData(period)
+      .then(rows => {
+        if (active) setMonthlyAverageRows(rows || []);
+      })
+      .catch(err => {
+        console.warn('Error computing real monthly stock average:', err);
+        if (active) setMonthlyAverageRows([]);
+      })
+      .finally(() => {
+        if (active) setLoadingMonthlyAvg(false);
+      });
+    return () => { active = false; };
+  }, [tab, period, materials.length]);
 
   const updateCartItem = (cartId, field, value) => {
     setCart(prev => prev.map(item => item.cart_id === cartId ? { ...item, [field]: value } : item));
@@ -220,30 +562,35 @@ export default function Purchasing() {
   };
 
   const handleFinalSavePurchases = async () => {
-    const invalidItems = cart.filter(item => isNaN(parseFloat(item.qty)) || parseFloat(item.qty) <= 0 || isNaN(parseFloat(item.unit_price)) || parseFloat(item.unit_price) < 0);
-    if (invalidItems.length > 0) {
+    if (cart.some(isInvalidPurchaseCartItem)) {
       return setNotification({ type: 'error', text: 'Terdapat input Kuantitas atau Harga Satuan yang tidak valid (NaN atau <= 0) di keranjang.' });
     }
     setLoading(true);
     try {
-      await Promise.all(cart.map(item => api.createPurchaseEntry({
-        date: item.date || purchaseDate,
-        material_id: item.material_id,
-        supplier_id: item.supplier_id || null,
-        qty: parseFloat(item.qty),
-        unit: item.unit,
-        unit_price: parseFloat(item.unit_price),
-        notes: `Pembelian Multi-Cart by ${activeUser?.name || 'Sistem'}`,
-        destination: item.destination || 'RESTO',
-        expiry_date: item.expiry_date || null,
-        request_key: item.request_key || String(item.cart_id)
-      })));
+      const defaults = {
+        purchaseDate,
+        destination: defaultDestination,
+        deliveryNotes: defaultDeliveryNotes,
+        userName: activeUser?.name || 'Sistem'
+      };
+      const results = await Promise.allSettled(cart.map(item => api.createPurchaseEntry(buildPurchaseEntryPayload(item, defaults))));
+      const { succeededIds, failedReasons } = summarizePurchaseBatch(results, cart);
 
-      setCart([]);
       setShowConfirmModal(false);
-      setNotification({ type: 'success', text: `${cart.length} item berhasil disimpan ke gudang.` });
-      setPage(1);
-      fetchHistory(1, search);
+      if (failedReasons.length === 0) {
+        setCart([]);
+        setNotification({ type: 'success', text: `${succeededIds.size} item pembelian tersimpan.` });
+      } else {
+        setCart(prev => prev.filter(item => !succeededIds.has(item.cart_id)));
+        setNotification({
+          type: 'error',
+          text: `${succeededIds.size} item tersimpan, ${failedReasons.length} gagal (${failedReasons.slice(0, 2).join('; ')}). Item gagal tetap di keranjang untuk dicoba ulang.`
+        });
+      }
+      if (succeededIds.size > 0) {
+        setPage(1);
+        fetchHistory(1, search);
+      }
     } catch (err) {
       setNotification({ type: 'error', text: err.message });
     } finally {
@@ -251,11 +598,21 @@ export default function Purchasing() {
     }
   };
 
-  const handleDeleteHistory = async (purchaseId, itemName) => {
-    if (!window.confirm(`Hapus dan batalkan data pembelian harian "${itemName}"? Stok akan ditarik kembali secara otomatis.`)) return;
+  const handleDeleteHistory = (purchaseId, itemName) => {
+    setDoubleCheckModal({
+      type: 'DELETE_HISTORY',
+      title: 'Hapus Pembelian?',
+      subtitle: `Stok "${itemName}" akan dikembalikan otomatis.`,
+      purchaseId,
+      itemName
+    });
+  };
+
+  const executeDeleteHistory = async (purchaseId, itemName) => {
     setLoading(true);
     try {
       await api.deletePurchaseEntry(purchaseId);
+      setDoubleCheckModal(null);
       setNotification({ type: 'success', text: `Pembelian "${itemName}" berhasil dibatalkan.` });
       fetchHistory(page, search);
       fetchMasterData(); // Refresh current stock levels globally
@@ -266,14 +623,21 @@ export default function Purchasing() {
     }
   };
 
-  const handleBulkDeleteHistory = async () => {
+  const handleBulkDeleteHistory = () => {
     if (selectedPurchases.length === 0) return;
-    if (!window.confirm(`Hapus dan batalkan ${selectedPurchases.length} data pembelian harian terpilih? Stok akan ditarik kembali secara otomatis.`)) return;
+    setDoubleCheckModal({
+      type: 'BULK_DELETE_HISTORY',
+      title: `Hapus ${selectedPurchases.length} Pembelian?`,
+      subtitle: `Stok ${selectedPurchases.length} item terpilih akan dikembalikan.`,
+      count: selectedPurchases.length
+    });
+  };
 
+  const executeBulkDeleteHistory = async () => {
     setLoading(true);
     try {
-      // Gunakan API yang telah dioptimasi
       const { successCount, failedItems } = await api.bulkDeletePurchaseEntries(selectedPurchases);
+      setDoubleCheckModal(null);
 
       if (failedItems.length === 0) {
         setNotification({ type: 'success', text: `${successCount} data pembelian berhasil dibatalkan.` });
@@ -302,9 +666,7 @@ export default function Purchasing() {
   };
 
   const handleSelectAllMatchedHistory = () => {
-    if (window.confirm(`Pilih semua ${allMatchingIds.length} data pembelian yang cocok dengan filter saat ini (termasuk yang tidak tampil di halaman ini)?`)) {
-      setSelectedPurchases(allMatchingIds);
-    }
+    setSelectedPurchases(allMatchingIds);
   };
 
   const handleSelectHistory = (id) => {
@@ -313,37 +675,45 @@ export default function Purchasing() {
     );
   };
 
-  const handleEditHistory = async (p) => {
-    const newQty = prompt(`Edit QTY untuk pembelian harian "${p.materials?.name}":\nFormat: Angka. (Contoh: 10)`, p.qty);
-    if (newQty === null) return;
-    const qtyFloat = parseFloat(newQty);
-    if (isNaN(qtyFloat) || qtyFloat <= 0) return alert('Quantity harus angka valid > 0');
+  const handleEditHistory = (p) => {
+    setEditingPurchase({
+      id: p.id,
+      name: p.materials?.name || 'Bahan Baku',
+      unit: p.unit || p.materials?.unit || 'unit',
+      qty: String(p.qty ?? ''),
+      unit_price: String(p.unit_price ?? ''),
+      date: p.date || new Date().toISOString().split('T')[0],
+      notes: p.notes || ''
+    });
+  };
 
-    const newPrice = prompt(`Edit Harga Satuan (Rp) untuk pembelian harian "${p.materials?.name}":\nFormat: Angka bulat tanpa titik/koma. (Contoh: 15000)`, p.unit_price);
-    if (newPrice === null) return;
-    const priceFloat = parseFloat(newPrice);
-    if (isNaN(priceFloat) || priceFloat <= 0) return alert('Harga harus angka valid > 0');
-
-    const newNotes = prompt(`Edit Catatan untuk pembelian harian "${p.materials?.name}":`, p.notes || '');
-    if (newNotes === null) return;
-
-    // Optional date edit
-    const newDate = prompt(`Edit Tanggal untuk pembelian harian "${p.materials?.name}":\nFormat: YYYY-MM-DD. (Contoh: 2026-08-30)`, p.date);
-    if (newDate === null) return;
-    // basic date validation
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(newDate)) return alert('Format tanggal tidak valid. Harus YYYY-MM-DD');
+  const handleSaveEditHistory = async (e) => {
+    e.preventDefault();
+    if (!editingPurchase) return;
+    const qtyFloat = parseFloat(editingPurchase.qty);
+    const priceFloat = parseFloat(editingPurchase.unit_price);
+    if (isNaN(qtyFloat) || qtyFloat <= 0) {
+      return setNotification({ type: 'error', text: 'Kuantitas harus berupa angka lebih dari 0.' });
+    }
+    if (isNaN(priceFloat) || priceFloat < 0) {
+      return setNotification({ type: 'error', text: 'Harga satuan tidak valid.' });
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(editingPurchase.date)) {
+      return setNotification({ type: 'error', text: 'Format tanggal harus YYYY-MM-DD.' });
+    }
 
     setLoading(true);
     try {
-      await api.editTransactionAndAdjustStock(p.id, {
+      await api.editTransactionAndAdjustStock(editingPurchase.id, {
         qty: qtyFloat,
         unit_price: priceFloat,
-        notes: newNotes,
-        date: newDate
+        notes: editingPurchase.notes,
+        date: editingPurchase.date
       });
-      setNotification({ type: 'success', text: `Data pembelian "${p.materials?.name}" berhasil diperbarui.` });
-      fetchHistory(page, search);
-      fetchMasterData(); // Refresh current stock levels globally
+      setNotification({ type: 'success', text: `Pembelian "${editingPurchase.name}" diperbarui.` });
+      setEditingPurchase(null);
+      fetchHistory(page, search, period);
+      fetchMasterData();
     } catch (err) {
       setNotification({ type: 'error', text: err.message });
     } finally {
@@ -355,27 +725,41 @@ export default function Purchasing() {
     e.preventDefault();
     setLoading(true);
     try {
+      const assignedSupplier = normalizeSupplierName(newMaterialData.supplier);
       const payload = {
         name: newMaterialData.name,
         category: newMaterialData.category,
         unit: newMaterialData.unit,
         price: parseFloat(newMaterialData.price) || 0,
-        min_stock: parseFloat(newMaterialData.min_stock) || 15
+        min_stock: parseFloat(newMaterialData.min_stock) || 15,
+        supplier: assignedSupplier
       };
       const created = await api.createMaterial(payload);
 
-      // Auto add to cart
-      addToCart({
-        id: created.id,
-        name: created.name,
-        unit: created.unit,
-        price: created.price,
-        supplier: created.supplier
-      });
+      // Auto add to cart only when user is on Daily Purchases tab
+      if (tab === 'PURCHASES') {
+        addToCart({
+          id: created.id,
+          name: created.name,
+          unit: created.unit,
+          price: created.price,
+          supplier: created.supplier
+        });
+      }
+
+      if (supplierDrawer && isMaterialInSupplier(assignedSupplier, supplierDrawer.name)) {
+        setDrawerDraftMaterialIds(prev => (prev.includes(created.id) ? prev : [...prev, created.id]));
+      }
 
       setShowNewMaterialModal(false);
-      setNotification({ type: 'success', text: `Bahan ${created.name} berhasil dibuat & dimasukkan ke keranjang.` });
-      fetchMasterData(); // Refresh the list in the background
+      setNotification({
+        type: 'success',
+        text: assignedSupplier
+          ? `Bahan "${created.name}" ditambahkan ke "${assignedSupplier}".`
+          : `Bahan "${created.name}" ditambahkan.`
+      });
+      await fetchMasterData();
+      if (typeof refreshData === 'function') await refreshData();
     } catch (err) {
       setNotification({ type: 'error', text: err.message });
       setLoading(false); // Reset loading if error, otherwise it resets when fetching
@@ -402,7 +786,7 @@ export default function Purchasing() {
     try {
       const allRows = await fetchAllForExport();
       if (allRows.length !== totalCount) {
-        console.warn(`[Export] Baris tertarik (${allRows.length}) tidak sama dengan totalCount (${totalCount}) — periksa filter/pagination di getPurchaseEntriesPaged.`);
+        console.warn(`[Export] Baris tertarik (${allRows.length}) tidak sama dengan totalCount (${totalCount}) - periksa filter/pagination di getPurchaseEntriesPaged.`);
       }
       const rows = allRows.map((p, idx) => ({
         'NO': idx + 1,
@@ -423,7 +807,7 @@ export default function Purchasing() {
       });
     } catch (err) {
       console.error(err);
-      alert('Gagal mengekspor data pembelian');
+      window.dispatchEvent(new CustomEvent('barventis:toast', { detail: { message: 'Gagal mengekspor data pembelian', type: 'warning' } }));
     }
   };
 
@@ -431,7 +815,7 @@ export default function Purchasing() {
     try {
       const allRows = await fetchAllForExport();
       if (allRows.length !== totalCount) {
-        console.warn(`[Export] Baris tertarik (${allRows.length}) tidak sama dengan totalCount (${totalCount}) — periksa filter/pagination di getPurchaseEntriesPaged.`);
+        console.warn(`[Export] Baris tertarik (${allRows.length}) tidak sama dengan totalCount (${totalCount}) - periksa filter/pagination di getPurchaseEntriesPaged.`);
       }
       const columns = [
         { key: 'no', label: '#' },
@@ -452,7 +836,7 @@ export default function Purchasing() {
       await exportWithAudit({
         format: 'pdf',
         filename: `Riwayat_Pembelian_${period || 'Semua'}`,
-        title: `Log Riwayat Pembelian Harian — Periode: ${period || 'Semua'}`,
+        title: `Log Riwayat Pembelian Harian - Periode: ${period || 'Semua'}`,
         tenantName: 'BARVENTIS - Sistem Manajemen Gudang',
         columns,
         rows,
@@ -461,7 +845,7 @@ export default function Purchasing() {
       });
     } catch (err) {
       console.error(err);
-      alert('Gagal mengekspor PDF pembelian');
+      window.dispatchEvent(new CustomEvent('barventis:toast', { detail: { message: 'Gagal mengekspor PDF pembelian', type: 'warning' } }));
     }
   };
 
@@ -477,12 +861,7 @@ export default function Purchasing() {
 
   return (
     <div className="fade-in">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px', flexWrap: 'wrap', gap: '12px' }}>
-        <div>
-          <h2 style={{ fontSize: '1.5rem', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '4px' }}>Purchasing & Suppliers</h2>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.875rem' }}>Catat pembelian harian dan kelola master data supplier.</p>
-        </div>
-      </div>
+
 
       {notification && (
         <div style={{ padding: '14px 20px', borderRadius: 'var(--radius-lg)', marginBottom: '20px', background: notification.type === 'success' ? 'rgba(16,185,129,0.06)' : 'rgba(239,68,68,0.06)', border: `1px solid ${notification.type === 'success' ? 'rgba(16,185,129,0.2)' : 'rgba(239,68,68,0.2)'}` }}>
@@ -490,43 +869,313 @@ export default function Purchasing() {
         </div>
       )}
 
-      {/* Tabs */}
-      <div style={{ display: 'flex', gap: '4px', background: 'var(--bg-tertiary)', padding: '4px', borderRadius: 'var(--radius-md)', width: 'fit-content', marginBottom: '20px' }}>
-        <button className={`btn ${tab === 'PURCHASES' ? 'btn-primary' : ''}`} style={{ background: tab === 'PURCHASES' ? '' : 'transparent', color: tab === 'PURCHASES' ? '' : 'var(--text-secondary)' }} onClick={() => setTab('PURCHASES')}>Daily Purchases</button>
-        <button className={`btn ${tab === 'SUPPLIERS' ? 'btn-primary' : ''}`} style={{ background: tab === 'SUPPLIERS' ? '' : 'transparent', color: tab === 'SUPPLIERS' ? '' : 'var(--text-secondary)' }} onClick={() => setTab('SUPPLIERS')}>Supplier Master</button>
+      {/* Tabs (FT-04.1, FT-04.2, FT-04.3 + Stakeholder v3.0 Matrix & Petty Cash Accurate) */}
+      <div style={{ display: 'flex', gap: '4px', background: 'var(--bg-tertiary)', padding: '4px', borderRadius: 'var(--radius-md)', width: 'fit-content', maxWidth: '100%', overflowX: 'auto', marginBottom: '20px' }}>
+        <button className={`btn ${tab === 'PURCHASES' ? 'btn-primary' : ''}`} style={{ background: tab === 'PURCHASES' ? '' : 'transparent', color: tab === 'PURCHASES' ? '' : 'var(--text-secondary)', whiteSpace: 'nowrap' }} onClick={() => setTab('PURCHASES')}>Pembelian Harian</button>
+        <button className={`btn ${tab === 'MONTHLY_MATRIX' ? 'btn-primary' : ''}`} style={{ background: tab === 'MONTHLY_MATRIX' ? '' : 'transparent', color: tab === 'MONTHLY_MATRIX' ? '' : 'var(--text-secondary)', whiteSpace: 'nowrap' }} onClick={() => setTab('MONTHLY_MATRIX')}>Rekap Tgl 1-31</button>
+        <button className={`btn ${tab === 'PETTY_CASH_ACCURATE' ? 'btn-primary' : ''}`} style={{ background: tab === 'PETTY_CASH_ACCURATE' ? '' : 'transparent', color: tab === 'PETTY_CASH_ACCURATE' ? '' : 'var(--text-secondary)', whiteSpace: 'nowrap' }} onClick={() => setTab('PETTY_CASH_ACCURATE')}>Petty Cash &amp; Tempo</button>
+        <button className={`btn ${tab === 'MONTHLY_AVG' ? 'btn-primary' : ''}`} style={{ background: tab === 'MONTHLY_AVG' ? '' : 'transparent', color: tab === 'MONTHLY_AVG' ? '' : 'var(--text-secondary)', whiteSpace: 'nowrap' }} onClick={() => setTab('MONTHLY_AVG')}>Acuan Stok Bulanan</button>
+        <button className={`btn ${tab === 'SUPPLIERS' ? 'btn-primary' : ''}`} style={{ background: tab === 'SUPPLIERS' ? '' : 'transparent', color: tab === 'SUPPLIERS' ? '' : 'var(--text-secondary)', whiteSpace: 'nowrap' }} onClick={() => setTab('SUPPLIERS')}>Daftar Supplier</button>
       </div>
+
+      {tab === 'MONTHLY_MATRIX' && (
+        <PurchasingMatrixAndPettyCash
+          mode="MATRIX"
+          purchases={purchases}
+          materials={materials}
+          period={period}
+          onPeriodChange={setPeriod}
+          activeUser={activeUser}
+        />
+      )}
+
+      {tab === 'PETTY_CASH_ACCURATE' && (
+        <PurchasingMatrixAndPettyCash
+          mode="PETTY_CASH"
+          purchases={purchases}
+          materials={materials}
+          period={period}
+          activeUser={activeUser}
+        />
+      )}
 
       {tab === 'SUPPLIERS' && (
         <div className="glass-card" style={{ padding: '24px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '20px', flexWrap: 'wrap', gap: '12px' }}>
-            <h3 style={{ fontSize: '1.1rem', fontWeight: 700 }}>Daftar Supplier</h3>
-            <div style={{ display: 'flex', gap: '8px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '20px', flexWrap: 'wrap', gap: '12px' }}>
+            <div>
+              <h3 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '4px' }}>Daftar Supplier</h3>
+              <p style={{ fontSize: '0.83rem', color: 'var(--text-secondary)', margin: 0 }}>
+                Kelola kontak dan bahan supplier.
+              </p>
+            </div>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
               <button className="btn btn-secondary" onClick={() => setShowBulkImport(true)}>
                 <UploadCloud size={16} style={{ marginRight: '8px' }}/> Import Excel
               </button>
-              <button className="btn btn-primary" onClick={() => setEditSupplier({ name: '', phone: '', address: '', contact_person: '' })}>
+              <button className="btn btn-primary" onClick={() => openSupplierModal(null)}>
                 <Plus size={16} style={{ marginRight: '8px' }}/> Tambah Supplier
               </button>
             </div>
           </div>
+
+          {/* Filter & Summary Bar */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginBottom: '16px', flexWrap: 'wrap' }}>
+            <div style={{ position: 'relative', flex: '1 1 280px', maxWidth: '420px' }}>
+              <Search size={16} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
+              <input
+                type="text"
+                className="form-control"
+                style={{ paddingLeft: '36px' }}
+                placeholder="Cari supplier, kontak, atau bahan..."
+                value={supplierSearch}
+                onChange={e => setSupplierSearch(e.target.value)}
+              />
+            </div>
+            <div style={{ display: 'flex', gap: '12px', fontSize: '0.82rem', color: 'var(--text-secondary)', flexWrap: 'wrap' }}>
+              <span>Total Supplier: <strong style={{ color: 'var(--text-primary)' }}>{suppliers.length}</strong></span>
+              <span>•</span>
+              <span>
+                Bahan Terdaftar: <strong style={{ color: 'var(--accent)' }}>{materials.filter(m => Boolean(normalizeSupplierName(m.supplier))).length}</strong> / {materials.length} Bahan
+              </span>
+            </div>
+          </div>
+
           <div className="table-container">
             <table className="custom-table">
               <thead>
-                <tr><th>Nama</th><th>Kontak</th><th>No HP</th><th>Alamat</th><th style={{ width: '80px' }}>Aksi</th></tr>
+                <tr>
+                  <th>Nama Supplier</th>
+                  <th>Kontak & Telepon</th>
+                  <th>Alamat</th>
+                  <th>Bahan Terdaftar</th>
+                  <th style={{ width: '190px', textAlign: 'right' }}>Aksi</th>
+                </tr>
               </thead>
               <tbody>
-                {suppliers.map(s => (
-                  <tr key={s.id} onClick={(e) => { if(!e.target.closest('button')) setSupplierDrawer(s); }} style={{ cursor: 'pointer' }}>
-                    <td style={{ fontWeight: 600, color: 'var(--accent)' }}>{s.name}</td>
-                    <td>{s.contact_person || '-'}</td>
-                    <td>{s.phone || '-'}</td>
-                    <td>{s.address || '-'}</td>
-                    <td>
-                      <button className="btn" style={{ padding: '4px', color: 'var(--accent)' }} onClick={() => setEditSupplier(s)}><Edit2 size={16}/></button>
+                {suppliers
+                  .filter(s => {
+                    const q = supplierSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    const linkedMats = materials.filter(m => isMaterialInSupplier(m.supplier, s.name));
+                    return (
+                      (s.name || '').toLowerCase().includes(q) ||
+                      (s.contact_person || '').toLowerCase().includes(q) ||
+                      (s.phone || '').toLowerCase().includes(q) ||
+                      linkedMats.some(m => (m.name || '').toLowerCase().includes(q))
+                    );
+                  })
+                  .map(s => {
+                    const supplierMats = materials.filter(m => isMaterialInSupplier(m.supplier, s.name));
+                    return (
+                      <tr
+                        key={s.id}
+                        onClick={(e) => {
+                          if (!e.target.closest('button')) {
+                            openSupplierDrawer(s);
+                          }
+                        }}
+                        style={{ cursor: 'pointer' }}
+                      >
+                        <td>
+                          <div style={{ fontWeight: 700, color: 'var(--accent)', fontSize: '0.95rem' }}>{s.name}</div>
+                        </td>
+                        <td>
+                          <div style={{ fontWeight: 600, fontSize: '0.85rem' }}>{s.contact_person || '-'}</div>
+                          <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>{s.phone || '-'}</div>
+                        </td>
+                        <td style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', maxWidth: '220px' }}>
+                          {s.address || '-'}
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                              <span
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '5px',
+                                  padding: '3px 10px',
+                                  borderRadius: '6px',
+                                  fontSize: '0.78rem',
+                                  fontWeight: 700,
+                                  background: supplierMats.length > 0 ? 'rgba(16, 185, 129, 0.12)' : 'rgba(245, 158, 11, 0.12)',
+                                  color: supplierMats.length > 0 ? 'var(--success)' : 'var(--warning)',
+                                  border: `1px solid ${supplierMats.length > 0 ? 'rgba(16, 185, 129, 0.25)' : 'rgba(245, 158, 11, 0.25)'}`
+                                }}
+                              >
+                                <Package size={13} />
+                                {supplierMats.length > 0 ? `${supplierMats.length} Bahan` : 'Belum diatur'}
+                              </span>
+                            </div>
+                            {supplierMats.length > 0 && (
+                              <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                                {supplierMats.slice(0, 3).map(m => (
+                                  <span
+                                    key={m.id}
+                                    style={{
+                                      fontSize: '0.72rem',
+                                      padding: '2px 7px',
+                                      borderRadius: '4px',
+                                      background: 'var(--bg-tertiary)',
+                                      color: 'var(--text-secondary)',
+                                      border: '1px solid var(--border)'
+                                    }}
+                                  >
+                                    {m.name}
+                                  </span>
+                                ))}
+                                {supplierMats.length > 3 && (
+                                  <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', alignSelf: 'center' }}>
+                                    +{supplierMats.length - 3} lainnya
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </td>
+                        <td style={{ textAlign: 'right' }}>
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              style={{ padding: '5px 10px', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                              title="Cek & Kelola Daftar Bahan Supplier"
+                              onClick={() => openSupplierDrawer(s)}
+                            >
+                              <Package size={14} /> Kelola Bahan
+                            </button>
+                            <button
+                              type="button"
+                              className="btn"
+                              style={{ padding: '6px', color: 'var(--accent)', background: 'var(--bg-tertiary)' }}
+                              title="Edit Supplier & Pemetaan Bahan"
+                              onClick={() => openSupplierModal(s)}
+                            >
+                              <Edit2 size={15} />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn"
+                              style={{ padding: '6px', color: 'var(--danger)', background: 'rgba(239, 68, 68, 0.08)' }}
+                              title="Hapus Supplier"
+                              onClick={() => handleDeleteSupplier(s)}
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                {suppliers.length === 0 && (
+                  <tr>
+                    <td colSpan="5" style={{ textAlign: 'center', padding: '28px', color: 'var(--text-secondary)' }}>
+                      Belum ada data supplier. Klik <strong>+ Tambah Supplier</strong> untuk menambahkan.
                     </td>
                   </tr>
-                ))}
-                {suppliers.length === 0 && <tr><td colSpan="5" style={{ textAlign: 'center' }}>Belum ada data supplier.</td></tr>}
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {tab === 'MONTHLY_AVG' && (
+        <div className="glass-card" style={{ padding: '24px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px', marginBottom: '20px' }}>
+            <div>
+              <h3 style={{ fontSize: '1.15rem', fontWeight: 800, marginBottom: '4px', color: 'var(--text-primary)' }}>
+                Acuan Stok 1 Bulan (Otomatis dari Average Data Riil)
+              </h3>
+              <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', margin: 0 }}>
+                Dihitung otomatis dari rata-rata pemakaian dan pembelian riil pada sistem (tanpa perlu input target manual).
+              </p>
+            </div>
+            <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+              <div style={{ position: 'relative', width: '240px' }}>
+                <Search size={15} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
+                <input
+                  type="text"
+                  className="form-control"
+                  style={{ paddingLeft: '34px', fontSize: '0.84rem' }}
+                  placeholder="Cari bahan baku..."
+                  value={monthlyAvgSearch}
+                  onChange={e => setMonthlyAvgSearch(e.target.value)}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="table-container">
+            <table className="custom-table">
+              <thead>
+                <tr>
+                  <th>Nama Bahan Baku</th>
+                  <th>Kategori</th>
+                  <th style={{ textAlign: 'right' }}>Total Pemakaian Riil</th>
+                  <th style={{ textAlign: 'right' }}>Rata-rata / Hari (Average)</th>
+                  <th style={{ textAlign: 'right' }}>Acuan Stok 1 Bulan (30 Hari)</th>
+                  <th style={{ textAlign: 'right' }}>Stok Saat Ini (Resto + Central)</th>
+                  <th style={{ textAlign: 'right' }}>Rekomendasi Beli</th>
+                  <th style={{ textAlign: 'center' }}>Aksi Cepat</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loadingMonthlyAvg ? (
+                  <tr>
+                    <td colSpan="8" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>
+                      Menghitung rata-rata dari data transaksi riil...
+                    </td>
+                  </tr>
+                ) : (
+                  monthlyAverageRows
+                    .filter(r => !monthlyAvgSearch.trim() || (r.name || '').toLowerCase().includes(monthlyAvgSearch.toLowerCase()))
+                    .map(row => (
+                      <tr key={row.material_id}>
+                        <td style={{ fontWeight: 700 }}>{row.name}</td>
+                        <td><span className="badge badge-info" style={{ fontSize: '0.7rem' }}>{row.category || '-'}</span></td>
+                        <td style={{ textAlign: 'right', fontFamily: 'monospace' }}>
+                          {row.total_real_usage} {row.unit} <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>({row.active_days} hr)</span>
+                        </td>
+                        <td style={{ textAlign: 'right', fontWeight: 600, color: 'var(--accent)', fontFamily: 'monospace' }}>
+                          {row.avg_daily_usage} {row.unit}/hari
+                        </td>
+                        <td style={{ textAlign: 'right', fontWeight: 800, color: 'var(--text-primary)', fontFamily: 'monospace' }}>
+                          {row.monthly_reference_qty} {row.unit}
+                        </td>
+                        <td style={{ textAlign: 'right', fontFamily: 'monospace' }}>
+                          {row.current_total_stock} {row.unit}
+                        </td>
+                        <td style={{ textAlign: 'right', fontWeight: 700, color: row.suggested_restock_qty > 0 ? 'var(--warning)' : 'var(--success)', fontFamily: 'monospace' }}>
+                          {row.suggested_restock_qty > 0 ? `+${row.suggested_restock_qty} ${row.unit}` : 'Stok Cukup'}
+                        </td>
+                        <td style={{ textAlign: 'center' }}>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ padding: '5px 10px', fontSize: '0.75rem', fontWeight: 700 }}
+                            onClick={() => {
+                              const matObj = materials.find(m => m.id === row.material_id) || {
+                                id: row.material_id,
+                                name: row.name,
+                                unit: row.unit,
+                                price: row.price || 0,
+                                supplier: row.supplier || ''
+                              };
+                              addToCart(matObj, Math.max(1, Math.ceil(row.suggested_restock_qty || row.avg_daily_usage || 1)), defaultDestination);
+                              setTab('PURCHASES');
+                              setNotification({
+                                type: 'success',
+                                text: `"${row.name}" dimasukkan ke Keranjang Pembelian Harian berdasarkan acuan average riil.`
+                              });
+                            }}
+                          >
+                            + Masuk Keranjang
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                )}
               </tbody>
             </table>
           </div>
@@ -540,31 +1189,79 @@ export default function Purchasing() {
           <div className="glass-card no-print" style={{ padding: '24px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '16px', borderBottom: '1px solid var(--border)', paddingBottom: '20px', marginBottom: '20px' }}>
               <div>
-                <h3 style={{ fontSize: '1.1rem', fontWeight: 700 }}>Keranjang Pembelian Harian</h3>
-                <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>Cari bahan baku, atur jumlah dan harga, lalu simpan semua dalam satu klik.</p>
+                <h3 style={{ fontSize: '1.1rem', fontWeight: 700 }}>Keranjang Pembelian</h3>
+                <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>Cari bahan, atur jumlah dan harga.</p>
               </div>
               
               <div style={{ display: 'flex', gap: '8px' }}>
                 <button className="btn btn-secondary" onClick={() => setShowBulkImportPurchases(true)}>
-                  <UploadCloud size={16} style={{ marginRight: '8px' }}/> Bulk Import Pembelian
+                  Import Excel
                 </button>
               </div>
 
-              {/* Global Cart Info (Date & Recorder) */}
-              <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'var(--bg-tertiary)', padding: '6px 12px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)' }}>
-                  <User size={16} style={{ color: 'var(--accent)' }} />
-                  <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Oleh: <strong style={{ color: 'var(--text-primary)' }}>{activeUser?.name || '-'}</strong></span>
+              {/* Global Cart Info (Clean UI without decorative icons + Source Category Tag for Owner/Purchasing) */}
+              <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', width: '100%', paddingTop: '12px', borderTop: '1px dashed var(--border)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'var(--bg-tertiary)', padding: '8px 12px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)' }}>
+                  <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>Oleh: <strong style={{ color: 'var(--text-primary)' }}>{activeUser?.name || '-'}</strong></span>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'var(--bg-tertiary)', padding: '6px 12px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)' }}>
-                  <Calendar size={16} style={{ color: 'var(--accent)' }} />
-                  <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Tanggal Pembelian Default:</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'var(--bg-tertiary)', padding: '8px 12px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)' }}>
+                  <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>Tanggal Beli:</span>
                   <input
                     type="date"
                     className="form-control"
-                    style={{ padding: '2px 6px', height: 'auto', background: 'transparent', border: 'none', width: '130px', fontWeight: 600 }}
+                    style={{ padding: '2px 6px', height: 'auto', background: 'transparent', border: 'none', width: '132px', fontWeight: 700, fontSize: '0.82rem' }}
                     value={purchaseDate}
-                    onChange={e => setPurchaseDate(e.target.value)}
+                    onChange={e => {
+                      const nextDate = e.target.value;
+                      setPurchaseDate(nextDate);
+                      setCart(prev => prev.map(it => ({ ...it, date: nextDate })));
+                    }}
+                  />
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'var(--bg-tertiary)', padding: '8px 12px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)' }}>
+                  <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-primary)' }}>Jenis Pencatatan:</span>
+                  <select
+                    aria-label="Pilih Jenis Pencatatan Pembelian"
+                    className="form-control"
+                    style={{ padding: '4px 10px', height: 'auto', width: 'auto', fontWeight: 700, fontSize: '0.82rem', background: 'var(--bg-secondary)', color: 'var(--text-primary)' }}
+                    value={entryCategory}
+                    onChange={e => setEntryCategory(e.target.value)}
+                  >
+                    <option value="PO_SUPPLIER">Realisasi PO Supplier</option>
+                    <option value="TRANSFER_CENTRAL">Transfer dari Central ke Resto</option>
+                    <option value="DIRECT_DAILY">Belanja Harian / Operasional</option>
+                  </select>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'var(--accent-glow)', padding: '8px 12px', borderRadius: 'var(--radius-md)', border: '1px solid var(--accent)' }}>
+                  <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-primary)' }}>Arah Tujuan Kirim:</span>
+                  <select
+                    aria-label="Pilih Tujuan Pengiriman Pembelian Harian"
+                    className="form-control"
+                    style={{ padding: '4px 10px', height: 'auto', width: 'auto', fontWeight: 800, fontSize: '0.82rem', background: 'var(--bg-secondary)', color: 'var(--accent)' }}
+                    value={defaultDestination}
+                    onChange={e => {
+                      const nextDest = e.target.value;
+                      setDefaultDestination(nextDest);
+                      setCart(prev => prev.map(it => ({ ...it, destination: nextDest })));
+                    }}
+                  >
+                    <option value="RESTO">Kirim ke RESTO (Gudang Cabang)</option>
+                    <option value="CENTRAL">Kirim ke CENTRAL (Gudang Pusat)</option>
+                  </select>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: '1 1 220px', background: 'var(--bg-tertiary)', padding: '6px 12px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)' }}>
+                  <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>Keterangan:</span>
+                  <input
+                    type="text"
+                    className="form-control"
+                    style={{ padding: '4px 8px', height: 'auto', background: 'transparent', border: 'none', fontSize: '0.82rem', width: '100%' }}
+                    placeholder="Contoh: No PO / Transfer dari Central ke Resto / Belanja mendadak..."
+                    value={defaultDeliveryNotes}
+                    onChange={e => {
+                      const val = e.target.value;
+                      setDefaultDeliveryNotes(val);
+                      setCart(prev => prev.map(it => ({ ...it, delivery_notes: val })));
+                    }}
                   />
                 </div>
               </div>
@@ -579,7 +1276,7 @@ export default function Purchasing() {
                   type="text"
                   className="form-control"
                   style={{ padding: '14px 16px 14px 44px', fontSize: '1rem', background: 'var(--bg-tertiary)', borderColor: showSearchDropdown ? 'var(--accent)' : 'var(--border)' }}
-                  placeholder="Ketik nama bahan baku untuk menambah ke keranjang..."
+                  placeholder="Cari nama bahan baku..."
                   value={searchQuery}
                   onChange={(e) => {
                     setSearchQuery(e.target.value);
@@ -628,19 +1325,20 @@ export default function Purchasing() {
               )}
             </div>
 
-            {/* Cart Table */}
+            {/* Cart Table - 100% Column-Aligned with Explicit Tujuan Kirim (RESTO vs CENTRAL) & Tanggal (FT-04.1 & FT-04.2) */}
             <div className="table-container" style={{ minHeight: '150px' }}>
               <table className="custom-table">
                 <thead>
                   <tr>
                     <th>Bahan Baku</th>
-                    <th style={{ width: '120px' }}>Supplier</th>
-                    <th style={{ width: '130px' }}>Expired (FEFO)</th>
-                    <th style={{ width: '130px' }}>Tanggal</th>
-                    <th style={{ width: '100px', textAlign: 'right' }}>Qty</th>
-                    <th style={{ width: '60px' }}>Unit</th>
-                    <th style={{ width: '140px', textAlign: 'right' }}>Harga Satuan</th>
-                    <th style={{ width: '140px', textAlign: 'right' }}>Total Harga</th>
+                    <th style={{ width: '135px' }}>Supplier</th>
+                    <th style={{ width: '130px' }}>Tujuan Kirim</th>
+                    <th style={{ width: '125px' }}>Tanggal Beli</th>
+                    <th style={{ width: '125px' }}>Expired (Opsional)</th>
+                    <th style={{ width: '95px', textAlign: 'right' }}>Qty Beli *</th>
+                    <th style={{ width: '60px' }}>Satuan</th>
+                    <th style={{ width: '135px', textAlign: 'right' }}>Harga / Unit (Rp)</th>
+                    <th style={{ width: '135px', textAlign: 'right' }}>Subtotal (Rp)</th>
                     <th style={{ width: '50px', textAlign: 'center' }}>Hapus</th>
                   </tr>
                 </thead>
@@ -657,25 +1355,48 @@ export default function Purchasing() {
                               value={item.supplier_id}
                               onChange={(e) => updateCartItem(item.cart_id, 'supplier_id', e.target.value)}
                             >
-                              <option value="">(Tunai / Tidak ada)</option>
+                              <option value="">(Tunai / Pasar)</option>
                               {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                            </select>
+                          </td>
+                          <td>
+                            <select
+                              className="form-control"
+                              style={{ padding: '6px 8px', fontSize: '0.8rem', fontWeight: 700, color: (item.destination || 'RESTO') === 'CENTRAL' ? '#2563eb' : 'var(--accent)' }}
+                              value={item.destination || defaultDestination || 'RESTO'}
+                              onChange={(e) => updateCartItem(item.cart_id, 'destination', e.target.value)}
+                            >
+                              <option value="RESTO">RESTO (Cabang)</option>
+                              <option value="CENTRAL">CENTRAL (Pusat)</option>
                             </select>
                           </td>
                           <td>
                             <input
                               type="date"
                               className="form-control"
-                              style={{ padding: '6px 8px', fontSize: '0.8rem', borderColor: !item.expiry_date ? 'var(--danger)' : 'var(--border)' }}
-                              value={item.expiry_date}
+                              style={{ padding: '6px 8px', fontSize: '0.8rem' }}
+                              value={item.date || purchaseDate}
+                              onChange={(e) => updateCartItem(item.cart_id, 'date', e.target.value)}
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="date"
+                              className="form-control"
+                              style={{ padding: '6px 8px', fontSize: '0.8rem' }}
+                              value={item.expiry_date || ''}
                               onChange={(e) => updateCartItem(item.cart_id, 'expiry_date', e.target.value)}
                             />
                           </td>
                           <td style={{ textAlign: 'right' }}>
                             <input
                               type="number"
-                              min="0"
+                              inputMode="decimal"
+                              step="any"
+                              min="0.01"
+                              placeholder="0"
                               className="form-control text-right"
-                              style={{ width: '80px', padding: '6px 8px' }}
+                              style={{ width: '85px', padding: '6px 8px', fontWeight: 700 }}
                               value={item.qty === 0 ? '' : item.qty}
                               onChange={(e) => updateCartItem(item.cart_id, 'qty', e.target.value)}
                             />
@@ -684,43 +1405,56 @@ export default function Purchasing() {
                           <td style={{ textAlign: 'right' }}>
                             <input
                               type="number"
+                              inputMode="decimal"
                               min="0"
+                              placeholder="Harga"
                               className="form-control text-right"
                               style={{ width: '120px', padding: '6px 8px' }}
                               value={item.unit_price === 0 ? '' : item.unit_price}
                               onChange={(e) => updateCartItem(item.cart_id, 'unit_price', e.target.value)}
                             />
                           </td>
-                          <td style={{ textAlign: 'right', fontWeight: 600 }}>
-                            {formatIDR(item.qty * item.unit_price)}
+                          <td style={{ textAlign: 'right', fontWeight: 700 }}>
+                            {formatIDR((parseFloat(item.qty) || 0) * (parseFloat(item.unit_price) || 0))}
                           </td>
                           <td style={{ textAlign: 'center' }}>
-                            <button className="btn" style={{ padding: '4px', color: 'var(--danger)' }} onClick={() => removeFromCart(item.cart_id)}>
+                            <button type="button" className="btn" style={{ padding: '4px', color: 'var(--danger)' }} onClick={() => removeFromCart(item.cart_id)}>
                               <Trash2 size={16} />
                             </button>
                           </td>
                         </tr>
                       ) : (
                         <tr>
-                          <td colSpan="8" style={{ padding: 0 }}>
+                          <td colSpan="10" style={{ padding: 0 }}>
                             <SwipeableItem onDelete={() => removeFromCart(item.cart_id)}>
                               <div className="p-3 bg-white border-b border-gray-100 flex flex-col gap-2">
                                 <div className="flex justify-between items-start">
                                   <div className="font-bold text-sm">{item.name} <span className="font-normal text-xs text-gray-500">({item.unit})</span></div>
-                                  <div className="font-bold text-primary">{formatIDR(item.qty * item.unit_price)}</div>
+                                  <div className="font-bold text-primary">{formatIDR((parseFloat(item.qty) || 0) * (parseFloat(item.unit_price) || 0))}</div>
                                 </div>
                                 <div className="grid grid-cols-2 gap-2 mt-1">
                                   <div>
-                                    <label className="text-[10px] text-gray-500">Qty</label>
-                                    <input type="number" className="form-control text-sm py-1 px-2" value={item.qty} onChange={(e) => updateCartItem(item.cart_id, 'qty', e.target.value)} />
+                                    <label className="text-[10px] text-gray-500 font-semibold">Tujuan Kirim</label>
+                                    <select className="form-control text-xs py-1.5 px-2 font-bold" value={item.destination || defaultDestination || 'RESTO'} onChange={(e) => updateCartItem(item.cart_id, 'destination', e.target.value)}>
+                                      <option value="RESTO">RESTO (Cabang)</option>
+                                      <option value="CENTRAL">CENTRAL (Pusat)</option>
+                                    </select>
                                   </div>
                                   <div>
-                                    <label className="text-[10px] text-gray-500">Harga Satuan</label>
-                                    <input type="number" className="form-control text-sm py-1 px-2" value={item.unit_price} onChange={(e) => updateCartItem(item.cart_id, 'unit_price', e.target.value)} />
+                                    <label className="text-[10px] text-gray-500 font-semibold">Tanggal Beli</label>
+                                    <input type="date" className="form-control text-xs py-1.5 px-2" value={item.date || purchaseDate} onChange={(e) => updateCartItem(item.cart_id, 'date', e.target.value)} />
+                                  </div>
+                                  <div>
+                                    <label className="text-[10px] text-gray-500 font-semibold">Qty Beli ({item.unit})</label>
+                                    <input type="number" inputMode="decimal" className="form-control text-sm py-1.5 px-2 font-bold" value={item.qty} onChange={(e) => updateCartItem(item.cart_id, 'qty', e.target.value)} />
+                                  </div>
+                                  <div>
+                                    <label className="text-[10px] text-gray-500 font-semibold">Harga Satuan (Rp)</label>
+                                    <input type="number" inputMode="decimal" className="form-control text-sm py-1.5 px-2" value={item.unit_price} onChange={(e) => updateCartItem(item.cart_id, 'unit_price', e.target.value)} />
                                   </div>
                                   <div className="col-span-2">
-                                    <label className="text-[10px] text-red-500 font-bold">Expired Date (FEFO)</label>
-                                    <input type="date" className="form-control text-sm py-1 px-2 border-red-300" value={item.expiry_date} onChange={(e) => updateCartItem(item.cart_id, 'expiry_date', e.target.value)} />
+                                    <label className="text-[10px] text-gray-500">Expired Date (Opsional - FEFO)</label>
+                                    <input type="date" className="form-control text-xs py-1.5 px-2" value={item.expiry_date || ''} onChange={(e) => updateCartItem(item.cart_id, 'expiry_date', e.target.value)} />
                                   </div>
                                 </div>
                               </div>
@@ -733,9 +1467,8 @@ export default function Purchasing() {
 
                   {cart.length === 0 && (
                     <tr>
-                      <td colSpan="7" style={{ textAlign: 'center', padding: '32px 0', color: 'var(--text-muted)' }}>
-                        <ShoppingCart size={32} style={{ margin: '0 auto 8px', opacity: 0.5 }} />
-                        <div>Keranjang kosong. Cari bahan baku di atas.</div>
+                      <td colSpan="10" style={{ textAlign: 'center', padding: '32px 0', color: 'var(--text-muted)' }}>
+                        <div>Keranjang kosong. Cari bahan baku di atas untuk mengatur jumlah, harga, dan arah tujuan (RESTO / CENTRAL).</div>
                       </td>
                     </tr>
                   )}
@@ -743,7 +1476,7 @@ export default function Purchasing() {
                 {cart.length > 0 && (
                   <tfoot>
                     <tr style={{ background: 'var(--bg-tertiary)' }}>
-                      <td colSpan="5" style={{ textAlign: 'right', fontWeight: 700 }}>Total Estimasi Pembelian:</td>
+                      <td colSpan="8" style={{ textAlign: 'right', fontWeight: 700 }}>Total Estimasi Pembelian:</td>
                       <td style={{ textAlign: 'right', fontWeight: 800, color: 'var(--success)', fontSize: '1.1rem' }}>
                         Rp {cartTotal.toLocaleString('id-ID')}
                       </td>
@@ -762,7 +1495,7 @@ export default function Purchasing() {
                 onClick={handlePrepareSavePurchases}
                 disabled={loading || cart.length === 0}
               >
-                <ShoppingCart size={18} /> {loading ? 'Menyimpan...' : `Simpan ${cart.length} Item ke Database`}
+                {loading ? 'Menyimpan...' : `Simpan (${cart.length} Item)`}
               </button>
             </div>
           </div>
@@ -770,7 +1503,7 @@ export default function Purchasing() {
           {/* History Panel */}
           <div className="glass-card purchasing-history-panel" style={{ padding: '24px' }}>
             <div className="paged-toolbar" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginBottom: '16px', flexWrap: 'wrap' }}>
-              <h3 style={{ fontSize: '1.1rem', fontWeight: 700 }}>Log Riwayat Pembelian</h3>
+              <h3 style={{ fontSize: '1.1rem', fontWeight: 700 }}>Riwayat Pembelian</h3>
               <ExportButton 
                 onExportExcel={handleExportExcel} 
                 onExportPDF={handleExportPDF}
@@ -782,7 +1515,6 @@ export default function Purchasing() {
               />
               <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Calendar size={16} style={{ color: 'var(--accent)' }} />
                   <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Periode:</span>
                   <select
                     className="form-control"
@@ -812,7 +1544,7 @@ export default function Purchasing() {
             </div>
             {/* Print-only Document Header */}
             <div className="print-only print-header">
-              <div className="print-header-brand">BARVENTIS — SISTEM MANAJEMEN GUDANG</div>
+              <div className="print-header-brand">BARVENTIS - SISTEM MANAJEMEN GUDANG</div>
               <div style={{ fontSize: '13pt', fontWeight: 700, margin: '2px 0' }}>Log Riwayat Pembelian Bahan Baku</div>
               <div className="print-header-meta">
                 Periode: {period || 'Semua Waktu'} | Pencarian: {historySearchInput || 'Semua'} | Tanggal Cetak: {new Date().toLocaleString('id-ID', { dateStyle: 'long', timeStyle: 'short' })}
@@ -927,19 +1659,325 @@ export default function Purchasing() {
         </div>
       )}
 
-      {/* Supplier Modal */}
+      {/* Edit Purchase History Modal (Single-Screen Replacement for 4 sequential prompts) */}
+      {editingPurchase && (
+        <div
+          className="modal-overlay"
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '16px' }}
+          onClick={() => !loading && setEditingPurchase(null)}
+        >
+          <div
+            className="glass-card modal-card"
+            style={{ width: '440px', maxWidth: '100%', padding: '24px' }}
+            onClick={e => e.stopPropagation()}
+          >
+            <h3 style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: '4px' }}>
+              Edit Riwayat Pembelian
+            </h3>
+            <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginBottom: '18px' }}>
+              {editingPurchase.name} ({editingPurchase.unit})
+            </p>
+            <form onSubmit={handleSaveEditHistory} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '12px' }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Kuantitas ({editingPurchase.unit}) *</label>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0.01"
+                    required
+                    className="form-control"
+                    value={editingPurchase.qty}
+                    onChange={e => setEditingPurchase({ ...editingPurchase, qty: e.target.value })}
+                  />
+                </div>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Harga Satuan (Rp) *</label>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    required
+                    className="form-control"
+                    value={editingPurchase.unit_price}
+                    onChange={e => setEditingPurchase({ ...editingPurchase, unit_price: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Tanggal Pembelian *</label>
+                <input
+                  type="date"
+                  required
+                  className="form-control"
+                  value={editingPurchase.date}
+                  onChange={e => setEditingPurchase({ ...editingPurchase, date: e.target.value })}
+                />
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Catatan Revisi</label>
+                <input
+                  type="text"
+                  className="form-control"
+                  value={editingPurchase.notes}
+                  onChange={e => setEditingPurchase({ ...editingPurchase, notes: e.target.value })}
+                  placeholder="Catatan tambahan..."
+                />
+              </div>
+              <div style={{ display: 'flex', gap: '10px', marginTop: '8px' }}>
+                <button type="button" className="btn btn-secondary" style={{ flex: 1 }} onClick={() => setEditingPurchase(null)} disabled={loading}>
+                  Batal
+                </button>
+                <button type="submit" className="btn btn-primary" style={{ flex: 1 }} disabled={loading}>
+                  {loading ? 'Menyimpan...' : 'Simpan'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Supplier Modal (Add / Edit + Material Mapping for PO Validation) */}
       {editingSupplier && (
-        <div className="modal-overlay" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }} onClick={() => setEditSupplier(null)}>
-          <div className="glass-card modal-card" style={{ width: '400px', maxWidth: 'calc(100vw - 32px)', maxHeight: '90vh', overflowY: 'auto', padding: '24px' }} onClick={e => e.stopPropagation()}>
-            <h3 style={{ fontSize: '1.2rem', fontWeight: 700, marginBottom: '20px' }}>{editingSupplier.id ? 'Edit' : 'Tambah'} Supplier</h3>
+        <div
+          className="modal-overlay"
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '16px' }}
+          onClick={() => !savingSupplier && setEditSupplier(null)}
+        >
+          <div
+            className="glass-card modal-card"
+            style={{ width: '680px', maxWidth: 'calc(100vw - 32px)', maxHeight: '92vh', overflowY: 'auto', padding: '24px' }}
+            onClick={e => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '16px' }}>
+              <div>
+                <h3 style={{ fontSize: '1.2rem', fontWeight: 700, marginBottom: '4px' }}>
+                  {editingSupplier.id ? 'Edit Supplier' : 'Tambah Supplier'}
+                </h3>
+                <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', margin: 0 }}>
+                  Atur profil dan bahan milik supplier.
+                </p>
+              </div>
+              <button type="button" className="btn" onClick={() => !savingSupplier && setEditSupplier(null)} style={{ padding: '4px 8px' }}>✕</button>
+            </div>
+
             <form onSubmit={handleSaveSupplier} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-              <div className="form-group"><label className="form-label">Nama Supplier</label><input type="text" required className="form-control" value={editingSupplier.name} onChange={e => setEditSupplier({...editingSupplier, name: e.target.value})} /></div>
-              <div className="form-group"><label className="form-label">Contact Person</label><input type="text" className="form-control" value={editingSupplier.contact_person} onChange={e => setEditSupplier({...editingSupplier, contact_person: e.target.value})} /></div>
-              <div className="form-group"><label className="form-label">No. Telepon / WA</label><input type="text" className="form-control" value={editingSupplier.phone} onChange={e => setEditSupplier({...editingSupplier, phone: e.target.value})} /></div>
-              <div className="form-group"><label className="form-label">Alamat</label><textarea className="form-control" rows="2" value={editingSupplier.address} onChange={e => setEditSupplier({...editingSupplier, address: e.target.value})} /></div>
-              <div style={{ display: 'flex', gap: '12px', marginTop: '12px' }}>
-                <button type="button" className="btn btn-secondary" style={{ flex: 1 }} onClick={() => setEditSupplier(null)}>Batal</button>
-                <button type="submit" className="btn btn-primary" style={{ flex: 1 }}>Simpan</button>
+              <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: '12px' }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Nama Supplier *</label>
+                  <input
+                    type="text"
+                    required
+                    className="form-control"
+                    placeholder="Contoh: PT. Indofood Sukses"
+                    value={editingSupplier.name}
+                    onChange={e => setEditSupplier({ ...editingSupplier, name: e.target.value })}
+                  />
+                </div>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Contact Person (PIC)</label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    placeholder="Contoh: Budi Santoso"
+                    value={editingSupplier.contact_person || ''}
+                    onChange={e => setEditSupplier({ ...editingSupplier, contact_person: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: '12px' }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">No. Telepon / WhatsApp</label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    placeholder="Contoh: 08123456789"
+                    value={editingSupplier.phone || ''}
+                    onChange={e => setEditSupplier({ ...editingSupplier, phone: e.target.value })}
+                  />
+                </div>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Alamat</label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    placeholder="Alamat lengkap supplier..."
+                    value={editingSupplier.address || ''}
+                    onChange={e => setEditSupplier({ ...editingSupplier, address: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              {/* Pemetaan Daftar Bahan / Material Spesifik Supplier */}
+              <div
+                style={{
+                  border: '1px solid var(--border)',
+                  borderRadius: 'var(--radius-md)',
+                  padding: '16px',
+                  background: 'var(--bg-tertiary)'
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: '0.92rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <Package size={16} style={{ color: 'var(--accent)' }} />
+                      Daftar Bahan Supplier
+                    </div>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                      Pilih bahan yang disediakan supplier ini.
+                    </div>
+                  </div>
+                  <span
+                    style={{
+                      padding: '4px 10px',
+                      borderRadius: '6px',
+                      fontSize: '0.8rem',
+                      fontWeight: 700,
+                      background: 'rgba(16, 185, 129, 0.14)',
+                      color: 'var(--success)'
+                    }}
+                  >
+                    {selectedSupplierMaterialIds.length} Bahan Terpilih
+                  </span>
+                </div>
+
+                {/* Search & Filter Tabs for Materials */}
+                <div style={{ display: 'flex', gap: '8px', marginBottom: '10px', flexWrap: 'wrap' }}>
+                  <div style={{ position: 'relative', flex: '1 1 200px' }}>
+                    <Search size={15} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
+                    <input
+                      type="text"
+                      className="form-control"
+                      style={{ paddingLeft: '32px', paddingTop: '6px', paddingBottom: '6px', fontSize: '0.84rem' }}
+                      placeholder="Cari nama bahan baku..."
+                      value={modalMaterialSearch}
+                      onChange={e => setModalMaterialSearch(e.target.value)}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', gap: '4px' }}>
+                    {[
+                      { id: 'ALL', label: `Semua (${materials.length})` },
+                      { id: 'SELECTED', label: `Terpilih (${selectedSupplierMaterialIds.length})` },
+                      { id: 'UNASSIGNED', label: 'Belum Ada Supplier' }
+                    ].map(f => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        className="btn"
+                        style={{
+                          padding: '5px 10px',
+                          fontSize: '0.76rem',
+                          background: modalMaterialFilter === f.id ? 'var(--accent)' : 'var(--bg-primary)',
+                          color: modalMaterialFilter === f.id ? '#fff' : 'var(--text-secondary)',
+                          border: '1px solid var(--border)'
+                        }}
+                        onClick={() => setModalMaterialFilter(f.id)}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Checklist Box */}
+                <div
+                  style={{
+                    maxHeight: '230px',
+                    overflowY: 'auto',
+                    border: '1px solid var(--border)',
+                    borderRadius: 'var(--radius-sm)',
+                    background: 'var(--bg-primary)',
+                     divideY: '1px solid var(--border-light)'
+                  }}
+                >
+                  {(() => {
+                    const q = modalMaterialSearch.trim().toLowerCase();
+                    const filteredMats = materials.filter(m => {
+                      const cleanSup = normalizeSupplierName(m.supplier);
+                      const matchesText = !q || (m.name || '').toLowerCase().includes(q) || cleanSup.toLowerCase().includes(q);
+                      if (!matchesText) return false;
+                      if (modalMaterialFilter === 'SELECTED') return selectedSupplierMaterialIds.includes(m.id);
+                      if (modalMaterialFilter === 'UNASSIGNED') return !cleanSup;
+                      return true;
+                    });
+
+                    if (filteredMats.length === 0) {
+                      return (
+                        <div style={{ padding: '18px', textAlign: 'center', fontSize: '0.84rem', color: 'var(--text-muted)' }}>
+                          Tidak ada bahan baku yang cocok dengan filter pencarian.
+                        </div>
+                      );
+                    }
+
+                    return filteredMats.map(m => {
+                      const isChecked = selectedSupplierMaterialIds.includes(m.id);
+                      const currentSup = normalizeSupplierName(m.supplier);
+                      const belongsToOther =
+                        currentSup &&
+                        !isMaterialInSupplier(currentSup, editingSupplier.name) &&
+                        !(editingSupplier.id && isMaterialInSupplier(currentSup, suppliers.find(s => s.id === editingSupplier.id)?.name));
+
+                      return (
+                        <label
+                          key={m.id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '10px',
+                            padding: '8px 12px',
+                            borderBottom: '1px solid var(--border-light)',
+                            cursor: 'pointer',
+                            background: isChecked ? 'rgba(16, 185, 129, 0.07)' : 'transparent'
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => toggleMaterialInSupplierModal(m.id)}
+                              style={{ width: '16px', height: '16px', cursor: 'pointer' }}
+                            />
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontWeight: 600, fontSize: '0.86rem', color: 'var(--text-primary)' }}>
+                                {m.name} <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}>({m.unit})</span>
+                              </div>
+                              {belongsToOther && (
+                                <div style={{ fontSize: '0.73rem', color: 'var(--warning)' }}>
+                                  Saat ini terdaftar di: <strong>{currentSup}</strong> {isChecked ? '→ Akan dipindahkan ke supplier ini' : ''}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                          <div style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+                            Rp {Number(m.price || 0).toLocaleString('id-ID')} / {m.unit}
+                          </div>
+                        </label>
+                      );
+                    });
+                  })()}
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: '12px', marginTop: '4px' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ flex: 1 }}
+                  onClick={() => setEditSupplier(null)}
+                  disabled={savingSupplier}
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  style={{ flex: 1 }}
+                  disabled={savingSupplier}
+                >
+                  {savingSupplier ? 'Menyimpan...' : 'Simpan'}
+                </button>
               </div>
             </form>
           </div>
@@ -948,13 +1986,26 @@ export default function Purchasing() {
 
       {/* New Material Modal */}
       {showNewMaterialModal && (
-        <div className="modal-overlay" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }} onClick={() => setShowNewMaterialModal(false)}>
-          <div className="glass-card modal-card" style={{ width: '400px', maxWidth: 'calc(100vw - 32px)', maxHeight: '90vh', overflowY: 'auto', padding: '24px' }} onClick={e => e.stopPropagation()}>
-            <h3 style={{ fontSize: '1.2rem', fontWeight: 700, marginBottom: '20px' }}>Tambah Material Baru</h3>
+        <div className="modal-overlay" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100 }} onClick={() => setShowNewMaterialModal(false)}>
+          <div className="glass-card modal-card" style={{ width: '420px', maxWidth: 'calc(100vw - 32px)', maxHeight: '90vh', overflowY: 'auto', padding: '24px' }} onClick={e => e.stopPropagation()}>
+            <h3 style={{ fontSize: '1.2rem', fontWeight: 700, marginBottom: '20px' }}>Tambah Bahan Baru</h3>
             <form onSubmit={handleCreateMaterial} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
               <div className="form-group">
-                <label className="form-label">Nama Material</label>
+                <label className="form-label">Nama Bahan</label>
                 <input type="text" required className="form-control" value={newMaterialData.name} onChange={e => setNewMaterialData({...newMaterialData, name: e.target.value})} />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Supplier (Opsional)</label>
+                <select
+                  className="form-control"
+                  value={newMaterialData.supplier || ''}
+                  onChange={e => setNewMaterialData({ ...newMaterialData, supplier: e.target.value })}
+                >
+                  <option value="">-- Tanpa Supplier --</option>
+                  {suppliers.map(s => (
+                    <option key={s.id} value={s.name}>{s.name}</option>
+                  ))}
+                </select>
               </div>
               <div className="form-group">
                 <label className="form-label">Kategori</label>
@@ -967,7 +2018,7 @@ export default function Purchasing() {
                   <option value="Lainnya">Lainnya</option>
                 </select>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '12px' }}>
                 <div className="form-group">
                   <label className="form-label">Satuan (Unit)</label>
                   <input type="text" required className="form-control" placeholder="Contoh: pcs, kg, ltr" value={newMaterialData.unit} onChange={e => setNewMaterialData({...newMaterialData, unit: e.target.value})} />
@@ -984,7 +2035,7 @@ export default function Purchasing() {
               <div style={{ display: 'flex', gap: '12px', marginTop: '12px' }}>
                 <button type="button" className="btn btn-secondary" style={{ flex: 1 }} onClick={() => setShowNewMaterialModal(false)}>Batal</button>
                 <button type="submit" className="btn btn-primary" style={{ flex: 1 }} disabled={loading}>
-                  {loading ? 'Menyimpan...' : 'Simpan & Tambah'}
+                  {loading ? 'Menyimpan...' : 'Simpan'}
                 </button>
               </div>
             </form>
@@ -996,8 +2047,8 @@ export default function Purchasing() {
         isOpen={showBulkImport}
         onClose={() => setShowBulkImport(false)}
         type="suppliers"
-        title="Bulk Import Data Supplier"
-        description="Upload data supplier dari file Excel. Kolom nama wajib diisi."
+        title="Import Data Supplier"
+        description="Unggah data supplier dari file Excel."
         currentData={[]}
         expectedColumns={[
           { key: 'name', label: 'NAMA SUPPLIER', required: true, type: 'string', sample: 'PT. Supplier Abadi', description: 'Nama supplier (wajib)' },
@@ -1042,8 +2093,8 @@ export default function Purchasing() {
         isOpen={showBulkImportPurchases}
         onClose={() => setShowBulkImportPurchases(false)}
         type="materials"
-        title="Bulk Import Data Pembelian Harian"
-        description="Upload data pembelian dari file Excel. Pastikan nama bahan sesuai."
+        title="Import Pembelian Harian"
+        description="Unggah data pembelian dari file Excel."
         currentData={[]}
         onRegisterMissing={async (missingItems) => {
           // Layer 2: Daftarkan semua missing items ke master data secara batch.
@@ -1051,13 +2102,14 @@ export default function Purchasing() {
           // Owner bisa update detail (kategori, min_stock, dll) nanti di Stock Ledger.
           const created = [];
           for (const item of missingItems) {
+            const u = item.unit || 'pcs';
             const newMat = await api.createMaterial({
               name: item.name,
-              unit: item.unit || 'pcs',
+              unit: u,
               price: item.price || 0,
               category: 'Bahan Baku',
               supplier: '',
-              full_pack: 1,
+              full_pack: `${u} = 1 ${u}`,
               min_stock: 15
             });
             created.push(newMat);
@@ -1076,18 +2128,34 @@ export default function Purchasing() {
           { key: 'unit_price', label: 'HARGA/KG', labels: ['HARGA/KG', 'HARGA/UNIT', 'HARGA SATUAN'], required: true, type: 'number', sample: 150000, description: 'Harga per satuan (tanpa titik/koma)' },
           { key: 'supplier_name', label: 'SUPPLIER', labels: ['SUPPLIER', 'NAMA SUPPLIER'], required: false, type: 'string', sample: 'Supplier A', description: 'Nama supplier (opsional)' },
         ]}
-        onCommit={async (rows) => {
+        onCommit={async (rows, commitMeta = {}) => {
           let success = 0;
           let failed = 0;
           const errors = [];
           const warnings = [];
 
-          // ─── LAYER 1: Fuzzy Match Helper ─────────────────────────────────────────
-          // Hitung similarity antara dua string (0-1).
-          // Menggunakan bigram overlap agar tahan terhadap typo minor,
-          // perbedaan spasi, dan variasi kapitalisasi.
+          // WBS 0.3 (BUG-02): Ambil katalog material terbaru agar Register & Retry tidak memakai closure state lama
+          let activeMaterials = materials;
+          if (commitMeta?.isRetry || (Array.isArray(commitMeta?.newlyRegistered) && commitMeta.newlyRegistered.length > 0)) {
+            try {
+              const freshList = await api.getMaterials();
+              if (Array.isArray(freshList) && freshList.length > 0) {
+                activeMaterials = freshList.map(m => ({ id: m.id, name: m.name, unit: m.unit, price: m.new_price || m.price || 0, supplier: m.supplier }));
+                setMaterials(activeMaterials);
+              }
+            } catch {
+              // fallback ke materials + newlyRegistered
+              if (Array.isArray(commitMeta?.newlyRegistered)) {
+                activeMaterials = [...materials, ...commitMeta.newlyRegistered.filter(Boolean)];
+              }
+            }
+          }
+
+          // WBS 0.3 (BUG-02): Matikan fuzzy auto-map diam-diam; hanya exact normalized match yang lolos otomatis.
+          // Bigram similarity hanya dipakai sebagai saran pesan error agar tidak salah memetakan SKU.
+          const normalizeName = (str) => String(str || '').toLowerCase().replace(/\s+/g, ' ').trim();
           const getBigrams = (str) => {
-            const s = str.toLowerCase().replace(/\s+/g, ' ').trim();
+            const s = normalizeName(str);
             const bigrams = new Set();
             for (let i = 0; i < s.length - 1; i++) bigrams.add(s.slice(i, i + 2));
             return bigrams;
@@ -1101,37 +2169,63 @@ export default function Purchasing() {
             return (2 * intersection) / (ba.size + bb.size);
           };
 
-          // Cari material: exact first, lalu fuzzy (≥0.70 = auto-map, ≥0.50 = auto-map + warning)
           const findMaterial = (name) => {
-            const exact = materials.find(m => m.name.toLowerCase() === name.toLowerCase());
-            if (exact) return { material: exact, matched: 'exact' };
+            const normTarget = normalizeName(name);
+            const exact = activeMaterials.find(m => normalizeName(m.name) === normTarget);
+            if (exact) return { material: exact, matched: 'exact', suggestion: null };
 
             let best = null, bestScore = 0;
-            materials.forEach(m => {
+            activeMaterials.forEach(m => {
               const s = similarity(m.name, name);
               if (s > bestScore) { bestScore = s; best = m; }
             });
-            if (best && bestScore >= 0.70) return { material: best, matched: 'fuzzy-high', score: bestScore };
-            if (best && bestScore >= 0.50) return { material: best, matched: 'fuzzy-low', score: bestScore };
-            return { material: null, matched: 'none' };
+            return {
+              material: null,
+              matched: 'none',
+              suggestion: best && bestScore >= 0.70 ? best.name : null
+            };
           };
-          // ─────────────────────────────────────────────────────────────────────────
 
-          // Parse tanggal helper (reused for firstValidDate + per-row)
+          // WBS 0.3 (BUG-04): Parser tanggal Excel aman WIB (bebas geser UTC & aman untuk 08/31/2026 maupun 31/08/2026)
+          const formatValidYmd = (y, m, day) => {
+            const yi = Number(y), mi = Number(m), di = Number(day);
+            if (!Number.isInteger(yi) || !Number.isInteger(mi) || !Number.isInteger(di)) return null;
+            if (yi < 1970 || yi > 2100 || mi < 1 || mi > 12 || di < 1 || di > 31) return null;
+            const check = new Date(Date.UTC(yi, mi - 1, di));
+            if (check.getUTCFullYear() !== yi || check.getUTCMonth() !== mi - 1 || check.getUTCDate() !== di) return null;
+            return `${String(yi).padStart(4, '0')}-${String(mi).padStart(2, '0')}-${String(di).padStart(2, '0')}`;
+          };
+
           const parseExcelDate = (d) => {
-            if (!d) return null;
-            if (!isNaN(d) && typeof d === 'number')
-              return new Date(Math.round((d - 25569) * 86400 * 1000)).toISOString().split('T')[0];
-            if (typeof d === 'string' && (d.includes('/') || d.includes('-'))) {
-              const parts = d.split(/[/-]/);
-              if (parts.length === 3) {
-                if (parts[2].length === 4) // DD/MM/YYYY
-                  return new Date(`${parts[2]}-${parts[1]}-${parts[0]}`).toISOString().split('T')[0];
-                return new Date(d).toISOString().split('T')[0];
+            if (d === null || d === undefined || d === '') return null;
+            if (d instanceof Date && !isNaN(d.getTime())) {
+              return formatValidYmd(d.getFullYear(), d.getMonth() + 1, d.getDate());
+            }
+            if (typeof d === 'number' && Number.isFinite(d) && d > 0) {
+              const utcMs = Date.UTC(1899, 11, 30) + Math.round(d) * 86400000;
+              const dt = new Date(utcMs);
+              return formatValidYmd(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+            }
+            if (typeof d === 'string') {
+              const raw = d.trim();
+              if (!raw) return null;
+              const isoMatch = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+              if (isoMatch) return formatValidYmd(isoMatch[1], isoMatch[2], isoMatch[3]);
+              const dmyOrMdy = raw.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+              if (dmyOrMdy) {
+                const p1 = Number(dmyOrMdy[1]);
+                const p2 = Number(dmyOrMdy[2]);
+                const y = Number(dmyOrMdy[3]);
+                if (p1 > 12 && p2 <= 12) return formatValidYmd(y, p2, p1); // DD/MM/YYYY
+                if (p2 > 12 && p1 <= 12) return formatValidYmd(y, p1, p2); // MM/DD/YYYY (mis. 08/31/2026)
+                return formatValidYmd(y, p2, p1); // Default lokal Indonesia: DD/MM/YYYY
+              }
+              const parsedMs = Date.parse(raw);
+              if (!isNaN(parsedMs)) {
+                const dt = new Date(parsedMs);
+                return formatValidYmd(dt.getFullYear(), dt.getMonth() + 1, dt.getDate());
               }
             }
-            if (typeof d === 'string' && !isNaN(Date.parse(d)))
-              return new Date(d).toISOString().split('T')[0];
             return null;
           };
 
@@ -1178,13 +2272,18 @@ export default function Purchasing() {
               continue;
             }
 
-            // LAYER 1: Coba exact + fuzzy match
-            const { material, matched, score } = findMaterial(materialName);
+            // LAYER 1: Exact normalized match (tanpa auto-map fuzzy berisiko)
+            const { material, suggestion } = findMaterial(materialName);
 
             if (!material) {
-              // LAYER 2: Tidak ada match → kumpulkan untuk Register & Retry
+              // LAYER 2: Tidak ada match eksak → kumpulkan untuk Register & Retry
               failed++;
-              errors.push({ row: materialName, error: 'Bahan baku belum terdaftar di Master Data' });
+              errors.push({
+                row: materialName,
+                error: suggestion
+                  ? `Bahan baku belum terdaftar persis di Master Data (mirip dengan "${suggestion}" — perbaiki nama atau daftarkan baru)`
+                  : 'Bahan baku belum terdaftar di Master Data'
+              });
               const key = materialName.toLowerCase();
               if (!missingItems.has(key)) {
                 missingItems.set(key, {
@@ -1197,12 +2296,7 @@ export default function Purchasing() {
               continue;
             }
 
-            // Fuzzy match dengan confidence rendah → tetap lolos tapi beri warning
-            if (matched === 'fuzzy-high') {
-              warnings.push(`"${materialName}" dicocokkan otomatis ke "${material.name}" (kemiripan: ${Math.round(score * 100)}%)`);
-            } else if (matched === 'fuzzy-low') {
-              warnings.push(`"${materialName}" dicocokkan ke "${material.name}" (kemiripan: ${Math.round(score * 100)}%) — harap verifikasi`);
-            }
+
 
             let supplier_id = '';
             if (supplierName) {
@@ -1237,9 +2331,9 @@ export default function Purchasing() {
       {showConfirmModal && (
         <div className="modal-overlay" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
           <div className="glass-card modal-card" style={{ width: '800px', maxWidth: 'calc(100vw - 32px)', maxHeight: '90vh', display: 'flex', flexDirection: 'column', padding: '24px' }}>
-            <h3 style={{ fontSize: '1.2rem', fontWeight: 700, marginBottom: '8px' }}>Review Finalisasi Pembelian Harian</h3>
+            <h3 style={{ fontSize: '1.2rem', fontWeight: 700, marginBottom: '8px' }}>Konfirmasi Pembelian</h3>
             <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', marginBottom: '20px' }}>
-              Tinjau kembali daftar pembelian yang akan disimpan ke database gudang. Anda dapat menyesuaikan harga dan qty di sini.
+              Tinjau rincian pembelian sebelum disimpan.
             </p>
             
             <div className="table-container" style={{ flex: 1, overflowY: 'auto', marginBottom: '20px' }}>
@@ -1297,64 +2391,486 @@ export default function Purchasing() {
               <div style={{ display: 'flex', gap: '12px' }}>
                 <button type="button" className="btn btn-secondary" onClick={() => setShowConfirmModal(false)} disabled={loading}>Batal</button>
                 <button type="button" className="btn btn-primary" onClick={handleFinalSavePurchases} disabled={loading}>
-                  {loading ? 'Memproses...' : 'Finalisasi Sekarang'}
+                  {loading ? 'Menyimpan...' : 'Simpan'}
                 </button>
               </div>
             </div>
           </div>
         </div>
       )}
-      {/* Supplier Drawer */}
-      {supplierDrawer && (
-        <div className="modal-overlay" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', backdropFilter: 'blur(4px)', zIndex: 1000, display: 'flex', justifyContent: 'flex-end' }} onClick={(e) => { if (e.target === e.currentTarget) setSupplierDrawer(null); }}>
-          <div style={{ width: '450px', background: 'var(--bg-primary)', height: '100%', overflowY: 'auto', padding: '24px', boxShadow: '-5px 0 25px rgba(0,0,0,0.1)', animation: 'slideInRight 0.2s ease-out' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
-              <h2 style={{ fontSize: '1.25rem', fontWeight: 700 }}>{supplierDrawer.name}</h2>
-              <button className="btn" onClick={() => setSupplierDrawer(null)}>✕</button>
-            </div>
-            
-            <div style={{ marginBottom: '24px' }}>
-              <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>Kontak: {supplierDrawer.contact_person || '-'}</p>
-              <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>Phone: {supplierDrawer.phone || '-'}</p>
-              <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>Alamat: {supplierDrawer.address || '-'}</p>
-            </div>
+      {/* Supplier Drawer (Detail Supplier, Staged Material Mapping with Save + Double-Check & PO History) */}
+      {supplierDrawer && (() => {
+        const originalIds = materials
+          .filter(m => isMaterialInSupplier(m.supplier, supplierDrawer.name))
+          .map(m => m.id);
+        const origSet = new Set(originalIds);
+        const draftSet = new Set(drawerDraftMaterialIds);
 
-            <div style={{ marginBottom: '24px' }}>
-              <h3 style={{ fontSize: '1rem', fontWeight: 600, marginBottom: '12px', borderBottom: '1px solid var(--border)', paddingBottom: '8px' }}>Katalog Bahan Baku</h3>
-              <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
-                {materials.filter(m => m.supplier === supplierDrawer.name).length > 0 ? (
-                  materials.filter(m => m.supplier === supplierDrawer.name).map(m => (
-                    <li key={m.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid var(--border-light)' }}>
-                      <span>{m.name}</span>
-                      <span style={{ fontWeight: 600 }}>Rp {m.price.toLocaleString('id-ID')} / {m.unit}</span>
-                    </li>
-                  ))
-                ) : (
-                  <li style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>Tidak ada bahan baku terkait supplier ini.</li>
-                )}
-              </ul>
-            </div>
+        const activeDraftMaterials = materials.filter(m => draftSet.has(m.id));
+        const stagedRemovedMaterials = materials.filter(m => origSet.has(m.id) && !draftSet.has(m.id));
+        const stagedAddedCount = activeDraftMaterials.filter(m => !origSet.has(m.id)).length;
+        const stagedRemovedCount = stagedRemovedMaterials.length;
+        const hasUnsavedDrawerChanges = stagedAddedCount > 0 || stagedRemovedCount > 0;
 
-            <div>
-              <h3 style={{ fontSize: '1rem', fontWeight: 600, marginBottom: '12px', borderBottom: '1px solid var(--border)', paddingBottom: '8px' }}>Riwayat PO (Limit 5)</h3>
-              {drawerPOs.length > 0 ? (
-                <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
-                  {drawerPOs.map(po => (
-                    <li key={po.id} style={{ padding: '8px 0', borderBottom: '1px solid var(--border-light)' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                        <span style={{ fontWeight: 600 }}>{po.invoice_no}</span>
-                        <span style={{ fontSize: '0.8rem', padding: '2px 6px', borderRadius: '4px', background: po.status === 'RECEIVED' ? 'var(--success)' : (po.status === 'SENT' ? 'var(--primary)' : 'var(--warning)'), color: po.status === 'DRAFT' ? 'black' : 'white' }}>{po.status}</span>
-                      </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-                        <span>{po.date}</span>
-                        <span style={{ fontWeight: 600, color: 'var(--accent)' }}>Rp {po.total.toLocaleString('id-ID')}</span>
-                      </div>
+        return (
+          <div
+            className="modal-overlay"
+            style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', backdropFilter: 'blur(4px)', zIndex: 1000, display: 'flex', justifyContent: 'flex-end' }}
+            onClick={(e) => { if (e.target === e.currentTarget) setSupplierDrawer(null); }}
+          >
+            <div style={{ width: '520px', maxWidth: '100vw', background: 'var(--bg-primary)', height: '100%', overflowY: 'auto', padding: '24px', boxShadow: '-5px 0 25px rgba(0,0,0,0.15)', animation: 'slideInRight 0.2s ease-out', display: 'flex', flexDirection: 'column', gap: '18px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px' }}>
+                <div>
+                  <div style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--accent)', marginBottom: '2px' }}>
+                    Katalog Supplier
+                  </div>
+                  <h2 style={{ fontSize: '1.25rem', fontWeight: 800, margin: 0 }}>{supplierDrawer.name}</h2>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ padding: '6px 10px', fontSize: '0.78rem' }}
+                    onClick={() => openSupplierModal(supplierDrawer)}
+                  >
+                    <Edit2 size={14} style={{ marginRight: '4px' }} /> Edit
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: '6px 10px', fontSize: '0.78rem', color: 'var(--danger)', background: 'rgba(239,68,68,0.08)' }}
+                    onClick={() => handleDeleteSupplier(supplierDrawer)}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                  <button type="button" className="btn" onClick={() => setSupplierDrawer(null)}>✕</button>
+                </div>
+              </div>
+
+              <div style={{ background: 'var(--bg-tertiary)', padding: '12px 14px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '8px', fontSize: '0.84rem' }}>
+                <div>
+                  <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '0.74rem' }}>Contact Person</span>
+                  <strong>{supplierDrawer.contact_person || '-'}</strong>
+                </div>
+                <div>
+                  <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '0.74rem' }}>Telepon / WA</span>
+                  <strong>{supplierDrawer.phone || '-'}</strong>
+                </div>
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '0.74rem' }}>Alamat</span>
+                  <span>{supplierDrawer.address || '-'}</span>
+                </div>
+              </div>
+
+              {/* Interactive Material Mapping Section with Draft + Save + Double-Check */}
+              <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                  <div>
+                    <h3 style={{ fontSize: '0.96rem', fontWeight: 700, margin: 0 }}>
+                      Daftar Bahan ({activeDraftMaterials.length})
+                    </h3>
+                    <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
+                      Tambah atau lepas bahan, lalu simpan.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ padding: '5px 10px', fontSize: '0.76rem' }}
+                    onClick={() => {
+                      setNewMaterialData({ name: '', category: 'Bahan Baku Dasar', unit: 'pcs', price: '', min_stock: 15, supplier: supplierDrawer.name });
+                      setShowNewMaterialModal(true);
+                    }}
+                  >
+                    <Plus size={13} style={{ marginRight: '4px' }} /> Bahan Baru
+                  </button>
+                </div>
+
+                {/* Quick Search to Stage Existing Material to This Supplier */}
+                <div>
+                  <div style={{ position: 'relative' }}>
+                    <Search size={15} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
+                    <input
+                      type="text"
+                      className="form-control"
+                      style={{ paddingLeft: '32px', fontSize: '0.84rem' }}
+                      placeholder={`Cari nama bahan untuk ditambahkan ke ${supplierDrawer.name}...`}
+                      value={drawerMaterialSearch}
+                      onChange={e => setDrawerMaterialSearch(e.target.value)}
+                    />
+                  </div>
+                  {drawerMaterialSearch.trim() !== '' && (
+                    <div
+                      style={{
+                        marginTop: '6px',
+                        maxHeight: '180px',
+                        overflowY: 'auto',
+                        border: '1px solid var(--border)',
+                        borderRadius: 'var(--radius-sm)',
+                        background: 'var(--bg-secondary)'
+                      }}
+                    >
+                      {(() => {
+                        const q = drawerMaterialSearch.trim().toLowerCase();
+                        const candidates = materials
+                          .filter(m => !draftSet.has(m.id) && (m.name || '').toLowerCase().includes(q))
+                          .slice(0, 12);
+
+                        if (candidates.length === 0) {
+                          return (
+                            <div style={{ padding: '10px 12px', fontSize: '0.8rem', color: 'var(--text-muted)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                              <span>Tidak ada bahan lain dengan nama "{drawerMaterialSearch}".</span>
+                              <button
+                                type="button"
+                                className="btn btn-primary"
+                                style={{ padding: '4px 8px', fontSize: '0.74rem', whiteSpace: 'nowrap' }}
+                                onClick={() => {
+                                  setNewMaterialData({ name: drawerMaterialSearch.trim(), category: 'Bahan Baku Dasar', unit: 'pcs', price: '', min_stock: 15, supplier: supplierDrawer.name });
+                                  setDrawerMaterialSearch('');
+                                  setShowNewMaterialModal(true);
+                                }}
+                              >
+                                + Buat Baru
+                              </button>
+                            </div>
+                          );
+                        }
+
+                        return candidates.map(m => {
+                          const currentSup = normalizeSupplierName(m.supplier);
+                          return (
+                            <div
+                              key={m.id}
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                padding: '8px 12px',
+                                borderBottom: '1px solid var(--border-light)',
+                                fontSize: '0.83rem'
+                              }}
+                            >
+                              <div>
+                                <div style={{ fontWeight: 600 }}>{m.name} <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>({m.unit})</span></div>
+                                <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                                  {currentSup ? `Supplier saat ini: ${currentSup}` : 'Belum punya supplier'} • Rp {Number(m.price || 0).toLocaleString('id-ID')}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                className="btn btn-primary"
+                                style={{ padding: '4px 10px', fontSize: '0.76rem' }}
+                                onClick={() => handleStageAssignInDrawer(m)}
+                              >
+                                + Tautkan
+                              </button>
+                            </div>
+                          );
+                        });
+                      })()}
+                    </div>
+                  )}
+                </div>
+
+                {/* Current Active Draft Materials List */}
+                <ul style={{ listStyle: 'none', padding: 0, margin: 0, maxHeight: '260px', overflowY: 'auto' }}>
+                  {activeDraftMaterials.length > 0 ? (
+                    activeDraftMaterials.map(m => {
+                      const isNewlyAdded = !origSet.has(m.id);
+                      return (
+                        <li
+                          key={m.id}
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            padding: '9px 10px',
+                            borderBottom: '1px solid var(--border-light)',
+                            fontSize: '0.86rem',
+                            background: isNewlyAdded ? 'rgba(16, 185, 129, 0.08)' : 'transparent',
+                            borderRadius: '4px'
+                          }}
+                        >
+                          <div>
+                            <div style={{ fontWeight: 600, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                              <span>{m.name}</span>
+                              {isNewlyAdded && (
+                                <span style={{ fontSize: '0.68rem', padding: '1px 6px', borderRadius: '4px', background: 'var(--success)', color: '#fff', fontWeight: 700 }}>
+                                  Baru
+                                </span>
+                              )}
+                            </div>
+                            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                              Rp {Number(m.price || 0).toLocaleString('id-ID')} / {m.unit}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn"
+                            style={{
+                              padding: '5px 10px',
+                              fontSize: '0.76rem',
+                              fontWeight: 600,
+                              color: 'var(--danger)',
+                              background: 'rgba(239, 68, 68, 0.1)',
+                              border: '1px solid rgba(239, 68, 68, 0.2)'
+                            }}
+                            title="Tandai bahan ini untuk dilepas dari supplier"
+                            onClick={() => handleStageUnassignInDrawer(m.id)}
+                          >
+                            Lepas ✕
+                          </button>
+                        </li>
+                      );
+                    })
+                  ) : (
+                    <li style={{ color: 'var(--text-muted)', fontSize: '0.85rem', textAlign: 'center', padding: '18px 8px', background: 'var(--bg-tertiary)', borderRadius: 'var(--radius-sm)' }}>
+                      Belum ada bahan pada supplier ini.
                     </li>
-                  ))}
+                  )}
                 </ul>
+
+                {/* Staged Removed Materials (Akan Dilepas) with Undo */}
+                {stagedRemovedMaterials.length > 0 && (
+                  <div style={{ padding: '10px 12px', borderRadius: 'var(--radius-sm)', background: 'rgba(239, 68, 68, 0.06)', border: '1px dashed rgba(239, 68, 68, 0.35)' }}>
+                    <div style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--danger)', marginBottom: '6px' }}>
+                      Akan Dilepas ({stagedRemovedMaterials.length}) - klik Simpan:
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      {stagedRemovedMaterials.map(m => (
+                        <div key={m.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.82rem' }}>
+                          <span style={{ textDecoration: 'line-through', color: 'var(--text-secondary)' }}>
+                            {m.name} ({m.unit})
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ padding: '3px 8px', fontSize: '0.73rem', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                            onClick={() => handleUndoUnassignInDrawer(m.id)}
+                          >
+                            <RotateCcw size={12} /> Urungkan
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Save & Reset Bar for Supplier Drawer */}
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '10px',
+                    paddingTop: '10px',
+                    borderTop: '1px solid var(--border)',
+                    flexWrap: 'wrap'
+                  }}
+                >
+                  <div style={{ fontSize: '0.78rem', color: hasUnsavedDrawerChanges ? 'var(--warning)' : 'var(--text-muted)', fontWeight: hasUnsavedDrawerChanges ? 600 : 400 }}>
+                    {hasUnsavedDrawerChanges
+                      ? `Perubahan belum disimpan (+${stagedAddedCount} / -${stagedRemovedCount})`
+                      : 'Tersimpan'}
+                  </div>
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    {hasUnsavedDrawerChanges && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ padding: '7px 12px', fontSize: '0.8rem' }}
+                        onClick={handleResetDrawerDraft}
+                        disabled={savingDrawerMapping}
+                      >
+                        Reset
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ padding: '7px 14px', fontSize: '0.82rem', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                      disabled={!hasUnsavedDrawerChanges || savingDrawerMapping}
+                      onClick={handlePrepareSaveDrawerMapping}
+                    >
+                      <Save size={14} />
+                      {savingDrawerMapping
+                        ? 'Menyimpan...'
+                        : hasUnsavedDrawerChanges
+                          ? `Simpan (${stagedAddedCount + stagedRemovedCount})`
+                          : 'Simpan'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <h3 style={{ fontSize: '0.96rem', fontWeight: 700, marginBottom: '12px', borderBottom: '1px solid var(--border)', paddingBottom: '8px' }}>5 PO Terakhir</h3>
+                {drawerPOs.length > 0 ? (
+                  <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+                    {drawerPOs.map(po => (
+                      <li key={po.id} style={{ padding: '8px 0', borderBottom: '1px solid var(--border-light)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
+                          <span style={{ fontWeight: 600 }}>{po.invoice_no}</span>
+                          <span style={{ fontSize: '0.8rem', padding: '2px 6px', borderRadius: '4px', background: po.status === 'RECEIVED' ? 'var(--success)' : (po.status === 'SENT' ? 'var(--primary)' : 'var(--warning)'), color: po.status === 'DRAFT' ? 'black' : 'white' }}>{po.status}</span>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                          <span>{po.date}</span>
+                          <span style={{ fontWeight: 600, color: 'var(--accent)' }}>Rp {Number(po.total || 0).toLocaleString('id-ID')}</span>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>Belum ada histori PO.</p>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Custom In-App Confirmation Popup Modal */}
+      {doubleCheckModal && (
+        <div
+          className="modal-overlay"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0, 0, 0, 0.65)',
+            backdropFilter: 'blur(4px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 1300,
+            padding: '16px'
+          }}
+          onClick={() => {
+            if (!savingSupplier && !savingDrawerMapping && !loading) {
+              setDoubleCheckModal(null);
+            }
+          }}
+        >
+          <div
+            className="glass-card modal-card"
+            style={{ width: '440px', maxWidth: 'calc(100vw - 32px)', maxHeight: '88vh', overflowY: 'auto', padding: '22px' }}
+            onClick={e => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '14px' }}>
+              {doubleCheckModal.type.includes('DELETE') ? (
+                <AlertTriangle size={20} style={{ color: 'var(--danger)', flexShrink: 0 }} />
               ) : (
-                <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>Belum ada histori PO.</p>
+                <CheckCircle2 size={20} style={{ color: 'var(--accent)', flexShrink: 0 }} />
               )}
+              <h3 style={{ fontSize: '1.08rem', fontWeight: 800, margin: 0 }}>
+                {doubleCheckModal.title}
+              </h3>
+            </div>
+
+            {doubleCheckModal.subtitle && (
+              <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '16px', lineHeight: 1.45 }}>
+                {doubleCheckModal.subtitle}
+              </p>
+            )}
+
+            {/* Summary Box for Supplier & Material Mapping Changes */}
+            {(doubleCheckModal.type === 'SAVE_SUPPLIER_MODAL' || doubleCheckModal.type === 'SAVE_DRAWER_MAPPING') && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '18px' }}>
+                <div style={{ padding: '10px 12px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-tertiary)', border: '1px solid var(--border)', fontSize: '0.84rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                  <span>Supplier: <strong>{doubleCheckModal.supplierName}</strong></span>
+                  <span style={{ fontWeight: 700, color: 'var(--accent)' }}>{doubleCheckModal.totalSelected} Bahan</span>
+                </div>
+
+                {doubleCheckModal. addedMats?.length > 0 && (
+                  <div style={{ padding: '10px 12px', borderRadius: 'var(--radius-sm)', background: 'rgba(16, 185, 129, 0.08)', border: '1px solid rgba(16, 185, 129, 0.25)' }}>
+                    <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--success)', marginBottom: '6px' }}>
+                      + Ditambah ({doubleCheckModal.addedMats.length}):
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                      {doubleCheckModal.addedMats.map(m => (
+                        <span key={m.id} style={{ fontSize: '0.75rem', padding: '2px 8px', borderRadius: '4px', background: 'var(--bg-primary)', border: '1px solid rgba(16, 185, 129, 0.3)' }}>
+                          {m.name} ({m.unit})
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {doubleCheckModal.removedMats?.length > 0 && (
+                  <div style={{ padding: '10px 12px', borderRadius: 'var(--radius-sm)', background: 'rgba(239, 68, 68, 0.08)', border: '1px solid rgba(239, 68, 68, 0.25)' }}>
+                    <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--danger)', marginBottom: '6px' }}>
+                      - Dilepas ({doubleCheckModal.removedMats.length}):
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                      {doubleCheckModal.removedMats.map(m => (
+                        <span key={m.id} style={{ fontSize: '0.75rem', padding: '2px 8px', borderRadius: '4px', background: 'var(--bg-primary)', border: '1px solid rgba(239, 68, 68, 0.3)' }}>
+                          {m.name} ({m.unit})
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Summary Box for Delete Supplier */}
+            {doubleCheckModal.type === 'DELETE_SUPPLIER' && (
+              <div style={{ padding: '10px 12px', borderRadius: 'var(--radius-sm)', background: 'rgba(239, 68, 68, 0.08)', border: '1px solid rgba(239, 68, 68, 0.25)', marginBottom: '18px', fontSize: '0.84rem' }}>
+                {doubleCheckModal.removedMats?.length > 0 ? (
+                  <>
+                    <div style={{ marginBottom: '6px', color: 'var(--text-secondary)' }}>
+                      <strong>{doubleCheckModal.removedMats.length} bahan</strong> akan dilepas dari supplier ini:
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                      {doubleCheckModal.removedMats.map(m => (
+                        <span key={m.id} style={{ fontSize: '0.75rem', padding: '2px 8px', borderRadius: '4px', background: 'var(--bg-primary)', border: '1px solid var(--border)' }}>
+                          {m.name}
+                        </span>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <div style={{ color: 'var(--text-secondary)' }}>
+                    Tidak ada bahan yang terhubung ke supplier ini.
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', gap: '10px' }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ flex: 1, justifyContent: 'center' }}
+                disabled={savingSupplier || savingDrawerMapping || loading}
+                onClick={() => setDoubleCheckModal(null)}
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                className={doubleCheckModal.type.includes('DELETE') ? 'btn' : 'btn btn-primary'}
+                style={{
+                  flex: 1,
+                  justifyContent: 'center',
+                  ...(doubleCheckModal.type.includes('DELETE')
+                    ? { background: 'var(--danger)', color: '#fff', fontWeight: 700 }
+                    : { fontWeight: 700 })
+                }}
+                disabled={savingSupplier || savingDrawerMapping || loading}
+                onClick={() => {
+                  if (doubleCheckModal.type === 'SAVE_SUPPLIER_MODAL') executeSaveSupplier();
+                  else if (doubleCheckModal.type === 'SAVE_DRAWER_MAPPING') executeSaveDrawerMapping();
+                  else if (doubleCheckModal.type === 'DELETE_SUPPLIER') executeDeleteSupplier(doubleCheckModal.supplier);
+                  else if (doubleCheckModal.type === 'DELETE_HISTORY') executeDeleteHistory(doubleCheckModal.purchaseId, doubleCheckModal.itemName);
+                  else if (doubleCheckModal.type === 'BULK_DELETE_HISTORY') executeBulkDeleteHistory();
+                }}
+              >
+                {savingSupplier || savingDrawerMapping || loading
+                  ? 'Menyimpan...'
+                  : doubleCheckModal.type.includes('DELETE')
+                    ? 'Hapus'
+                    : 'Simpan'}
+              </button>
             </div>
           </div>
         </div>
