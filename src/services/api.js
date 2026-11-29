@@ -18,6 +18,7 @@ let activeWhatsappNumber = null;
 let activeWhatsappToken = null;
 let activeWhatsappEnabled = false;
 let activeBranchId = null;
+let activeUserRole = null;
 
 // WBS 1.4 (BUG-15): Helper tanggal WIB (UTC+7, tanpa DST) deterministik bebas variasi ICU browser
 export function todayWIB(dateInput = new Date()) {
@@ -153,7 +154,6 @@ function resolveOverheadPct(data, fallback) {
   const val = parseFloat(data?.overhead_pct);
   return Number.isFinite(val) ? val : fallback;
 }
-let activeUserRole = null;
 
 // Helper to sanitize search strings for PostgREST .or() filters to prevent injection
 const sanitizePostgrest = (str) => String(str).replace(/[,.()"'\\]/g, ' ').trim();
