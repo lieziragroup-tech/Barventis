@@ -27,12 +27,13 @@ function getNavTourSlug(toPath = '') {
   if (s.includes('tab=pembelian')) return 'pembelian';
   if (s.includes('procurement') || s.includes('invoicing')) return 'invoicing';
   if (s.includes('transfer')) return 'transfer';
+  if (s.includes('pricing-cogs')) return 'pricing-cogs';
   if (s.includes('so-glass-tool')) return 'so-glass-tool';
   if (s.includes('opname-assets')) return 'opname-assets';
   if (s.includes('cost-control') || s.includes('cost-report')) return 'cost-control';
   if (s.includes('berita-acara')) return 'berita-acara';
   if (s.includes('tab=stock-ledger')) return 'stock-ledger';
-  if (s.includes('tab=admin')) return 'admin';
+  if (s.includes('tab=admin') || s.includes('/sistem')) return 'admin';
   return 'dashboard';
 }
 
@@ -299,6 +300,67 @@ export default function DashboardLayout() {
     basePath,
     canAccessSettings: hasAccess(['Admin / Owner', 'Owner'])
   }), [role, isHeadBarUser, isSuperAdmin, isTenant, basePath, rawRole]);
+
+  const activePageTitle = (() => {
+    const pathname = location.pathname;
+    const currentParams = new URLSearchParams(location.search);
+    const currentTab = currentParams.get('tab');
+    const effectiveTab = currentTab || DEFAULT_HUB_TABS[pathname] || null;
+    const flatItems = sidebarGroups.flatMap((g) => g.items || []);
+
+    // 1. Cocokkan persis pathname + query tab dari sidebar aktif agar 100% konsisten
+    for (const item of flatItems) {
+      const [itemPath, itemQuery] = String(item.to || '').split('?');
+      if (itemPath !== pathname) continue;
+      if (itemQuery) {
+        const itemTab = new URLSearchParams(itemQuery).get('tab');
+        if (itemTab && itemTab === effectiveTab) return item.label;
+      } else if (!currentTab || itemPath === basePath) {
+        return item.label;
+      }
+    }
+
+    // 2. Cocokkan berdasarkan pathname pada sidebar aktif (jika pengguna berpindah tab di dalam Hub)
+    const pathMatch = flatItems.find((item) => String(item.to || '').split('?')[0] === pathname);
+    if (pathMatch) return pathMatch.label;
+
+    // 3. Fallback konsisten untuk rute langsung atau rute standalone /excel-*
+    if (isSuperAdmin) {
+      if (pathname === '/superadmin/templates') return 'Template POS';
+      if (pathname === '/superadmin/logs') return 'Log Audit Sistem';
+      return 'Kelola Tenant';
+    }
+
+    const fallbackTitles = {
+      [basePath]: 'Dashboard',
+      [`${basePath}/daily-inventory`]: 'Daily Inventory',
+      [`${basePath}/olah-bahan`]: 'Olah Bahan',
+      [`${basePath}/procurement`]: 'Pengadaan & PO',
+      [`${basePath}/transfer`]: 'Mutasi Gudang',
+      [`${basePath}/pricing-cogs`]: 'Menu & Resep',
+      [`${basePath}/opname-assets`]: 'Stock Opname',
+      [`${basePath}/cost-report`]: 'Cost Control',
+      [`${basePath}/excel-cost-control`]: 'Cost Control',
+      [`${basePath}/excel-berita-acara`]: 'Berita Acara',
+      [`${basePath}/excel-so-glass-tool`]: 'Gelas & Alat Bar',
+      [`${basePath}/excel-so-resto`]: 'Opname Resto',
+      [`${basePath}/excel-so-central`]: 'Opname Central',
+      [`${basePath}/excel-daily-bahan`]: 'Daily Inventory',
+      [`${basePath}/excel-daily-beer`]: 'Daily Inventory Beer',
+      [`${basePath}/excel-pemakaian-harian`]: 'Rekap Pemakaian',
+      [`${basePath}/excel-marketlist`]: 'Bandingkan Harga',
+      [`${basePath}/excel-pembelian-harian`]: 'Supplier & Rekap',
+      [`${basePath}/excel-proses-produksi`]: 'Olah Bahan',
+      [`${basePath}/excel-menu-pricing`]: 'Menu & Resep',
+      [`${basePath}/excel-cogs-beverage`]: 'Menu & Resep',
+      [`${basePath}/excel-split-bahan`]: 'Olah Bahan',
+      [`${basePath}/excel-po-bar`]: 'Permintaan PO',
+      [`${basePath}/sistem`]: role === 'Central' ? 'Cek Stok Gudang' : 'Pengaturan',
+      [`${basePath}/penjualan`]: 'Penjualan POS',
+    };
+
+    return fallbackTitles[pathname] || 'Dashboard';
+  })();
 
   useEffect(() => {
     const readReminders = () => {
@@ -726,6 +788,7 @@ export default function DashboardLayout() {
                     icon={item.icon}
                     isHovered={true}
                     index={idx}
+                    dataTour={`mob-${getNavTourSlug(item.to)}`}
                   />
                 ))}
               </NavGroup>
@@ -752,68 +815,25 @@ export default function DashboardLayout() {
 
       {/* Main Content Area */}
       <main className="flex-1 flex flex-col h-screen overflow-hidden bg-[var(--bg-primary)]">
-        <header data-tour="header-bar" className="flex flex-col border-b border-[var(--border)] bg-[var(--bg-primary)]/90 backdrop-blur-md z-30 shrink-0 px-3.5 py-2.5 sm:px-6 sm:py-3 md:px-8 md:py-4">
-          {/* BARIS 1: Hamburger + Judul Halaman Utuh (Kiri) & Aksi Primer (Kanan) */}
-          <div className="flex flex-row items-center justify-between gap-2 w-full">
-            <div className="header-title-sec flex items-center gap-2.5 md:gap-4 flex-1 min-w-0">
+        <header data-tour="header-bar" className="flex flex-col border-b border-[var(--border)] bg-[var(--bg-primary)]/90 backdrop-blur-md z-30 shrink-0 px-3.5 py-2.5 sm:px-6 sm:py-3 md:px-7 md:py-3.5">
+          {/* BARIS 1: Hamburger + Judul Halaman Minimalis Satu Baris (Kiri) & Aksi Primer (Kanan) */}
+          <div className="flex flex-row items-center justify-between gap-2.5 w-full min-h-[38px]">
+            <div className="header-title-sec flex items-center gap-2.5 sm:gap-3 flex-1 min-w-0">
               <button
                 className="btn btn-secondary mobile-menu-btn flex lg:hidden items-center justify-center shrink-0"
-                style={{ width: '38px', height: '38px', minHeight: '38px', padding: 0, borderRadius: '10px' }}
+                style={{ width: '36px', height: '36px', minHeight: '36px', padding: 0, borderRadius: '10px' }}
                 onClick={() => setIsSidebarOpen(true)}
                 aria-label="Buka Menu Sidebar"
               >
-                <Menu size={18} />
+                <Menu size={17} />
               </button>
-              <div className="min-w-0 flex-1">
-                <h1 className="text-[15px] sm:text-lg md:text-xl font-extrabold text-[var(--text-primary)] truncate m-0 leading-tight">
-                  {isSuperAdmin && location.pathname === '/superadmin' && "Kelola Tenant"}
-                  {isSuperAdmin && location.pathname === '/superadmin/templates' && "Template POS"}
-                  {isSuperAdmin && location.pathname === '/superadmin/logs' && "Log Audit Sistem"}
-
-                  {isTenant && (
-                    <>
-                      {location.pathname === basePath && (
-                        role === 'Central'
-                          ? "Dashboard Central & Distribusi"
-                          : role === 'Purchasing'
-                            ? "Dashboard Purchasing & PO"
-                            : "Dashboard"
-                      )}
-                      {location.pathname === `${basePath}/daily-inventory` && "Stok Harian"}
-                      {location.pathname === `${basePath}/olah-bahan` && "Olah Bahan"}
-                      {location.pathname === `${basePath}/procurement` && (role === 'Central' ? "PO & Penerimaan Central" : "Pengadaan & Supplier")}
-                      {location.pathname === `${basePath}/transfer` && (role === 'Central' ? "Mutasi Central ke Cabang" : "Mutasi Gudang")}
-                      {location.pathname === `${basePath}/pricing-cogs` && "Menu & COGS"}
-                      {location.pathname === `${basePath}/opname-assets` && "Stock Opname & Aset"}
-                      {location.pathname === `${basePath}/cost-report` && "Cost Control"}
-                      {location.pathname === `${basePath}/sistem` && (role === 'Central' || role === 'Purchasing' ? "Data Materials & Stok" : "Pengaturan Sistem")}
-                    </>
-                  )}
+              <div className="min-w-0 flex-1 flex items-center">
+                <h1
+                  title={activePageTitle}
+                  className="text-[16px] md:text-[17px] font-semibold tracking-[-0.015em] text-[var(--text-primary)] whitespace-nowrap truncate m-0 leading-snug"
+                >
+                  {activePageTitle}
                 </h1>
-                <p className="hidden md:block text-xs md:text-sm text-[var(--text-secondary)] truncate m-0 mt-0.5">
-                  {isSuperAdmin && location.pathname === '/superadmin' && "Kelola database dan lisensi tenant."}
-                  {isSuperAdmin && location.pathname === '/superadmin/logs' && "Pantau jejak audit keamanan sistem."}
-
-                  {isTenant && (
-                    <>
-                      {location.pathname === basePath && (
-                        role === 'Central'
-                          ? "Pantau arus barang masuk, mutasi keluar ke cabang tujuan, dan PO Central."
-                          : role === 'Purchasing'
-                            ? "Fokus pembuatan PO, total nilai PO bulan berjalan, dan performa supplier."
-                            : "Ringkasan HPP, variansi, dan inventaris."
-                      )}
-                      {location.pathname === `${basePath}/daily-inventory` && "Catat stok harian dan limbah."}
-                      {location.pathname === `${basePath}/olah-bahan` && "Catat olahan bahan mentah."}
-                      {location.pathname === `${basePath}/procurement` && "Katalog bahan, pembelian, dan PO."}
-                      {location.pathname === `${basePath}/transfer` && "Distribusi stok dari Central ke cabang dan area tujuan."}
-                      {location.pathname === `${basePath}/pricing-cogs` && "Simulasi harga dan resep minuman."}
-                      {location.pathname === `${basePath}/opname-assets` && "Audit fisik stok resto dan central."}
-                      {location.pathname === `${basePath}/cost-report` && "Laporan variansi dan rasio biaya."}
-                      {location.pathname === `${basePath}/sistem` && "Buku stok, staf, dan cadangan data."}
-                    </>
-                  )}
-                </p>
               </div>
             </div>
 
@@ -1551,15 +1571,20 @@ export default function DashboardLayout() {
         basePath={basePath}
         currentLocation={`${location.pathname}${location.search}`}
         onNavigateRoute={(route) => navigate(route)}
+        onMobileSidebarVisibility={(open) => {
+          if (isMobile) setIsSidebarOpen(Boolean(open));
+        }}
         onAcceptTour={() => setSpotlightMode('tour')}
         onDismiss={() => {
           setSpotlightMode('idle');
+          if (isMobile) setIsSidebarOpen(false);
           try {
             if (activeUser?.id) localStorage.setItem(`barventis_spotlight_done_${activeUser.id}`, 'true');
           } catch {}
         }}
         onComplete={() => {
           setSpotlightMode('idle');
+          if (isMobile) setIsSidebarOpen(false);
           try {
             if (activeUser?.id) localStorage.setItem(`barventis_spotlight_done_${activeUser.id}`, 'true');
           } catch {}

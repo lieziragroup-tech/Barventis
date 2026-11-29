@@ -50,9 +50,10 @@ const LandingPage = lazyWithRetry(() => import('./pages/landing/NewLandingPage.t
 
 const normalizeAppRole = (rawRole) => {
   const r = String(rawRole || '').trim();
-  if (r === 'SuperAdmin' || r === 'Super Admin') return 'Super Admin';
-  if (r === 'Admin  Owner' || r === 'Admin / Owner') return 'Admin / Owner';
-  if (r === 'Barista' || r === 'Bar' || r === 'Head Bar' || r === 'Barista') return 'Bar';
+  const rl = r.toLowerCase();
+  if (rl === 'superadmin' || rl === 'super admin') return 'Super Admin';
+  if (rl === 'admin  owner' || rl === 'admin / owner' || rl === 'owner' || rl.includes('owner')) return 'Admin / Owner';
+  if (rl === 'barista' || rl === 'bar' || rl === 'head bar' || rl === 'rekan bar') return 'Bar';
   return r;
 };
 
@@ -194,9 +195,9 @@ export default function App() {
             </ProtectedRoute>
           } />
 
-          {/* [7] Cost Control & Laporan (Owner / Finance / Head Bar) */}
+          {/* [7] Cost Control & Laporan (Owner / Supervisor / Finance / Head Bar) */}
           <Route path="cost-report" element={
-            <ProtectedRoute allowedRoles={['Admin / Owner', 'Admin  Owner', 'Owner', 'Finance', 'Head Bar', 'Bar']}>
+            <ProtectedRoute allowedRoles={['Admin / Owner', 'Admin  Owner', 'Owner', 'Supervisor', 'Finance', 'Head Bar', 'Bar']}>
               <RouteErrorBoundary><CostControlReportHub /></RouteErrorBoundary>
             </ProtectedRoute>
           } />
@@ -240,6 +241,10 @@ export default function App() {
           <Route path="excel-po-bar" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><Invoicing /></RouteErrorBoundary></ProtectedRoute>} />
 
           {/* ====== BACKWARD COMPATIBILITY REDIRECTS ====== */}
+          <Route path="cost-control" element={<Navigate to="/dashboard/cost-report" replace />} />
+          <Route path="berita-acara" element={<Navigate to="/dashboard/excel-berita-acara" replace />} />
+          <Route path="so-glass-tool" element={<Navigate to="/dashboard/excel-so-glass-tool" replace />} />
+          <Route path="simple-prep" element={<Navigate to="/dashboard/olah-bahan" replace />} />
 
         </Route>
         <Route path="/dashboard/pos-terminal" element={

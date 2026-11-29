@@ -92,6 +92,7 @@ export default function TabContainer({ tabs, hideTabs = false, children }) {
           >
             <div
               role="tablist"
+              data-tour="hub-tablist"
               className="tab-capsule-nav"
               style={{
                 display: 'inline-flex',
@@ -110,6 +111,7 @@ export default function TabContainer({ tabs, hideTabs = false, children }) {
                     key={tab.key}
                     ref={isActive ? activeTabRef : null}
                     role="tab"
+                    data-tour={`hub-tab-${tab.key}`}
                     aria-selected={isActive}
                     onClick={() => handleTabChange(tab.key)}
                     className="tab-capsule-item"
@@ -156,7 +158,7 @@ export default function TabContainer({ tabs, hideTabs = false, children }) {
         </div>
       )}
 
-      <div role="tabpanel" style={{ width: '100%' }}>
+      <div role="tabpanel" data-tour={`hub-panel-${activeTab}`} style={{ width: '100%' }}>
         {children(activeTab)}
       </div>
     </div>

@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import {
   FileSpreadsheet, FileText, CheckCircle, AlertTriangle,
     Info, Calendar, Loader, ChevronDown
@@ -12,12 +13,18 @@ import { useData } from '../../contexts/DataContext';
 import CostControlDualComparison from '../../components/shared/CostControlDualComparison';
 
 export default function CostControl() {
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
   const { profile } = useAuth();
   const { branches, activeBranch, canSwitchBranch, switchBranch } = useData();
   const [branchScope, setBranchScope] = useState('ACTIVE');
   const [multiBranchRows, setMultiBranchRows] = useState([]);
   const [loadingMultiBranch, setLoadingMultiBranch] = useState(false);
   const [period, setPeriod] = useState(() => {
+    const paramPeriod = searchParams.get('period') || location.state?.period;
+    if (typeof paramPeriod === 'string' && /^\d{4}-\d{2}$/.test(paramPeriod)) {
+      return paramPeriod;
+    }
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   });
@@ -327,7 +334,7 @@ export default function CostControl() {
   return (
     <div className="fade-in">
       {/* Tab Switcher & Period Picker */}
-      <div className="glass-card" style={{ marginBottom: '24px', padding: '16px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '14px' }}>
+      <div data-tour="cost-period-controls" className="glass-card" style={{ marginBottom: '24px', padding: '16px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '14px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
           <Calendar size={18} style={{ color: 'var(--accent)', flexShrink: 0 }} />
           <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>Periode:</span>
@@ -404,16 +411,18 @@ export default function CostControl() {
         </div>
       </div>
 
-      <CostControlDualComparison branchId={activeBranch?.id}
-        period={period}
-        openingStock={openingStock}
-        totalPembelian={totalPembelian}
-        closingStock={closingStock}
-        pemakaianByStokan={pemakaianBulan}
-        actualDailyUsageCost={actualDailyUsageCost}
-        theoreticalCogsCost={theoreticalCogsCost}
-        totalSalesBeverage={totalSalesBeverage}
-      />
+      <div data-tour="cost-dual-comparison">
+        <CostControlDualComparison branchId={activeBranch?.id}
+          period={period}
+          openingStock={openingStock}
+          totalPembelian={totalPembelian}
+          closingStock={closingStock}
+          pemakaianByStokan={pemakaianBulan}
+          actualDailyUsageCost={actualDailyUsageCost}
+          theoreticalCogsCost={theoreticalCogsCost}
+          totalSalesBeverage={totalSalesBeverage}
+        />
+      </div>
 
       {canSwitchBranch && branchScope === 'ALL' && (
         <div className="glass-card p-5 mb-6">

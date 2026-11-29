@@ -573,24 +573,26 @@ export default function Dashboard() {
 
     return (
       <div className="fade-in space-y-5">
-        <FocalActionBanner
-          eyebrow="Fokus Pengadaan & Supplier"
-          title={purchasingMetrics.requestedCount > 0 ? `${purchasingMetrics.requestedCount} permintaan PO menunggu proses Purchasing` : `Seluruh antrean PO bulan ${periodLabel} terkendali`}
-          description={`Total ${purchasingMetrics.totalMonthlyPoCount} PO aktif tercatat pada ${periodLabel} dengan nilai pengadaan ${formatIDR(purchasingMetrics.totalMonthlyPoValue)}.`}
-          tone={purchasingMetrics.requestedCount > 0 ? 'warning' : 'success'}
-          primaryAction={{
-            label: '+ Buat PO Baru',
-            icon: <Plus size={15} />,
-            onClick: () => navigate('/dashboard/procurement?tab=invoicing&create=1'),
-          }}
-          secondaryActions={[
-            {
-              label: 'Komparasi Harga',
-              icon: <Tag size={14} />,
-              onClick: () => navigate('/dashboard/procurement?tab=marketlist'),
-            },
-          ]}
-        />
+        <div data-tour="dash-purchasing-banner">
+          <FocalActionBanner
+            eyebrow="Fokus Pengadaan & Supplier"
+            title={purchasingMetrics.requestedCount > 0 ? `${purchasingMetrics.requestedCount} permintaan PO menunggu proses Purchasing` : `Seluruh antrean PO bulan ${periodLabel} terkendali`}
+            description={`Total ${purchasingMetrics.totalMonthlyPoCount} PO aktif tercatat pada ${periodLabel} dengan nilai pengadaan ${formatIDR(purchasingMetrics.totalMonthlyPoValue)}.`}
+            tone={purchasingMetrics.requestedCount > 0 ? 'warning' : 'success'}
+            primaryAction={{
+              label: '+ Buat PO Baru',
+              icon: <Plus size={15} />,
+              onClick: () => navigate('/dashboard/procurement?tab=invoicing&create=1'),
+            }}
+            secondaryActions={[
+              {
+                label: 'Komparasi Harga',
+                icon: <Tag size={14} />,
+                onClick: () => navigate('/dashboard/procurement?tab=marketlist'),
+              },
+            ]}
+          />
+        </div>
         {/* Top Control Bar: Periode Bulan & Pintasan Utama Pembuatan PO */}
         <div className="glass-card p-3.5 sm:px-5 sm:py-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 w-full md:w-auto">
@@ -639,7 +641,7 @@ export default function Dashboard() {
         </div>
 
         {/* 4 KPI Cards: Total Nilai PO Bulan Ini, Total Dokumen PO Bulan Ini, Antrean Review/ACC, Supplier & Stok Menipis */}
-        <div className="kpi-grid">
+        <div data-tour="dash-purchasing-kpi" className="kpi-grid">
           <div className="glass-card kpi-card" onClick={() => navigate('/dashboard/procurement?tab=invoicing')} style={{ cursor: 'pointer' }}>
             <div className="kpi-header">
               <span className="kpi-title">Total Nilai PO ({periodLabel})</span>
@@ -702,7 +704,7 @@ export default function Dashboard() {
         </div>
 
         {/* 2-Column Split: Rekap Nilai PO per Supplier Bulan Ini & Status Tahapan PO + Bahan Kritis */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
+        <div data-tour="dash-purchasing-breakdown" className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
           {/* Panel Kiri: Total PO Bulan Ini per Supplier */}
           <div className="glass-card p-5 flex flex-col justify-between">
             <div>
@@ -970,7 +972,7 @@ export default function Dashboard() {
   return (
     <div className="fade-in">
       {/* Filters and Tab Switcher (Mobile-Friendly & Comforting) */}
-      <div className="glass-card mb-4 sm:mb-6 p-3.5 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div data-tour="dash-period-branch" className="glass-card mb-4 sm:mb-6 p-3.5 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 w-full sm:w-auto">
           <div className="w-8 h-8 rounded-lg bg-[var(--accent-glow)] text-[var(--accent)] flex items-center justify-center shrink-0">
             <Calendar size={16} />
@@ -1016,28 +1018,30 @@ export default function Dashboard() {
         )}
       </div>
 
-      <FocalActionBanner
-        eyebrow={branchScope === 'ALL' ? `Ringkasan Eksekutif · Semua Cabang (${branches.length})` : `Ringkasan Eksekutif · Cabang ${activeBranch?.name || 'Aktif'}`}
-        title={lowStockItems.length > 0 ? `${lowStockItems.length} item stok menipis · Rasio Biaya ${currentCostPct.toFixed(1)}%` : `Rasio Biaya F&B ${currentCostPct.toFixed(1)}% (Target < 27%)`}
-        description={`Pantau kesehatan biaya, omzet penjualan, dan nilai persediaan pada periode ${periodLabel}. Pilih menu di samping untuk melihat rincian tiap bagian.`}
-        tone={currentCostPct > 30 || lowStockItems.length > 20 ? 'warning' : 'success'}
-        primaryAction={{
-          label: 'Analisis Cost Control',
-          icon: <TrendingDown size={15} />,
-          onClick: () => navigate('/dashboard/cost-control'),
-        }}
-        secondaryActions={[
-          {
-            label: 'Kelola PO',
-            icon: <ShoppingCart size={14} />,
-            onClick: () => navigate('/dashboard/procurement?tab=invoicing'),
-          },
-        ]}
-      />
+      <div data-tour="dash-focal-banner">
+        <FocalActionBanner
+          eyebrow={branchScope === 'ALL' ? `Ringkasan Eksekutif · Semua Cabang (${branches.length})` : `Ringkasan Eksekutif · Cabang ${activeBranch?.name || 'Aktif'}`}
+          title={lowStockItems.length > 0 ? `${lowStockItems.length} item stok menipis · Rasio Biaya ${currentCostPct.toFixed(1)}%` : `Rasio Biaya F&B ${currentCostPct.toFixed(1)}% (Target < 27%)`}
+          description={`Pantau kesehatan biaya, omzet penjualan, dan nilai persediaan pada periode ${periodLabel}. Pilih menu di samping untuk melihat rincian tiap bagian.`}
+          tone={currentCostPct > 30 || lowStockItems.length > 20 ? 'warning' : 'success'}
+          primaryAction={{
+            label: 'Analisis Cost Control',
+            icon: <TrendingDown size={15} />,
+            onClick: () => navigate(`/dashboard/cost-report?period=${encodeURIComponent(period)}`, { state: { period } }),
+          }}
+          secondaryActions={[
+            {
+              label: 'Kelola PO',
+              icon: <ShoppingCart size={14} />,
+              onClick: () => navigate('/dashboard/procurement?tab=invoicing'),
+            },
+          ]}
+        />
+      </div>
 
       {canSwitchBranch && branchScope === 'ALL' ? (
         <div className="space-y-6">
-          <div className="kpi-grid">
+          <div data-tour="dash-kpi-grid" className="kpi-grid">
             {(() => {
               const totalSalesAll = multiBranchRows.reduce((s, r) => s + Number(r.pos_sales || 0), 0);
               const totalCogsAll = multiBranchRows.reduce((s, r) => s + Number(r.actual_cogs || 0), 0);
@@ -1144,7 +1148,7 @@ export default function Dashboard() {
       ) : (
         <>
           {/* KPI Cards */}
-          <div className="kpi-grid">
+          <div data-tour="dash-kpi-grid" className="kpi-grid">
             <div className="glass-card kpi-card">
               <div className="kpi-header">
                 <span className="kpi-title">Rasio Biaya F&B</span>
@@ -1195,7 +1199,7 @@ export default function Dashboard() {
           </div>
 
           {/* Row 1: Trend + Pie */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '20px', marginBottom: '24px' }}>
+          <div data-tour="dash-charts" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '20px', marginBottom: '24px' }}>
             <div className="glass-card" style={{ padding: '20px' }}>
               <div className="chart-title" style={{ marginBottom: '16px' }}>
                 <span>Tren Biaya ({period.split('-')[1]}/{period.split('-')[0]})</span>

@@ -1125,7 +1125,7 @@ Catatan: ${inv.notes || '-'}`,
       )}
 
       {/* Controls */}
-      <div className="glass-card" style={{ marginBottom: '20px', padding: '16px 20px' }}>
+      <div data-tour="po-toolbar-controls" className="glass-card" style={{ marginBottom: '20px', padding: '16px 20px' }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center' }}>
           <div style={{ position: 'relative', flex: 1, minWidth: '220px' }}>
             <Search size={16} style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
@@ -1226,7 +1226,7 @@ Catatan: ${inv.notes || '-'}`,
 
       {/* Invoices Table */}
       <div className="glass-card" style={{ padding: 0, overflow: 'hidden' }}>
-        <div className="table-container relative">
+        <div data-tour="po-list-table" className="table-container relative">
           <TableLoadingOverlay loading={loadingList && paginatedInvoices.length > 0} message="Menyinkronkan daftar PO..." />
           <table className="custom-table">
             <thead>

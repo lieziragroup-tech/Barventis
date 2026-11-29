@@ -576,7 +576,7 @@ function StockLedgerInner() {
     <div className="stock-ledger-layout fade-in" style={{ display: 'flex', gap: '24px', position: 'relative' }}>
       <div style={{ flex: 1, minWidth: 0 }}>
         {/* Filters */}
-        <div className="glass-card" style={{ marginBottom: '24px', padding: '20px' }}>
+        <div data-tour="ledger-search-filter" className="glass-card" style={{ marginBottom: '24px', padding: '20px' }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center' }}>
             {selectedItems.length > 0 ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1, background: 'var(--bg-secondary)', border: '1px solid var(--border)', padding: '6px 12px', borderRadius: 'var(--radius-md)' }}>
@@ -660,7 +660,7 @@ function StockLedgerInner() {
 
         {/* Stock Table */}
         <div className="glass-card" style={{ padding: 0, overflow: 'hidden' }}>
-          <div className="table-container relative">
+          <div data-tour="ledger-stock-table" className="table-container relative">
             <TableLoadingOverlay loading={loadingData && stock.length > 0} message="Menyinkronkan stok..." />
             {/* STOCK TABLE */}
             <table className="custom-table">

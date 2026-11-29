@@ -500,7 +500,7 @@ export default function BeritaAcaraMonthly() {
       `}</style>
 
       {/* Top Action & Mode Bar (No-Print) */}
-      <div className="glass-card no-print" style={{ padding: '18px 22px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '14px' }}>
+      <div data-tour="ba-controls-bar" className="glass-card no-print" style={{ padding: '18px 22px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '14px' }}>
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '4px' }}>
             <FileText size={20} style={{ color: 'var(--accent)' }} />
@@ -608,6 +608,7 @@ export default function BeritaAcaraMonthly() {
       {/* Printable Official Document Sheet (Matches 1000878580.jpg & 1000878588.jpg verbatim) */}
       <div
         id="ba-printable-sheet"
+        data-tour="ba-recap-sheet"
         className="glass-card"
         style={{
           padding: '28px 32px',

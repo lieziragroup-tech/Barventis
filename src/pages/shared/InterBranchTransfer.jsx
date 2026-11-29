@@ -641,7 +641,7 @@ export default function InterBranchTransfer() {
   return (
     <div className="page-container fade-in space-y-5">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div data-tour="transfer-action-bar" className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
             <div className="p-2 rounded-lg bg-indigo-500/10 text-indigo-500">
@@ -786,7 +786,7 @@ export default function InterBranchTransfer() {
       )}
 
       {transferMode === 'INTER_BRANCH' ? (
-        <>
+        <div data-tour="transfer-list-area" className="space-y-5">
           {/* KPI Antar Cabang */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
             <div className="glass-card p-3.5 flex items-center gap-3">
@@ -1080,9 +1080,9 @@ export default function InterBranchTransfer() {
               )}
             </div>
           </div>
-        </>
+        </div>
       ) : (
-        <>
+        <div data-tour="transfer-list-area" className="space-y-5">
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
         <div className="glass-card p-3.5 flex items-center gap-3">
@@ -1844,7 +1844,7 @@ export default function InterBranchTransfer() {
           </div>
         </div>
       )}
-        </>
+        </div>
       )}
 
       {/* MODAL KIRIM STOK ANTAR CABANG */}

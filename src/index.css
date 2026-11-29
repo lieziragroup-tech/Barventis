@@ -313,17 +313,20 @@ body::before {
 }
 
 .header-title-sec h1 {
-  font-size: 1.8rem;
-  font-weight: 800;
-  letter-spacing: -0.02em;
+  font-size: 1.0625rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
   color: var(--text-primary);
-  line-height: 1.2;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .header-title-sec p {
   color: var(--text-secondary);
-  font-size: 0.95rem;
-  margin-top: 4px;
+  font-size: 0.8125rem;
+  margin-top: 2px;
 }
 
 .header-actions {
@@ -1262,11 +1265,12 @@ input[type='number']::-webkit-outer-spin-button {
   }
 
   .header-title-sec h1 {
-    font-size: 1.25rem;
+    font-size: 1rem;
+    line-height: 1.25;
   }
   
   .header-title-sec p {
-    font-size: 0.82rem;
+    font-size: 0.75rem;
   }
 
   .glass-card {

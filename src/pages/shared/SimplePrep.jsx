@@ -477,7 +477,7 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
       {/* Main Dual-Column Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Kolom Kiri: Formulir Terintegrasi (7 Kolom) */}
-        <div className="lg:col-span-7 space-y-5">
+        <div data-tour="prep-form-section" className="lg:col-span-7 space-y-5">
           <form onSubmit={handleSubmit} className="space-y-4">
             {/* STEP 1: BAHAN MENTAH ASAL (TERINTEGRASI DARI DATA BARANG RAW) */}
             <div className="glass-card p-5 rounded-2xl border border-[var(--border)] bg-white shadow-xs space-y-4">
@@ -1140,7 +1140,7 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
         </div>
 
         {/* Kolom Kanan: Ringkasan Rendemen, HPP & Pratinjau 3 Foto Bukti (5 Kolom) */}
-        <div className="lg:col-span-5 space-y-4">
+        <div data-tour="prep-history-section" className="lg:col-span-5 space-y-4">
           <div className="glass-card p-5 rounded-2xl border border-[var(--border)] bg-white shadow-xs space-y-5 sticky top-20">
             <div className="flex items-center justify-between border-b border-[var(--border)] pb-3">
               <h3 className="font-extrabold text-sm text-[var(--text-primary)]">

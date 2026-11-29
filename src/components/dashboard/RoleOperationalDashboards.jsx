@@ -78,32 +78,34 @@ export function CentralDashboardView({
       </div>
 
       {/* F-Pattern Focal Action Banner */}
-      <FocalActionBanner
-        eyebrow="Fokus Gudang Central"
-        title={bannerTitle}
-        description={bannerDesc}
-        tone={bannerTone}
-        primaryAction={{
-          label: '+ Mutasi ke Cabang',
-          icon: <ArrowRightLeft size={15} />,
-          onClick: () => navigate('/dashboard/transfer'),
-        }}
-        secondaryActions={[
-          {
-            label: 'PO Central',
-            icon: <ShoppingCart size={14} />,
-            onClick: () => navigate('/dashboard/procurement?tab=invoicing'),
-          },
-          {
-            label: 'Stok Central',
-            icon: <Package size={14} />,
-            onClick: () => navigate('/dashboard/sistem?tab=stock-ledger'),
-          },
-        ]}
-      />
+      <div data-tour="dash-role-banner">
+        <FocalActionBanner
+          eyebrow="Fokus Gudang Central"
+          title={bannerTitle}
+          description={bannerDesc}
+          tone={bannerTone}
+          primaryAction={{
+            label: '+ Mutasi ke Cabang',
+            icon: <ArrowRightLeft size={15} />,
+            onClick: () => navigate('/dashboard/transfer'),
+          }}
+          secondaryActions={[
+            {
+              label: 'PO Central',
+              icon: <ShoppingCart size={14} />,
+              onClick: () => navigate('/dashboard/procurement?tab=invoicing'),
+            },
+            {
+              label: 'Stok Central',
+              icon: <Package size={14} />,
+              onClick: () => navigate('/dashboard/sistem?tab=stock-ledger'),
+            },
+          ]}
+        />
+      </div>
 
       {/* 4 Operational KPI Cards (ZERO Financial Valuation Exposure) */}
-      <div className="kpi-grid">
+      <div data-tour="dash-role-kpi" className="kpi-grid">
         <CalmKpiCard
           label="Barang Masuk Central"
           value={`${formatCleanQty(centralMetrics.totalInboundQty)} unit`}
@@ -141,7 +143,7 @@ export function CentralDashboardView({
       </div>
 
       {/* Gestalt Paired Operational Flow Panels (Outbound vs Inbound, Pure Quantities) */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <div data-tour="dash-role-panels" className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <div className="glass-card p-5">
           <SectionHeader
             title="Distribusi Keluar: Central ke Cabang"
@@ -350,32 +352,34 @@ export function HeadBarDashboardView({
 
   return (
     <div className="fade-in space-y-5">
-      <FocalActionBanner
-        eyebrow={`Head Bar · Cabang ${activeBranchName}`}
-        title={title}
-        description={desc}
-        tone={tone}
-        primaryAction={{
-          label: 'Input Stok Harian',
-          icon: <ClipboardCheck size={15} />,
-          onClick: () => navigate('/dashboard/daily-inventory'),
-        }}
-        secondaryActions={[
-          {
-            label: 'Minta Barang (Mutasi)',
-            icon: <ArrowRightLeft size={14} />,
-            onClick: () => navigate('/dashboard/transfer'),
-          },
-          {
-            label: 'Berita Acara',
-            icon: <FileText size={14} />,
-            onClick: () => navigate('/dashboard/berita-acara'),
-          },
-        ]}
-      />
+      <div data-tour="dash-role-banner">
+        <FocalActionBanner
+          eyebrow={`Head Bar · Cabang ${activeBranchName}`}
+          title={title}
+          description={desc}
+          tone={tone}
+          primaryAction={{
+            label: 'Input Stok Harian',
+            icon: <ClipboardCheck size={15} />,
+            onClick: () => navigate('/dashboard/daily-inventory'),
+          }}
+          secondaryActions={[
+            {
+              label: 'Minta Barang (Mutasi)',
+              icon: <ArrowRightLeft size={14} />,
+              onClick: () => navigate('/dashboard/transfer'),
+            },
+            {
+              label: 'Berita Acara',
+              icon: <FileText size={14} />,
+              onClick: () => navigate('/dashboard/excel-berita-acara'),
+            },
+          ]}
+        />
+      </div>
 
       {/* 4 Branch Operational KPI Cards (ZERO Rupiah) */}
-      <div className="kpi-grid">
+      <div data-tour="dash-role-kpi" className="kpi-grid">
         <CalmKpiCard
           label="Stok Kritis Bar"
           value={`${lowCount} item`}
@@ -413,7 +417,7 @@ export function HeadBarDashboardView({
       </div>
 
       {/* Gestalt 2-Column Operational Workspace */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <div data-tour="dash-role-panels" className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <div className="glass-card p-5">
           <SectionHeader
             title="Prioritas Restock Bahan Bar"
@@ -527,9 +531,9 @@ export function HeadBarDashboardView({
       {/* Head Bar Quick Governance Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         {[
-          { label: 'Opname Gelas & Alat Bar', sub: 'Catat pecah & sinkron ke Berita Acara', icon: <GlassWater size={18} />, path: '/dashboard/so-glass-tool' },
-          { label: 'Urgent Cutting Portion', sub: 'Kontrol persiapan porsi harian', icon: <Scissors size={18} />, path: '/dashboard/simple-prep' },
-          { label: 'Berita Acara Bulanan', sub: 'Rekap otomatis waste & logo kop PDF', icon: <FileText size={18} />, path: '/dashboard/berita-acara' },
+          { label: 'Opname Gelas & Alat Bar', sub: 'Catat pecah & sinkron ke Berita Acara', icon: <GlassWater size={18} />, path: '/dashboard/excel-so-glass-tool' },
+          { label: 'Urgent Cutting Portion', sub: 'Kontrol persiapan porsi harian', icon: <Scissors size={18} />, path: '/dashboard/olah-bahan' },
+          { label: 'Berita Acara Bulanan', sub: 'Rekap otomatis waste & logo kop PDF', icon: <FileText size={18} />, path: '/dashboard/excel-berita-acara' },
         ].map((card) => (
           <button
             key={card.label}
@@ -570,20 +574,22 @@ export function RekanBarDashboardView({
 
   return (
     <div className="fade-in space-y-5">
-      <FocalActionBanner
-        eyebrow={`Shift Bar · Cabang ${activeBranchName}`}
-        title={lowCount > 0 ? `${lowCount} bahan di Bar perlu diperhatikan shift ini` : `Stok Bar ${activeBranchName} siap untuk layanan shift`}
-        description="Pilih tugas harian shift di bawah ini. Seluruh pencatatan langsung tersinkronisasi untuk pemeriksaan Head Bar."
-        tone={lowCount > 0 ? 'warning' : 'success'}
-        primaryAction={{
-          label: 'Mulai Input Stok Harian',
-          icon: <ClipboardCheck size={15} />,
-          onClick: () => navigate('/dashboard/daily-inventory'),
-        }}
-      />
+      <div data-tour="dash-role-banner">
+        <FocalActionBanner
+          eyebrow={`Shift Bar · Cabang ${activeBranchName}`}
+          title={lowCount > 0 ? `${lowCount} bahan di Bar perlu diperhatikan shift ini` : `Stok Bar ${activeBranchName} siap untuk layanan shift`}
+          description="Pilih tugas harian shift di bawah ini. Seluruh pencatatan langsung tersinkronisasi untuk pemeriksaan Head Bar."
+          tone={lowCount > 0 ? 'warning' : 'success'}
+          primaryAction={{
+            label: 'Mulai Input Stok Harian',
+            icon: <ClipboardCheck size={15} />,
+            onClick: () => navigate('/dashboard/daily-inventory'),
+          }}
+        />
+      </div>
 
       {/* 3 Large Touch-Friendly Shift Action Cards (Mobile-First 56px+ height) */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+      <div data-tour="dash-bar-actions" className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
         {[
           {
             title: 'Input Stok Harian',
@@ -595,13 +601,13 @@ export function RekanBarDashboardView({
             title: 'Urgent Cutting Portion',
             desc: 'Catat porsi persiapan bahan segar',
             icon: <Scissors size={20} />,
-            path: '/dashboard/simple-prep',
+            path: '/dashboard/olah-bahan',
           },
           {
             title: 'Catat Pecah / Waste',
             desc: 'Laporkan barang rusak atau gelas pecah',
             icon: <Trash2 size={20} />,
-            path: '/dashboard/so-glass-tool',
+            path: '/dashboard/daily-inventory?tab=waste',
           },
         ].map((item) => (
           <button
@@ -622,7 +628,7 @@ export function RekanBarDashboardView({
       </div>
 
       {/* 2 Simple Operational Counters */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div data-tour="dash-role-kpi" className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <CalmKpiCard
           label="Bahan Menipis di Bar"
           value={`${lowCount} item`}
@@ -642,7 +648,7 @@ export function RekanBarDashboardView({
       </div>
 
       {/* Clean Scannable Low-Stock List (No Prices) */}
-      <div className="glass-card p-5">
+      <div data-tour="dash-role-panels" className="glass-card p-5">
         <SectionHeader
           title="Daftar Bahan Kritis Shift Ini"
           subtitle={`Menampilkan sisa stok fisik di Bar Cabang ${activeBranchName}.`}

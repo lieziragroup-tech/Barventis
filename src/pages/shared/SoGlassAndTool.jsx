@@ -480,7 +480,7 @@ Periode: ${monthLabel} ${selectedYear} | Total Item: ${assetItems.length} | Cata
   return (
     <div className="fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
       {/* Header & Pemilih Bulan/Tahun */}
-      <div className="glass-card" style={{ padding: '20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+      <div data-tour="glass-tool-header" className="glass-card" style={{ padding: '20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
             <GlassWater size={20} style={{ color: 'var(--accent)' }} />
@@ -560,7 +560,7 @@ Periode: ${monthLabel} ${selectedYear} | Total Item: ${assetItems.length} | Cata
       </div>
 
       {/* Sub-Tab: Hitung Stok Gelas/Alat vs Catat Pecah (Untuk Berita Acara) */}
-      <div style={{ display: 'flex', gap: '6px', background: 'var(--bg-tertiary)', padding: '4px', borderRadius: 'var(--radius-md)', width: 'fit-content' }}>
+      <div data-tour="glass-tool-subtabs" style={{ display: 'flex', gap: '6px', background: 'var(--bg-tertiary)', padding: '4px', borderRadius: 'var(--radius-md)', width: 'fit-content' }}>
         <button
           type="button"
           className={`btn ${subTab === 'OPNAME' ? 'btn-primary' : ''}`}
