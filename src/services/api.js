@@ -18,7 +18,6 @@ let activeWhatsappNumber = null;
 let activeWhatsappToken = null;
 let activeWhatsappEnabled = false;
 let activeBranchId = null;
-let activeUserRole = null;
 
 // WBS 1.4 (BUG-15): Helper tanggal WIB (UTC+7, tanpa DST) deterministik bebas variasi ICU browser
 export function todayWIB(dateInput = new Date()) {
@@ -154,6 +153,7 @@ function resolveOverheadPct(data, fallback) {
   const val = parseFloat(data?.overhead_pct);
   return Number.isFinite(val) ? val : fallback;
 }
+let activeUserRole = null;
 
 // Helper to sanitize search strings for PostgREST .or() filters to prevent injection
 const sanitizePostgrest = (str) => String(str).replace(/[,.()"'\\]/g, ' ').trim();
@@ -3443,6 +3443,7 @@ export const api = {
       .select('*, invoice_items(*, materials(*))', { count: 'exact' })
       .eq('tenant_id', tenantId);
     if (branchId) query = query.eq('branch_id', branchId);
+    if (locationFilter) query = query.eq('location', locationFilter);
 
     if (search && search.trim()) {
       const s = sanitizePostgrest(search);
@@ -4098,6 +4099,12 @@ export const api = {
 
   // --- NATIVE POS CHECKOUT ---
   processPosCheckout: async (cartItems, paymentMethod = 'CASH', customerName = '') => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return {
+        success: false,
+        error: 'Koneksi internet terputus (offline). Transaksi POS tidak dapat diproses, keranjang Anda tetap tersimpan.'
+      };
+    }
     const tenantId = await requireTenantId();
     const branchId = await requireBranchId();
     const userId = await getActiveUserId();
@@ -6062,13 +6069,14 @@ export const api = {
     if (!tenantId) throw new Error("Tenant ID tidak ditemukan.");
 
     const { payload, parsedOverhead } = buildTenantSettingsPayload(settings);
-    let { data, error } = await supabase.from('tenants').update(payload).eq('id', tenantId).select('*').single();
+    let { data, error } = await supabase.from('tenants').update(payload).eq('id', tenantId).select('*').maybeSingle();
 
     if (error && parsedOverhead !== undefined && String(error.message || '').toLowerCase().includes('overhead_pct')) {
       const { overhead_pct: _omit, ...fallbackPayload } = payload;
-      ({ data, error } = await supabase.from('tenants').update(fallbackPayload).eq('id', tenantId).select('*').single());
+      ({ data, error } = await supabase.from('tenants').update(fallbackPayload).eq('id', tenantId).select('*').maybeSingle());
     }
     if (error) throw new Error("Gagal memperbarui pengaturan resto: " + error.message);
+    if (!data) throw new Error("Izin ditolak atau data resto tidak ditemukan (periksa kebijakan RLS UPDATE pada tabel tenants).");
 
     const resolvedOverhead = resolveOverheadPct(data, parsedOverhead ?? activeOverheadPct);
     activeOverheadPct = resolvedOverhead;

@@ -53,6 +53,7 @@ function summarizePurchaseBatch(results, cartItems) {
   });
   return { succeededIds, failedReasons };
 }
+
 export default function Purchasing({ standaloneTab = null } = {}) {
   const { activeUser } = useAuth();
   const { refreshData, activeBranchId } = useData();

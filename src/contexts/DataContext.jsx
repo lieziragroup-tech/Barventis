@@ -374,7 +374,8 @@ export const DataProvider = ({ children }) => {
       pos_tax_rate: activeUser.pos_tax_rate,
       pos_service_charge: activeUser.pos_service_charge,
       locked_until_month: activeUser.locked_until_month,
-      locked_until_year: activeUser.locked_until_year
+      locked_until_year: activeUser.locked_until_year,
+      overhead_pct: activeUser.overhead_pct
     } : null,
     sessionUser: activeUser,
     handleAdjustStock,

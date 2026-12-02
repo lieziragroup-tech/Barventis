@@ -14,3 +14,13 @@ For UI, copy, people, mobile layout, or code comments work, read `antislop.md` (
 2. Reject technique without purpose (no unprompted purple/blue gradients, glowing shadows, nested cards, hero eyebrows, generic SaaS buzzwords).
 3. Ensure proper color contrast, responsive tap targets (>= 44px on mobile), and mathematical spacing hierarchy.
 <!-- antislop:end -->
+
+<!-- liezira-studio:start -->
+## Liezira Studio Agents & Skill Bundles
+
+- **Ayling** (`skills/ayling/SKILL.md`): PM & System Architect (ADR & kontrak task coding).
+- **Nia** (`skills/nia/SKILL.md`): Principal UI/UX Pro Max (Design Dials & 3-layer tokens).
+- **Izumi** (`skills/izumi/SKILL.md`): Dokumentasi & copywriting berbasis bukti.
+- **Akari** (`skills/akari/SKILL.md`): Business Analyst anti-slop (ICP & pemangkasan MVP).
+- **Bundles**: `bundles/ui-studio.yaml`, `bundles/build-in-public.yaml` (`skills.sh.json`).
+<!-- liezira-studio:end -->

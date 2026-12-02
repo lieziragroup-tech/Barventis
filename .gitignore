@@ -12,8 +12,6 @@ node_modules
 dist
 dist-ssr
 
-coverage/
-.nyc_output/
 # Environment secrets — NEVER commit
 .env
 .env.*
@@ -82,3 +80,6 @@ _memory/
 prd/
 roadmap/
 diagrams/
+
+.vercel
+.env*

@@ -76,3 +76,8 @@ Sistem sudah memiliki 2 modul panduan bawaan:
 2. **Konsistensi Satuan & HPP:** Perubahan kuantitas atau konversi satuan (pack $\rightarrow$ base unit) wajib melewati validasi `costUtils.js` dan `dailyInventoryMath.js`.
 3. **Preservasi State:** Input closing harian dan auto-save draft tidak boleh hilang saat filter atau pagination berganti.
 4. **Verifikasi:** Setiap perubahan fungsional wajib lolos uji vitest (`npm test`).
+
+## 5. Studio Agents & Skill Bundles
+
+- `skills/ayling/SKILL.md`, `skills/nia/SKILL.md`, `skills/izumi/SKILL.md`, `skills/akari/SKILL.md`, `skills/antislop/SKILL.md`
+- Bundles: `bundles/ui-studio.yaml`, `bundles/build-in-public.yaml` (`skills.sh.json`)

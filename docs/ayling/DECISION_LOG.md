@@ -178,17 +178,4 @@ Append one section per meaningful decision. Keep proposed and approved decisions
 - **Affected baseline requirements/modules:** Seluruh 37 tabel cabang PostgreSQL, `supabase.js`, `AuthContext.jsx`, `materialsRepo.js`, `api.js`, `upgradeModulesApi.js`.
 - **Verification / rollback:** `npx vitest run` (18 file, 322/322 PASS), `npm run build` PASS, ESLint 0 errors.
 - **Review trigger/date:** 2026-11-13
-## DEC-0013 — Rilis Barventis v6.0: Hardening Integritas, Reduksi Kompleksitas McCabe, Anti-AI-Slop Landing, & Konsolidasi SQL Migrasi
-- **Date:** 2026-11-29
-- **Status:** `APPROVED`
-- **Decision owner:** Ayling (Architect), Kei (QA Gatekeeper), Nia (UI/UX Director), Izumi (Documentation)
-- **Context / problem:** Konsolidasi pembaruan besar v6.0 mengatasi 11 temuan audit aktif, cacat tersembunyi `ReferenceError: locationFilter` pada `getPOSOrders`, tingginya Cyclomatic Complexity pada 5 fungsi kritis ($V(G) > 20$), sanitasi prototype pollution pada impor Excel, penghapusan elemen AI slop dan gambar eksternal rusak di Landing Page, serta pembaruan migrasi SQL terpadu (`20261129_v6_0_integrity_hardening.sql`, konsolidasi v13–v17).
-- **Options considered:**
-  1. Menerapkan perbaikan parsial secara terpisah di setiap modul tanpa refactoring fungsi berisiko tinggi.
-  2. Menerapkan WBS terstruktur Fase 0, 1, dan 2: modularisasi 5 fungsi besar menjadi 14 pure helper ($V(G) \le 10$), penegakan soft-delete resep menu (`deleted_at`), deterministik zona waktu `todayWIB()`, pembersihan aset landing page menjadi flat crisp surface, serta pengamanan transaksi pos dan pembelian dengan `Promise.allSettled`.
-- **Evidence/source:** `docs/Barventis_v6.0_Release_Notes_dan_Engineering_Changelog.md`, `supabase/migrations/20261129_v6_0_integrity_hardening.sql`, `src/services/api.js`, `src/pages/landing/NewLandingPage.tsx`.
-- **Decision and rationale:** Opsi 2 dipilih untuk memastikan stabilitas kode jangka panjang, kemudahan audit QA, dan performa tinggi di lingkungan produksi.
-- **Consequences / trade-offs:** Resep menu tidak lagi dihapus keras (hard-delete) agar riwayat transaksi POS tetap valid; landing page kini sepenuhnya mandiri tanpa dependensi aset CDN eksternal.
-- **Affected baseline requirements/modules:** Seluruh modul operasional, `api.js`, `Purchasing.jsx`, `PosTerminal.jsx`, `NewLandingPage.tsx`, skema Supabase.
-- **Verification / rollback:** `npm run build` PASS, 119/119 unit logic tests PASS (`upgradeModulesApi`, `dailyInventoryMath`, `costUtils`).
-- **Review trigger/date:** 2026-11-29
+

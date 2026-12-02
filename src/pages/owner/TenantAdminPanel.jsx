@@ -18,6 +18,7 @@ export default function TenantAdminPanel() {
   const [invitations, setInvitations] = useState([]);
   const [companyName, setCompanyName] = useState('');
   const [isPosEnabled, setIsPosEnabled] = useState(false);
+  const [overheadPct, setOverheadPct] = useState('5');
   const [isSaving, setIsSaving] = useState(false);
 
   // Foto / Logo Validasi Umatis untuk semua Export PDF
@@ -172,12 +173,25 @@ export default function TenantAdminPanel() {
       setPdfBrandLabel(hydrated.validationLabel || currentTenant.company_name || currentTenant?.company_name || 'Perusahaan');
       setPdfBrandMeta({ width: hydrated.logoWidth || 0, height: hydrated.logoHeight || 0 });
       setIsPosEnabled(!!currentTenant.is_pos_enabled);
+      const initialOverhead = Number.isFinite(parseFloat(currentTenant.overhead_pct))
+        ? parseFloat(currentTenant.overhead_pct)
+        : api.getOverheadPct();
+      setOverheadPct(String(Number((initialOverhead * 100).toFixed(2))));
     }
     fetchUsers();
     fetchInvitations();
     fetchResetRequests();
     fetchBranches();
     // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (tab === 'profile' && currentTenant) {
+      api.getTenantSettings()
+        .then((s) => {
+          if (Number.isFinite(parseFloat(s?.overhead_pct))) {
+            setOverheadPct(String(Number((parseFloat(s.overhead_pct) * 100).toFixed(2))));
+          }
+        })
+        .catch(() => {});
+    }
   }, [tab, currentTenant]);
 
 
@@ -577,10 +591,28 @@ export default function TenantAdminPanel() {
       async () => {
         try {
           setIsSaving(true);
-          await api.updateTenantSettings({
+          const parsedPct = parseFloat(overheadPct);
+          const normalizedOverhead = Number.isFinite(parsedPct)
+            ? Math.min(Math.max(parsedPct / 100, 0), 1)
+            : undefined;
+          const updated = await api.updateTenantSettings({
             company_name: companyName,
-            is_pos_enabled: isPosEnabled
+            is_pos_enabled: isPosEnabled,
+            ...(normalizedOverhead !== undefined ? { overhead_pct: normalizedOverhead } : {})
           });
+          if (typeof sessionStorage !== 'undefined') {
+            try {
+              const cached = JSON.parse(sessionStorage.getItem('bv_cached_profile') || 'null');
+              if (cached) {
+                cached.company_name = updated?.company_name || companyName;
+                cached.is_pos_enabled = isPosEnabled;
+                if (updated?.overhead_pct !== undefined) cached.overhead_pct = updated.overhead_pct;
+                sessionStorage.setItem('bv_cached_profile', JSON.stringify(cached));
+              }
+            } catch {
+              // ignore cache sync errors
+            }
+          }
           displayToast('Profil resto berhasil diperbarui.', 'success');
           window.location.reload();
         } catch (err) {
@@ -1018,6 +1050,28 @@ export default function TenantAdminPanel() {
                     width: '100%', padding: '8px 12px', fontSize: '0.8rem'
                   }}
                 />
+              </div>
+
+              <div>
+                <label className="form-label" style={{ display: 'block', marginBottom: '4px', color: 'var(--text-secondary)', fontSize: '0.75rem' }}>
+                  Overhead HPP / Fix Cost Default (%)
+                </label>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  max="100"
+                  className="form-control"
+                  value={overheadPct}
+                  onChange={(e) => setOverheadPct(e.target.value)}
+                  required
+                  style={{
+                    width: '100%', padding: '8px 12px', fontSize: '16px'
+                  }}
+                />
+                <small style={{ color: 'var(--text-muted)', fontSize: '0.7rem', marginTop: '2px', display: 'block' }}>
+                  Standar 5% (= 0.05). Digunakan otomatis sebagai overhead HPP pada resep baru.
+                </small>
               </div>
 
               <div style={{ marginTop: '8px', padding: '16px', background: 'rgba(59, 130, 246, 0.05)', border: '1px solid rgba(59, 130, 246, 0.2)', borderRadius: 'var(--radius-md)' }}>

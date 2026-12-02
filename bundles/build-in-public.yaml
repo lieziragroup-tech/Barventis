@@ -1,0 +1,9 @@
+name: build-in-public
+description: Ubah progres produk atau changelog PR menjadi paket konten brand awareness (Akari + Nia + Izumi + Anti-Slop).
+skills:
+  - akari
+  - nia
+  - izumi
+  - antislop
+instruction: |
+  Mulai dari pemicu produk nyata (PR/fitur/masalah). Dilarang mengarang metrik palsu atau buzzword AI.

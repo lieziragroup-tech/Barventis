@@ -67,6 +67,7 @@ export default function Invoicing() {
   const isCentral = rawRole === 'central';
   const isHeadBar = rawRole === 'head bar' || rawRole === 'supervisor';
   const isRekanBar = rawRole === 'rekan bar' || rawRole === 'bar' || rawRole === 'barista';
+  const canSeePoPrices = isOwner || isPurchasing || isHeadBar;
   const userDivisionScope = getUserDivisionScope(activeUser?.role);
 
   // Goods Receipt Modal States (Dual Photo: Physical Goods + Delivery Note / Surat Jalan / Resi)
@@ -935,27 +936,37 @@ export default function Invoicing() {
   // Print PO / Invoice
   const handlePrintInvoice = async (inv) => {
     try {
-      const columns = [
-        { key: 'no', label: '#' },
-        { key: 'item', label: 'Nama Item' },
-        { key: 'qty', label: 'Kuantiti' },
-        { key: 'price', label: 'Harga Satuan' },
-        { key: 'subtotal', label: 'Subtotal' }
-      ];
+      const columns = canSeePoPrices
+        ? [
+            { key: 'no', label: '#' },
+            { key: 'item', label: 'Nama Item' },
+            { key: 'qty', label: 'Kuantiti' },
+            { key: 'price', label: 'Harga Satuan' },
+            { key: 'subtotal', label: 'Subtotal' }
+          ]
+        : [
+            { key: 'no', label: '#' },
+            { key: 'item', label: 'Nama Item' },
+            { key: 'qty', label: 'Kuantiti' }
+          ];
       const rows = (inv.items || []).map((item, i) => ({
         no: i + 1,
         item: item.item_name || '-',
         qty: `${item.qty} ${item.unit || ''}`,
-        price: `Rp ${(item.unit_price || 0).toLocaleString('id-ID')}`,
-        subtotal: `Rp ${((item.qty || 0) * (item.unit_price || 0)).toLocaleString('id-ID')}`
+        ...(canSeePoPrices ? {
+          price: `Rp ${(item.unit_price || 0).toLocaleString('id-ID')}`,
+          subtotal: `Rp ${((item.qty || 0) * (item.unit_price || 0)).toLocaleString('id-ID')}`
+        } : {})
       }));
-      rows.push({
-        no: '',
-        item: 'TOTAL PEMBELIAN',
-        qty: '',
-        price: '',
-        subtotal: `Rp ${(inv.total || 0).toLocaleString('id-ID')}`
-      });
+      if (canSeePoPrices) {
+        rows.push({
+          no: '',
+          item: 'TOTAL PEMBELIAN',
+          qty: '',
+          price: '',
+          subtotal: `Rp ${(inv.total || 0).toLocaleString('id-ID')}`
+        });
+      }
 
       await exportToPDF({
         filename: `PO_${inv.invoice_no}`,
@@ -1236,7 +1247,7 @@ Catatan: ${inv.notes || '-'}`,
                 <th>Tanggal</th>
                 <th style={{ textAlign: 'center' }}>Lokasi</th>
                 <th style={{ textAlign: 'right' }}>Item</th>
-                {(isOwner || isPurchasing || isHeadBar) && <th style={{ textAlign: 'right' }}>Total Nilai</th>}
+                {canSeePoPrices && <th style={{ textAlign: 'right' }}>Total Nilai</th>}
                 <th style={{ textAlign: 'center' }}>Status</th>
                 <th style={{ textAlign: 'center', minWidth: '220px' }} className="no-print">Aksi</th>
               </tr>
@@ -1288,7 +1299,7 @@ Catatan: ${inv.notes || '-'}`,
                           </span>
                         </td>
                         <td style={{ textAlign: 'right', fontSize: '0.85rem' }}>{inv.items?.length || 0} bahan</td>
-                        {(isOwner || isPurchasing || isHeadBar) && <td style={{ textAlign: 'right', fontWeight: 700 }}>{formatIDR(inv.total)}</td>}
+                        {canSeePoPrices && <td style={{ textAlign: 'right', fontWeight: 700 }}>{formatIDR(inv.total)}</td>}
                         <td style={{ textAlign: 'center' }}>{statusBadge(inv.status, wf)}</td>
                         <td style={{ textAlign: 'center' }} className="no-print">
                           <div style={{ display: 'inline-flex', gap: '6px', alignItems: 'center', flexWrap: 'nowrap', whiteSpace: 'nowrap', justifyContent: 'center' }}>
@@ -1525,8 +1536,8 @@ Catatan: ${inv.notes || '-'}`,
                     <th>Nama Bahan</th>
                     <th style={{ textAlign: 'right' }}>Qty</th>
                     <th>Unit</th>
-                    <th style={{ textAlign: 'right' }}>Harga Satuan</th>
-                    <th style={{ textAlign: 'right', paddingRight: '12px' }}>Subtotal</th>
+                    {canSeePoPrices && <th style={{ textAlign: 'right' }}>Harga Satuan</th>}
+                    {canSeePoPrices && <th style={{ textAlign: 'right', paddingRight: '12px' }}>Subtotal</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -1536,15 +1547,17 @@ Catatan: ${inv.notes || '-'}`,
                       <td style={{ fontWeight: 600 }}>{item.item_name}</td>
                       <td style={{ textAlign: 'right', fontWeight: 600 }}>{item.qty}</td>
                       <td style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>{item.unit || 'pck'}</td>
-                      <td style={{ textAlign: 'right', fontSize: '0.85rem' }}>{formatIDR(item.unit_price)}</td>
-                      <td style={{ textAlign: 'right', fontWeight: 700, paddingRight: '12px' }}>{formatIDR(item.qty * item.unit_price)}</td>
+                      {canSeePoPrices && <td style={{ textAlign: 'right', fontSize: '0.85rem' }}>{formatIDR(item.unit_price)}</td>}
+                      {canSeePoPrices && <td style={{ textAlign: 'right', fontWeight: 700, paddingRight: '12px' }}>{formatIDR(item.qty * item.unit_price)}</td>}
                     </tr>
                   ))}
                 </tbody>
               </table>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '16px', fontSize: '1.15rem', fontWeight: 800 }}>
-                Total Order: <span style={{ color: 'var(--accent)', marginLeft: '12px' }}>{formatIDR(viewInvoice.total)}</span>
-              </div>
+              {canSeePoPrices && (
+                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '16px', fontSize: '1.15rem', fontWeight: 800 }}>
+                  Total Order: <span style={{ color: 'var(--accent)', marginLeft: '12px' }}>{formatIDR(viewInvoice.total)}</span>
+                </div>
+              )}
             </div>
 
             {/* Goods Receipt Audit Details (if Received) */}
@@ -1647,8 +1660,8 @@ Catatan: ${inv.notes || '-'}`,
                   <tr>
                     <th>Nama Bahan</th>
                     <th style={{ width: '135px', textAlign: 'center' }}>Kuantitas</th>
-                    <th style={{ width: '170px', textAlign: 'right' }}>Harga Satuan</th>
-                    <th style={{ textAlign: 'right' }}>Total (Rp)</th>
+                    {canSeePoPrices && <th style={{ width: '170px', textAlign: 'right' }}>Harga Satuan</th>}
+                    {canSeePoPrices && <th style={{ textAlign: 'right' }}>Total (Rp)</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -1674,28 +1687,32 @@ Catatan: ${inv.notes || '-'}`,
                           }}
                         />
                       </td>
-                      <td>
-                        <input
-                          type="number"
-                          step="any"
-                          min="0"
-                          className="form-control"
-                          style={{ padding: '4px 8px' }}
-                          value={item.unit_price}
-                          onChange={(e) => {
-                            const newPrice = parseFloat(e.target.value) || 0;
-                            setInvoiceToSubmit(prev => {
-                              const newItems = [...prev.items];
-                              newItems[idx].unit_price = newPrice;
-                              const newTotal = newItems.reduce((a, i) => a + (i.qty * i.unit_price), 0);
-                              return { ...prev, items: newItems, total: newTotal };
-                            });
-                          }}
-                        />
-                      </td>
-                      <td style={{ textAlign: 'right', fontWeight: 700 }}>
-                        {formatIDR(item.qty * item.unit_price)}
-                      </td>
+                      {canSeePoPrices && (
+                        <td>
+                          <input
+                            type="number"
+                            step="any"
+                            min="0"
+                            className="form-control"
+                            style={{ padding: '4px 8px' }}
+                            value={item.unit_price}
+                            onChange={(e) => {
+                              const newPrice = parseFloat(e.target.value) || 0;
+                              setInvoiceToSubmit(prev => {
+                                const newItems = [...prev.items];
+                                newItems[idx].unit_price = newPrice;
+                                const newTotal = newItems.reduce((a, i) => a + (i.qty * i.unit_price), 0);
+                                return { ...prev, items: newItems, total: newTotal };
+                              });
+                            }}
+                          />
+                        </td>
+                      )}
+                      {canSeePoPrices && (
+                        <td style={{ textAlign: 'right', fontWeight: 700 }}>
+                          {formatIDR(item.qty * item.unit_price)}
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -1703,9 +1720,15 @@ Catatan: ${inv.notes || '-'}`,
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--border)', paddingTop: '16px', flexWrap: 'wrap', gap: '12px' }}>
-              <div style={{ fontWeight: 800, fontSize: '1.1rem' }}>
-                Total Nilai PO: <span style={{ color: 'var(--accent)' }}>{formatIDR(invoiceToSubmit.total)}</span>
-              </div>
+              {canSeePoPrices ? (
+                <div style={{ fontWeight: 800, fontSize: '1.1rem' }}>
+                  Total Nilai PO: <span style={{ color: 'var(--accent)' }}>{formatIDR(invoiceToSubmit.total)}</span>
+                </div>
+              ) : (
+                <div style={{ fontWeight: 600, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                  Total Item: {invoiceToSubmit.items.length} bahan
+                </div>
+              )}
               <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
                 <button type="button" className="btn btn-secondary" onClick={() => setShowConfirmModal(false)}>
                   Edit

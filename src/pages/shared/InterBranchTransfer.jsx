@@ -1310,14 +1310,14 @@ export default function InterBranchTransfer() {
             <tbody className="divide-y text-sm">
               {loading ? (
                 <tr>
-                  <td colSpan="8" className="text-center py-12 text-[var(--text-secondary)]">
+                  <td colSpan={canSeeValuation ? 8 : 7} className="text-center py-12 text-[var(--text-secondary)]">
                     <Loader2 size={24} className="animate-spin mx-auto mb-2 text-indigo-500" />
                     <span>Memuat riwayat transfer...</span>
                   </td>
                 </tr>
               ) : paginatedTransfers.length === 0 ? (
                 <tr>
-                  <td colSpan="8" className="text-center py-12 text-[var(--text-secondary)]">
+                  <td colSpan={canSeeValuation ? 8 : 7} className="text-center py-12 text-[var(--text-secondary)]">
                     <div className="max-w-md mx-auto flex flex-col items-center">
                       <div className="p-3 rounded-full bg-indigo-500/10 text-indigo-500 mb-3">
                         <ArrowRightLeft size={28} />
@@ -1382,9 +1382,11 @@ export default function InterBranchTransfer() {
                     <td className="py-3 px-4 text-right font-bold text-[var(--text-primary)]">
                       {Number(t.qty).toLocaleString('id-ID')} <span className="text-xs font-normal text-[var(--text-secondary)]">{t.unit}</span>
                     </td>
-                    <td className="py-3 px-4 text-right text-xs font-medium text-[var(--text-secondary)]">
-                      Rp {Number(t.amount).toLocaleString('id-ID')}
-                    </td>
+                    {canSeeValuation && (
+                      <td className="py-3 px-4 text-right text-xs font-medium text-[var(--text-secondary)]">
+                        Rp {Number(t.amount).toLocaleString('id-ID')}
+                      </td>
+                    )}
                     <td className="py-3 px-4 text-xs text-[var(--text-secondary)] max-w-[200px] truncate" title={t.notes}>
                       {t.notes || '-'}
                     </td>
@@ -1435,7 +1437,7 @@ export default function InterBranchTransfer() {
                 <div>
                   <div className="font-bold text-sm text-[var(--text-primary)]">{t.item_name}</div>
                   <div className="text-xs text-[var(--text-secondary)] mt-0.5">
-                    Jumlah: <strong className="text-[var(--text-primary)]">{t.qty} {t.unit}</strong> (Rp {Number(t.amount).toLocaleString('id-ID')})
+                    Jumlah: <strong className="text-[var(--text-primary)]">{t.qty} {t.unit}</strong>{canSeeValuation && <> (Rp {Number(t.amount).toLocaleString('id-ID')})</>}
                   </div>
                 </div>
                 <div className="flex items-center gap-1 text-xs pt-1 border-t">

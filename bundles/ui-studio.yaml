@@ -1,0 +1,7 @@
+name: ui-studio
+description: Desain dan implementasi UI/UX bebas AI slop (Nia + Anti-Slop).
+skills:
+  - nia
+  - antislop
+instruction: |
+  Selalu tentukan 3 Design Dials (Variance, Motion, Density) dan 3-layer design tokens sebelum menulis kode UI.
