@@ -29,7 +29,6 @@ const Recipes = lazyWithRetry(() => import('./pages/shared/Recipes'));
 const MenuPricing = lazyWithRetry(() => import('./pages/shared/MenuPricing'));
 const Marketlist = lazyWithRetry(() => import('./pages/shared/Marketlist'));
 const StockOpname = lazyWithRetry(() => import('./pages/shared/StockOpname'));
-const PhysicalCheck = lazyWithRetry(() => import('./pages/shared/PhysicalCheck'));
 const DailyInventory = lazyWithRetry(() => import('./pages/shared/DailyInventory'));
 const CostControl = lazyWithRetry(() => import('./pages/shared/CostControl'));
 const Invoicing = lazyWithRetry(() => import('./pages/shared/Invoicing'));
@@ -40,6 +39,8 @@ const InterBranchTransfer = lazyWithRetry(() => import('./pages/shared/InterBran
 const WasteLogs = lazyWithRetry(() => import('./pages/shared/WasteLogs'));
 const UsageRecap = lazyWithRetry(() => import('./pages/shared/UsageRecap'));
 const BeritaAcaraMonthly = lazyWithRetry(() => import('./pages/shared/BeritaAcaraMonthly'));
+const OwnerMonitorHub = lazyWithRetry(() => import('./pages/shared/OwnerMonitorHub'));
+const PosUpload = lazyWithRetry(() => import('./pages/shared/PosUpload'));
 const SoGlassAndTool = lazyWithRetry(() => import('./pages/shared/SoGlassAndTool'));
 const ZeroWasteSplitAndBarcode = lazyWithRetry(() => import('./components/shared/ZeroWasteSplitAndBarcode'));
 const SuperAdminPanel = lazyWithRetry(() => import('./pages/superadmin/SuperAdminPanel'));
@@ -204,7 +205,7 @@ export default function App() {
 
           {/* [*] Pengaturan & Buku Stok (Owner full access; Bar/Kitchen/Service/Purchasing scoped to Buku Stok & Mutasi) */}
           <Route path="sistem" element={
-            <ProtectedRoute allowedRoles={['Admin / Owner', 'Admin  Owner', 'Owner', 'Supervisor', 'Bar', 'Barista', 'Kitchen', 'Service', 'Central', 'Purchasing']}>
+            <ProtectedRoute allowedRoles={['Admin / Owner', 'Admin  Owner', 'Owner', 'Head Bar', 'Supervisor', 'Bar', 'Barista', 'Kitchen', 'Service', 'Central', 'Purchasing']}>
               <RouteErrorBoundary><SystemAdminHub /></RouteErrorBoundary>
             </ProtectedRoute>
           } />
@@ -236,6 +237,8 @@ export default function App() {
           <Route path="excel-cogs-beverage" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><Recipes /></RouteErrorBoundary></ProtectedRoute>} />
           <Route path="excel-cost-control" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><CostControl /></RouteErrorBoundary></ProtectedRoute>} />
           <Route path="excel-berita-acara" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><BeritaAcaraMonthly /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="pantauan" element={<ProtectedRoute allowedRoles={['Admin / Owner', 'Admin  Owner', 'Owner', 'Super Admin', 'SuperAdmin']}><RouteErrorBoundary><OwnerMonitorHub /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="pos-upload" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><PosUpload /></RouteErrorBoundary></ProtectedRoute>} />
           <Route path="excel-split-bahan" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><ZeroWasteSplitAndBarcode mode="SPLIT" /></RouteErrorBoundary></ProtectedRoute>} />
           <Route path="excel-barcode-central" element={<Navigate to="/dashboard/olah-bahan" replace />} />
           <Route path="excel-po-bar" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><Invoicing /></RouteErrorBoundary></ProtectedRoute>} />

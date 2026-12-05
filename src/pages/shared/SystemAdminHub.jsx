@@ -5,14 +5,12 @@ import TabContainer from '../../components/shared/TabContainer';
 import { useAuth } from '../../contexts/AuthContext';
 
 const StockLedger = lazyWithRetry(() => import('./StockLedger'));
-const InterBranchTransfer = lazyWithRetry(() => import('./InterBranchTransfer'));
 const TenantAdminPanel = lazyWithRetry(() => import('../owner/TenantAdminPanel'));
 const AuditLogs = lazyWithRetry(() => import('./AuditLogs'));
 const BackupCenter = lazyWithRetry(() => import('./BackupCenter'));
 
 const TABS = [
   { key: 'stock-ledger', label: 'Buku Stok', icon: BookOpen },
-  { key: 'transfer', label: 'Mutasi Gudang', icon: ArrowRightLeft },
   { key: 'config', label: 'Akses & Toko', icon: Settings },
   { key: 'audit-backup', label: 'Backup & Keamanan', icon: Database },
 ];
@@ -27,18 +25,21 @@ export default function SystemAdminHub() {
   const { activeUser } = useAuth();
   const [showAuditTrail, setShowAuditTrail] = useState(false);
 
-  const rawRole = String(activeUser?.role || '').trim();
-  const isOwnerOrAdmin = ['SuperAdmin', 'Super Admin', 'Admin / Owner', 'Admin  Owner', 'Owner'].includes(rawRole);
-  const visibleTabs = isOwnerOrAdmin
+  const rawRole = String(activeUser?.role || '').trim().toLowerCase();
+  const subRole = String(activeUser?.sub_role || '').trim().toLowerCase();
+  const isHeadBarOrSuper = ['head bar', 'supervisor', 'super admin', 'superadmin'].includes(rawRole) || subRole === 'head bar';
+  const isOwnerOrAdmin = ['superadmin', 'super admin', 'admin / owner', 'admin  owner', 'owner'].includes(rawRole) || isHeadBarOrSuper;
+  const visibleTabs = isHeadBarOrSuper
     ? TABS
-    : TABS.filter(t => t.key === 'stock-ledger' || t.key === 'transfer');
+    : isOwnerOrAdmin
+      ? TABS.filter(t => t.key !== 'config')
+      : TABS.filter(t => t.key === 'stock-ledger');
 
   return (
     <TabContainer tabs={visibleTabs}>
       {(activeTab) => (
         <Suspense fallback={<Loading />}>
           {activeTab === 'stock-ledger' && <StockLedger />}
-          {activeTab === 'transfer' && <InterBranchTransfer />}
           {activeTab === 'config' && <TenantAdminPanel />}
           {activeTab === 'audit-backup' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>

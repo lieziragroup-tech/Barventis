@@ -7,6 +7,8 @@ import {
 import { findBestMatch, isLikelyAddonOrFree } from '../../utils/fuzzyMatch';
 import { api } from '../../services/api';
 import { useData } from '../../contexts/DataContext';
+import { useAuth } from '../../contexts/AuthContext';
+import { resolveDashboardRole, canUploadEsbSales } from '../../services/modules/roleBoundaryUtils';
 import { formatIDR } from '../../services/costUtils';
 
 let _XLSX;
@@ -102,6 +104,9 @@ function RecipeCombobox({ recipes, materials, value, onSelect, placeholder }) {
 }
 
 export default function PosUpload() {
+  const { activeUser } = useAuth();
+  const canUploadEsb = canUploadEsbSales(resolveDashboardRole(activeUser));
+
   const { recipes, stock, refreshData } = useData();
   const materials = stock; // alias for readability
   const navigate = useNavigate();
@@ -795,7 +800,18 @@ export default function PosUpload() {
                            ...materials.map(m => ({ name: m.name }))
                          ];
                          const smartMatch = findBestMatch(m.name, candidateTargets, 0.65);
-                         return (
+                         if (!canUploadEsb) {
+    return (
+      <div className="glass-card p-6 max-w-xl mx-auto mt-6 text-center">
+        <h3 className="text-base font-bold text-[var(--text-primary)] m-0">Upload File Penjualan ESB Khusus Head Bar</h3>
+        <p className="text-xs text-[var(--text-secondary)] mt-2 mb-0">
+          Pengunggahan laporan penjualan ESB dilakukan oleh Head Bar setelah memvalidasi Daily Inventory. Hasil perbandingan dapat dilihat langsung di halaman Analisis Biaya.
+        </p>
+      </div>
+    );
+  }
+
+  return (
                          <tr key={i} style={{ borderBottom: '1px solid var(--border-light)' }}>
                             <td style={{ padding: '8px', color: 'var(--text-primary)', fontWeight: 600, verticalAlign: 'middle' }}>
                               <div>{m.name} <span style={{ fontSize: '0.75rem', fontWeight: 'normal', color: 'var(--text-muted)' }}>({m.category})</span></div>

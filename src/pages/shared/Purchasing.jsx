@@ -54,7 +54,7 @@ function summarizePurchaseBatch(results, cartItems) {
   return { succeededIds, failedReasons };
 }
 
-export default function Purchasing({ standaloneTab = null } = {}) {
+export default function Purchasing({ standaloneTab = null, allowedSubTabs = null } = {}) {
   const { activeUser } = useAuth();
   const { refreshData, activeBranchId } = useData();
   const [loading, setLoading] = useState(true);
@@ -869,14 +869,41 @@ export default function Purchasing({ standaloneTab = null } = {}) {
         </div>
       )}
 
-      {/* Tabs (FT-04.1, FT-04.2, FT-04.3 + Stakeholder v3.0 Matrix & Petty Cash Accurate) */}
-      <div style={{ display: 'flex', gap: '4px', background: 'var(--bg-tertiary)', padding: '4px', borderRadius: 'var(--radius-md)', width: 'fit-content', maxWidth: '100%', overflowX: 'auto', marginBottom: '20px' }}>
-        <button className={`btn ${tab === 'PURCHASES' ? 'btn-primary' : ''}`} style={{ background: tab === 'PURCHASES' ? '' : 'transparent', color: tab === 'PURCHASES' ? '' : 'var(--text-secondary)', whiteSpace: 'nowrap' }} onClick={() => setTab('PURCHASES')}>Pembelian Harian</button>
-        <button className={`btn ${tab === 'MONTHLY_MATRIX' ? 'btn-primary' : ''}`} style={{ background: tab === 'MONTHLY_MATRIX' ? '' : 'transparent', color: tab === 'MONTHLY_MATRIX' ? '' : 'var(--text-secondary)', whiteSpace: 'nowrap' }} onClick={() => setTab('MONTHLY_MATRIX')}>Rekap Tgl 1-31</button>
-        <button className={`btn ${tab === 'PETTY_CASH_ACCURATE' ? 'btn-primary' : ''}`} style={{ background: tab === 'PETTY_CASH_ACCURATE' ? '' : 'transparent', color: tab === 'PETTY_CASH_ACCURATE' ? '' : 'var(--text-secondary)', whiteSpace: 'nowrap' }} onClick={() => setTab('PETTY_CASH_ACCURATE')}>Petty Cash &amp; Tempo</button>
-        <button className={`btn ${tab === 'MONTHLY_AVG' ? 'btn-primary' : ''}`} style={{ background: tab === 'MONTHLY_AVG' ? '' : 'transparent', color: tab === 'MONTHLY_AVG' ? '' : 'var(--text-secondary)', whiteSpace: 'nowrap' }} onClick={() => setTab('MONTHLY_AVG')}>Acuan Stok Bulanan</button>
-        <button className={`btn ${tab === 'SUPPLIERS' ? 'btn-primary' : ''}`} style={{ background: tab === 'SUPPLIERS' ? '' : 'transparent', color: tab === 'SUPPLIERS' ? '' : 'var(--text-secondary)', whiteSpace: 'nowrap' }} onClick={() => setTab('SUPPLIERS')}>Daftar Supplier</button>
-      </div>
+      {/* WBS 7.1.1: Scoped view switcher (tanpa 5-tab duplikat) + pagar anti-double-count */}
+      {(() => {
+        const allItems = [
+          { key: 'MONTHLY_MATRIX', label: 'Rekap Tgl 1-31' },
+          { key: 'PETTY_CASH_ACCURATE', label: 'Petty Cash & Tempo' },
+          { key: 'PURCHASES', label: 'Belanja Dadakan (Petty Cash)' },
+          { key: 'SUPPLIERS', label: 'Daftar Supplier' },
+          { key: 'MONTHLY_AVG', label: 'Acuan Stok Bulanan' }
+        ];
+        const visibleItems = Array.isArray(allowedSubTabs)
+          ? allItems.filter(it => allowedSubTabs.includes(it.key))
+          : allItems;
+        if (visibleItems.length <= 1) return null;
+        return (
+          <div style={{ display: 'flex', gap: '4px', background: 'var(--bg-tertiary)', padding: '4px', borderRadius: 'var(--radius-md)', width: 'fit-content', maxWidth: '100%', overflowX: 'auto', marginBottom: '16px' }}>
+            {visibleItems.map(it => (
+              <button
+                key={it.key}
+                type="button"
+                className={`btn ${tab === it.key ? 'btn-primary' : ''}`}
+                style={{ background: tab === it.key ? '' : 'transparent', color: tab === it.key ? '' : 'var(--text-secondary)', whiteSpace: 'nowrap' }}
+                onClick={() => setTab(it.key)}
+              >
+                {it.label}
+              </button>
+            ))}
+          </div>
+        );
+      })()}
+
+      {tab === 'PURCHASES' && (
+        <div className="mb-4 px-4 py-2.5 rounded-xl border border-amber-300 bg-amber-50 text-xs text-amber-900 font-medium">
+          <strong>Peringatan Anti-Double-Count:</strong> Form ini khusus untuk <strong>Belanja Dadakan / Petty Cash</strong> di luar alur PO. Jangan input barang yang sudah diterima melalui tab <strong>PO &amp; Penerimaan</strong> agar stok tidak tercatat 2 kali.
+        </div>
+      )}
 
       {tab === 'MONTHLY_MATRIX' && (
         <PurchasingMatrixAndPettyCash

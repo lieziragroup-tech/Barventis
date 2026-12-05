@@ -1320,7 +1320,8 @@ export default function DailyInventory({ category: _category, initialTab, standa
 
         {/* Action Controls: Clean Mode Switcher (No duplicate header or duplicate Panduan button) */}
         <div className="no-print flex items-center gap-2 flex-wrap">
-          <div style={{ display: 'inline-flex', background: 'var(--bg-tertiary)', padding: '3px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)' }}>
+          {!standaloneEodOnly && (
+<div style={{ display: 'inline-flex', background: 'var(--bg-tertiary)', padding: '3px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)' }}>
             <button
               className="btn"
               style={{
@@ -1356,6 +1357,7 @@ export default function DailyInventory({ category: _category, initialTab, standa
               Input EOD
             </button>
           </div>
+)}
         </div>
       </div>
 

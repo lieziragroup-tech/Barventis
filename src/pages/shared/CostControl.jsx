@@ -11,11 +11,14 @@ import { exportWithAudit } from '../../services/export/exportAudit';
 import { useAuth } from '../../contexts/AuthContext';
 import { useData } from '../../contexts/DataContext';
 import CostControlDualComparison from '../../components/shared/CostControlDualComparison';
+import VarianceNotesPanel from '../../components/shared/VarianceNotesPanel';
+import { resolveDashboardRole, canWriteVarianceNotes } from '../../services/modules/roleBoundaryUtils';
 
 export default function CostControl() {
   const location = useLocation();
   const [searchParams] = useSearchParams();
-  const { profile } = useAuth();
+  const { profile, activeUser } = useAuth();
+  const canWriteNotes = canWriteVarianceNotes(resolveDashboardRole(activeUser || profile));
   const { branches, activeBranch, canSwitchBranch, switchBranch } = useData();
   const [branchScope, setBranchScope] = useState('ACTIVE');
   const [multiBranchRows, setMultiBranchRows] = useState([]);
@@ -703,6 +706,7 @@ export default function CostControl() {
           </div>
         </>
       )}
+      <VarianceNotesPanel period={period} branchId={branchScope === 'ALL' ? null : (activeBranch?.id || null)} canWrite={canWriteNotes} />
     </div>
   );
 }

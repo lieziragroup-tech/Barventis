@@ -212,3 +212,43 @@ export function getBranchScopedStorageKey(baseKey, branchId = null) {
   }
   return `${baseKey}_${bId || 'default'}`;
 }
+
+
+// ============================================================================
+// Barventis v7.0 — Strict Executive vs Operational Authority Predicates
+// ============================================================================
+
+/** Owner operates in executive read-only mode (data, analytics, & short BA confirm only). */
+export function isOwnerReadOnlyMode(dashboardRole) {
+  return dashboardRole === DASHBOARD_ROLES.OWNER;
+}
+
+/** ONLY Head Bar can upload ESB sales files for COGS comparison. */
+export function canUploadEsbSales(dashboardRole) {
+  return dashboardRole === DASHBOARD_ROLES.HEAD_BAR;
+}
+
+/** ONLY Head Bar can write/edit variance explanation notes for Owner. */
+export function canWriteVarianceNotes(dashboardRole) {
+  return dashboardRole === DASHBOARD_ROLES.HEAD_BAR;
+}
+
+/** Owner's sole short confirmation action: Berita Acara Waste & Breakage. */
+export function canConfirmBeritaAcara(dashboardRole) {
+  return dashboardRole === DASHBOARD_ROLES.OWNER;
+}
+
+/** Full PO approval authority belongs to Purchasing (without requiring Owner approval). */
+export function canApprovePurchaseOrder(dashboardRole) {
+  return dashboardRole === DASHBOARD_ROLES.PURCHASING;
+}
+
+/** Warehouse transfers are confirmed strictly by Central and branch Head Bar. */
+export function canConfirmWarehouseTransfer(dashboardRole) {
+  return dashboardRole === DASHBOARD_ROLES.CENTRAL || dashboardRole === DASHBOARD_ROLES.HEAD_BAR;
+}
+
+/** Outlet settings, master recipes, staff invitations, and overhead % are managed by Head Bar. */
+export function canManageSystemSettings(dashboardRole) {
+  return dashboardRole === DASHBOARD_ROLES.HEAD_BAR;
+}

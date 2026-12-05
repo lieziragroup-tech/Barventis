@@ -1,25 +1,26 @@
 import { lazyWithRetry } from '../../utils/lazyWithRetry';
 import React, { Suspense, useMemo } from 'react';
-import { ClipboardList, ShoppingCart, FileText } from 'lucide-react';
+import { FileText, Receipt, Building2 } from 'lucide-react';
 import TabContainer from '../../components/shared/TabContainer';
 import { useAuth } from '../../contexts/AuthContext';
+import { resolveDashboardRole, DASHBOARD_ROLES } from '../../services/modules/roleBoundaryUtils';
 
-const Marketlist = lazyWithRetry(() => import('./Marketlist'));
-const Purchasing = lazyWithRetry(() => import('./Purchasing'));
 const Invoicing = lazyWithRetry(() => import('./Invoicing'));
+const Purchasing = lazyWithRetry(() => import('./Purchasing'));
+const Marketlist = lazyWithRetry(() => import('./Marketlist'));
 
 const ALL_TABS = [
-  { key: 'invoicing', label: 'Pembuatan PO & Penerimaan', icon: FileText },
-  { key: 'marketlist', label: 'Komparasi Harga & Efisiensi Bahan', icon: ClipboardList },
-  { key: 'pembelian', label: 'Master Supplier & Belanja Harian', icon: ShoppingCart },
+  { key: 'invoicing', label: 'PO & Penerimaan', icon: FileText },
+  { key: 'rekap', label: 'Rekap Belanja & Tempo', icon: Receipt },
+  { key: 'supplier', label: 'Supplier & Harga Bahan', icon: Building2 },
 ];
 
 const CENTRAL_TABS = [
-  { key: 'invoicing', label: 'PO Central & Penerimaan Barang (Goods Receipt)', icon: FileText },
+  { key: 'invoicing', label: 'PO Central & Penerimaan Barang', icon: FileText },
 ];
 
 const BRANCH_DIVISION_TABS = [
-  { key: 'invoicing', label: 'Permintaan PO Cabang & Penerimaan Barang (Goods Receipt)', icon: FileText },
+  { key: 'invoicing', label: 'Permintaan PO Cabang & Penerimaan Barang', icon: FileText },
 ];
 
 const Loading = () => (
@@ -28,30 +29,39 @@ const Loading = () => (
   </div>
 );
 
+// McCabe-safe pure helper (V(G) <= 4)
+export function resolveProcurementHubMode(dashboardRole) {
+  const isPurchasing = dashboardRole === DASHBOARD_ROLES.PURCHASING;
+  const isCentral = dashboardRole === DASHBOARD_ROLES.CENTRAL;
+  const isBranch = dashboardRole === DASHBOARD_ROLES.HEAD_BAR || dashboardRole === DASHBOARD_ROLES.REKAN_BAR;
+  return {
+    isSingleInvoicingView: isCentral || isBranch,
+    hideTabs: isPurchasing || isCentral || isBranch,
+    tabs: isCentral ? CENTRAL_TABS : isBranch ? BRANCH_DIVISION_TABS : ALL_TABS
+  };
+}
+
 export default function ProcurementHub() {
   const { activeUser } = useAuth();
-  const role = String(activeUser?.role || '').trim().toLowerCase();
-  const isPurchasingRole = role === 'purchasing';
-  const isCentralRole = role === 'central';
-  const isBranchDivisionRole = ['bar', 'barista', 'head bar', 'rekan bar', 'kitchen', 'service', 'kasir', 'staff'].includes(role);
-  const isSingleInvoicingView = isCentralRole || isBranchDivisionRole;
-
-  // Hide top sub-menu tabs when all routes are already represented in the left sidebar
-  // (Purchasing sidebar already exposes Pembuatan PO, Komparasi Harga, and Supplier directly)
-  const hideDuplicateSidebarTabs = isPurchasingRole || isSingleInvoicingView;
-
-  const visibleTabs = useMemo(() => {
-    if (isCentralRole) return CENTRAL_TABS;
-    if (isBranchDivisionRole) return BRANCH_DIVISION_TABS;
-    return ALL_TABS;
-  }, [isCentralRole, isBranchDivisionRole]);
+  const dashboardRole = resolveDashboardRole(activeUser);
+  const { isSingleInvoicingView, hideTabs, tabs } = useMemo(
+    () => resolveProcurementHubMode(dashboardRole),
+    [dashboardRole]
+  );
 
   return (
-    <TabContainer tabs={visibleTabs} hideTabs={hideDuplicateSidebarTabs} defaultTab="invoicing">
+    <TabContainer tabs={tabs} hideTabs={hideTabs} defaultTab="invoicing">
       {(activeTab) => (
         <Suspense fallback={<Loading />}>
-          {activeTab === 'marketlist' && !isSingleInvoicingView && <Marketlist />}
-          {activeTab === 'pembelian' && !isSingleInvoicingView && <Purchasing />}
+          {activeTab === 'rekap' && !isSingleInvoicingView && (
+            <Purchasing standaloneTab="MONTHLY_MATRIX" allowedSubTabs={['MONTHLY_MATRIX', 'PETTY_CASH_ACCURATE', 'PURCHASES']} />
+          )}
+          {activeTab === 'supplier' && !isSingleInvoicingView && (
+            <div className="flex flex-col gap-6">
+              <Purchasing standaloneTab="SUPPLIERS" allowedSubTabs={['SUPPLIERS', 'MONTHLY_AVG']} />
+              <Marketlist />
+            </div>
+          )}
           {(activeTab === 'invoicing' || isSingleInvoicingView) && <Invoicing />}
         </Suspense>
       )}

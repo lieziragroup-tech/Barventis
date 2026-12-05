@@ -68,8 +68,10 @@ export function getSidebarGroupsForRole({
           { to: `${basePath}/opname-assets`, label: 'Stock Opname', subtitle: 'Hitung fisik bahan Resto dan Central', icon: PackageCheck },
           { to: `${basePath}/excel-so-glass-tool`, label: 'Gelas & Alat Bar', subtitle: 'Stok gelas, alat bar dan catat pecah', icon: GlassWater },
           { to: `${basePath}/pricing-cogs`, label: 'Menu & Resep', subtitle: 'Resep minuman dan harga jual', icon: BookOpen },
-          { to: `${basePath}/excel-cost-control`, label: 'Cost Control', subtitle: 'Cek selisih pemakaian dan catatan event', icon: BarChart3 },
-          { to: `${basePath}/excel-berita-acara`, label: 'Berita Acara', subtitle: 'Cetak Berita Acara waste dan gelas pecah', icon: FileCheck2 }
+          { to: `${basePath}/pos-upload`, label: 'Upload Penjualan ESB', subtitle: 'Unggah file penjualan ESB untuk banding COGS', icon: BarChart3 },
+          { to: `${basePath}/excel-cost-control`, label: 'Cost Control', subtitle: 'Cek selisih ESB vs aktual dan isi catatan', icon: BarChart3 },
+          { to: `${basePath}/excel-berita-acara`, label: 'Berita Acara', subtitle: 'Ajukan dan cetak Berita Acara waste/pecah', icon: FileCheck2 },
+          { to: `${basePath}/sistem`, label: 'Pengaturan', subtitle: 'Kelola cabang, staf, logo PDF dan overhead', icon: Settings }
         ]
       }
     );
@@ -132,8 +134,8 @@ export function getSidebarGroupsForRole({
       items: [
         { to: `${basePath}/procurement?tab=invoicing`, label: 'Daftar & Buat PO', subtitle: 'Buat PO baru, proses dan terima barang', icon: ShoppingBag },
         { to: basePath, exact: true, label: 'Ringkasan PO', subtitle: 'Total belanja dan status PO bulan ini', icon: LayoutDashboard },
-        { to: `${basePath}/procurement?tab=marketlist`, label: 'Bandingkan Harga', subtitle: 'Perbandingan harga antar supplier', icon: Tag },
-        { to: `${basePath}/procurement?tab=pembelian`, label: 'Supplier & Rekap', subtitle: 'Daftar supplier, rekap Tgl 1-31 dan Petty Cash', icon: Building2 }
+        { to: `${basePath}/procurement?tab=supplier`, label: 'Bandingkan Harga', subtitle: 'Perbandingan harga antar supplier', icon: Tag },
+        { to: `${basePath}/procurement?tab=rekap`, label: 'Supplier & Rekap', subtitle: 'Daftar supplier, rekap Tgl 1-31 dan Petty Cash', icon: Building2 }
       ]
     },
     Kasir: {
@@ -151,46 +153,17 @@ export function getSidebarGroupsForRole({
     return groups;
   }
 
-  // Default: Owner / Admin / Supervisor
-  groups.push(
-    {
-      id: 'owner-home',
-      title: '',
-      items: [
-        { to: basePath, exact: true, label: 'Dashboard', subtitle: 'Ringkasan biaya dan stok seluruh cabang', icon: LayoutDashboard }
-      ]
-    },
-    {
-      id: 'owner-ops',
-      title: 'Operasional',
-      items: [
-        { to: `${basePath}/daily-inventory`, label: 'Daily Inventory', subtitle: 'Stok harian bahan, beer dan waste', icon: ClipboardCheck },
-        { to: `${basePath}/olah-bahan`, label: 'Olah Bahan', subtitle: 'Produksi sirup dan urgent cutting portion', icon: Scissors },
-        { to: `${basePath}/procurement`, label: 'Pengadaan & PO', subtitle: 'PO, bandingkan harga dan daftar supplier', icon: ShoppingBag },
-        { to: `${basePath}/transfer`, label: 'Mutasi Gudang', subtitle: 'Transfer stok antar gudang dan cabang', icon: Truck }
-      ]
-    },
-    {
-      id: 'owner-analytics',
-      title: 'Laporan & Audit',
-      items: [
-        { to: `${basePath}/pricing-cogs`, label: 'Menu & Resep', subtitle: 'Resep minuman, modal dan harga jual', icon: BookOpen },
-        { to: `${basePath}/opname-assets`, label: 'Stock Opname', subtitle: 'Opname Resto, Central dan Gelas/Alat', icon: PackageCheck },
-        { to: `${basePath}/cost-report`, label: 'Cost Control', subtitle: 'Cek selisih pemakaian dan rasio biaya', icon: BarChart3 },
-        { to: `${basePath}/excel-berita-acara`, label: 'Berita Acara', subtitle: 'Berita Acara waste dan gelas pecah', icon: FileCheck2 }
-      ]
-    }
-  );
-
-  if (canAccessSettings) {
-    groups.push({
-      id: 'owner-system',
-      title: 'Setelan',
-      items: [
-        { to: `${basePath}/sistem`, label: 'Pengaturan', subtitle: 'Profil resto, logo PDF perusahaan, staf dan cabang', icon: Settings }
-      ]
-    });
-  }
+  // Default: Owner Executive Mode (v7.0 — 4 Menu Minimalis: Data, Analisis, Pantauan Read-Only, & Konfirmasi BA)
+  groups.push({
+    id: 'owner-executive',
+    title: 'Ringkasan Bisnis',
+    items: [
+      { to: basePath, exact: true, label: 'Ringkasan', subtitle: 'Keuntungan vs pengeluaran & konfirmasi BA', icon: LayoutDashboard },
+      { to: `${basePath}/cost-report`, label: 'Analisis Biaya', subtitle: 'ESB vs aktual & catatan selisih Head Bar', icon: BarChart3 },
+      { to: `${basePath}/pantauan`, label: 'Pantauan', subtitle: 'Stok, PO, mutasi & olah bahan (baca saja)', icon: PackageCheck },
+      { to: `${basePath}/excel-berita-acara`, label: 'Berita Acara', subtitle: 'Konfirmasi waste/breakage & arsip PDF', icon: FileCheck2 }
+    ]
+  });
 
   return groups;
 }

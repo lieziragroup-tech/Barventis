@@ -2532,3 +2532,11 @@ dialog,
     scroll-behavior: auto !important;
   }
 }
+
+/* Barventis v7.0 — Owner Read-Only Monitor Scope (sembunyikan tombol mutasi/input operasional) */
+.owner-readonly-scope button.btn-primary,
+.owner-readonly-scope button.btn-danger,
+.owner-readonly-scope input[type="file"],
+.owner-readonly-scope [data-action="mutate"] {
+  display: none !important;
+}

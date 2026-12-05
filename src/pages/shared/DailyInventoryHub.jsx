@@ -26,7 +26,7 @@ export default function DailyInventoryHub() {
     <TabContainer tabs={TABS}>
       {(activeTab) => (
         <Suspense fallback={<Loading />}>
-          {activeTab === 'bahan' && <DailyInventory />}
+          {activeTab === 'bahan' && <DailyInventory standaloneEodOnly={true} />}
           {activeTab === 'pemakaian' && <UsageRecap />}
           {activeTab === 'waste' && <WasteLogs />}
           {activeTab === 'expiry' && <ExpiryMonitor />}

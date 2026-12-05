@@ -19,6 +19,7 @@ import {
   isCentralTransaction,
 } from '../../services/modules/roleBoundaryUtils';
 import { FocalActionBanner, StatusPill } from '../../components/dashboard/DashboardPrimitives';
+import OwnerExecutiveDashboard from '../../components/dashboard/OwnerExecutiveDashboard';
 import {
   CentralDashboardView,
   HeadBarDashboardView,
@@ -963,6 +964,32 @@ export default function Dashboard() {
           )}
         </div>
       </div>
+    );
+  }
+
+  // ============================================================================
+  // VIEW 2B: OWNER EXECUTIVE DASHBOARD (v7.0 — Data, Profit vs Expense, & BA Confirm)
+  // ============================================================================
+  if (isOwnerRole) {
+    const actualUsageExpense = Number(costSummary?.actual_usage_cost || costSummary?.total_cogs || 0);
+    const theoreticalCogsVal = Number(costSummary?.theoretical_cogs || costSummary?.expected_cost || 0);
+    const wasteLossVal = Number(costSummary?.total_waste_cost || 0);
+    return (
+      <OwnerExecutiveDashboard
+        period={period}
+        setPeriod={setPeriod}
+        periodOptions={periodOptions}
+        branches={branches}
+        activeBranch={activeBranch}
+        branchScope={branchScope}
+        setBranchScope={setBranchScope}
+        canSwitchBranch={canSwitchBranch}
+        revenueEsb={totalSalesBeverage}
+        actualExpense={actualUsageExpense}
+        theoreticalCogs={theoreticalCogsVal}
+        wasteLoss={wasteLossVal}
+        onNavigate={navigate}
+      />
     );
   }
 

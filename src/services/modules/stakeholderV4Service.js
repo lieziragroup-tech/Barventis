@@ -82,6 +82,57 @@ export const beritaAcaraService = {
       .single();
     if (error) throw error;
     return { savedToDb: true, data };
+  },
+
+  async listByPeriod(periodMonth, branchIdArg = null) {
+    const ctx = await resolveSessionContext(branchIdArg);
+    if (!ctx.tenantId) return [];
+    let q = supabase
+      .from('berita_acara_documents')
+      .select('*')
+      .eq('tenant_id', ctx.tenantId)
+      .eq('period_month', periodMonth)
+      .order('updated_at', { ascending: false });
+    if (branchIdArg) q = q.eq('branch_id', branchIdArg);
+    const { data, error } = await q;
+    if (error || !Array.isArray(data)) return [];
+    return data;
+  },
+
+  async confirmByOwner(docId, decision, ownerNote = '') {
+    const ctx = await resolveSessionContext(null);
+    if (!ctx.tenantId) throw new Error('Sesi tenant tidak ditemukan.');
+    const safeStatus = decision === 'REJECTED' ? 'REJECTED' : 'APPROVED';
+    const baseUpdate = {
+      status: safeStatus,
+      approver_name: ctx.actorName,
+      disposition_statement: ownerNote || (safeStatus === 'APPROVED' ? 'Disetujui Owner' : 'Ditolak Owner'),
+      updated_at: new Date().toISOString()
+    };
+    const extendedUpdate = {
+      ...baseUpdate,
+      owner_note: ownerNote || null,
+      owner_decided_at: new Date().toISOString(),
+      owner_decided_by: ctx.userId
+    };
+    let { data, error } = await supabase
+      .from('berita_acara_documents')
+      .update(extendedUpdate)
+      .eq('id', docId)
+      .eq('tenant_id', ctx.tenantId)
+      .select()
+      .single();
+    if (error && String(error.message || '').toLowerCase().includes('owner_note')) {
+      ({ data, error } = await supabase
+        .from('berita_acara_documents')
+        .update(baseUpdate)
+        .eq('id', docId)
+        .eq('tenant_id', ctx.tenantId)
+        .select()
+        .single());
+    }
+    if (error) throw error;
+    return data;
   }
 };
 
