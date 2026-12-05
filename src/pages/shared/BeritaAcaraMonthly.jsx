@@ -10,6 +10,7 @@ import { api } from '../../services/api';
 import { supabase } from '../../lib/supabase';
 import { formatIDR } from '../../services/costUtils';
 import { beritaAcaraService } from '../../services/modules/stakeholderV4Service';
+import { resolveDashboardRole, isOwnerReadOnlyMode } from '../../services/modules/roleBoundaryUtils';
 import PdfBrandingSettingsCard from '../../components/shared/PdfBrandingSettingsCard';
 import { getActivePdfBranding } from '../../services/pdfBrandingService';
 
@@ -20,6 +21,84 @@ const DISPOSITION_PRESETS = [
   'Memberikan Izin untuk mengalihkan produk mendekati expired ini ke Acara Karyawan / Tahun Baru',
   'Memberikan Izin untuk pemusnahan fisik barang kadaluarsa di lokasi Resto disaksikan Head Barista'
 ];
+
+// McCabe-safe pure executive approval view for Owner (V(G) <= 8)
+function OwnerBeritaAcaraApprovalView({
+  periodMonth,
+  setPeriodMonth,
+  status,
+  submitterName,
+  locationDivision,
+  wasteItems,
+  breakageItems,
+  onConfirm,
+  onPrint,
+  saving
+}) {
+  const [ownerNote, setOwnerNote] = useState('');
+  const totalWaste = (wasteItems || []).reduce((s, r) => s + (Number(r.total_harga) || 0), 0);
+  const totalBreakage = (breakageItems || []).reduce((s, r) => s + (Number(r.total_harga) || 0), 0);
+  const fmt = (n) => `Rp ${Math.round(Number(n) || 0).toLocaleString('id-ID')}`;
+
+  return (
+    <div className="fade-in flex flex-col gap-4 max-w-4xl mx-auto">
+      <div className="glass-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 className="text-base font-bold text-[var(--text-primary)] m-0">Persetujuan Berita Acara Waste &amp; Breakage</h2>
+          <p className="text-xs text-[var(--text-secondary)] mt-1 mb-0">
+            Mode Owner (Baca &amp; ACC Laporan Head Bar) · Divisi: {locationDivision || 'Bar / Resto'} · Pengaju: {submitterName || '-'}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <input
+            type="month"
+            className="form-control text-xs"
+            style={{ width: '150px', padding: '6px 10px' }}
+            value={periodMonth}
+            onChange={(e) => setPeriodMonth(e.target.value)}
+          />
+          <button type="button" onClick={onPrint} className="btn btn-secondary text-xs px-3 py-1.5">
+            Cetak PDF
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="glass-card p-4">
+          <div className="text-xs text-[var(--text-muted)] font-semibold">Total Waste ({(wasteItems || []).length} item)</div>
+          <div className="text-lg font-extrabold text-amber-700 mt-1">{fmt(totalWaste)}</div>
+        </div>
+        <div className="glass-card p-4">
+          <div className="text-xs text-[var(--text-muted)] font-semibold">Total Breakage ({(breakageItems || []).length} item)</div>
+          <div className="text-lg font-extrabold text-red-700 mt-1">{fmt(totalBreakage)}</div>
+        </div>
+        <div className="glass-card p-4">
+          <div className="text-xs text-[var(--text-muted)] font-semibold">Status Dokumen</div>
+          <div className="text-lg font-extrabold text-[var(--text-primary)] mt-1">{status || 'MENUNGGU'}</div>
+        </div>
+      </div>
+
+      <div className="glass-card p-5 flex flex-col gap-3">
+        <div className="text-xs font-bold text-[var(--text-primary)]">Konfirmasi Singkat Owner</div>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            type="text"
+            className="form-control text-xs flex-1"
+            placeholder="Catatan singkat persetujuan/penolakan (opsional)"
+            value={ownerNote}
+            onChange={(e) => setOwnerNote(e.target.value)}
+          />
+          <button type="button" disabled={saving} onClick={() => onConfirm('APPROVED', ownerNote)} className="btn btn-primary text-xs px-4 py-2">
+            Setuju (ACC)
+          </button>
+          <button type="button" disabled={saving} onClick={() => onConfirm('REJECTED', ownerNote)} className="btn btn-secondary text-xs px-4 py-2">
+            Tolak
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export default function BeritaAcaraMonthly() {
   const { activeUser } = useAuth();
@@ -1095,7 +1174,38 @@ export default function BeritaAcaraMonthly() {
             <tbody>
               {sixMonthBreakageHistory.map((st, i) => {
                 const isRepeated = !st.is_external && st.total_qty >= 2;
-                return (
+                const isOwnerExecutive = isOwnerReadOnlyMode(resolveDashboardRole(activeUser));
+  if (isOwnerExecutive) {
+    return (
+      <OwnerBeritaAcaraApprovalView
+        periodMonth={periodMonth}
+        setPeriodMonth={setPeriodMonth}
+        status={status}
+        submitterName={submitterName}
+        locationDivision={locationDivision}
+        wasteItems={wasteItems}
+        breakageItems={breakageItems}
+        saving={savingDoc}
+        onPrint={() => window.print()}
+        onConfirm={async (decision, note) => {
+          setSavingDoc(true);
+          try {
+            const existing = await beritaAcaraService.getByPeriod(periodMonth, activeBranch?.id || null);
+            if (existing?.id) {
+              await beritaAcaraService.confirmByOwner(existing.id, decision, note);
+              setStatus(decision);
+            } else {
+              await handleSaveBeritaAcara(decision);
+            }
+          } finally {
+            setSavingDoc(false);
+          }
+        }}
+      />
+    );
+  }
+
+  return (
                   <tr key={i}>
                     <td style={{ fontWeight: 700 }}>{st.nama_karyawan}</td>
                     <td>

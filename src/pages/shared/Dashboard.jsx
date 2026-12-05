@@ -27,20 +27,19 @@ import {
 } from '../../components/dashboard/RoleOperationalDashboards';
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, PieChart, Pie, Cell } from 'recharts';
 
-// McCabe-safe pure helper (V(G) <= 6) for Owner Executive financial breakdown
-function summarizeOwnerPeriodMetrics(transactions, period) {
-  let actualOut = 0;
-  let purchaseIn = 0;
-  let wasteLoss = 0;
-  for (const tx of (transactions || [])) {
-    if (!tx?.date || !String(tx.date).startsWith(period)) continue;
-    const amt = Math.abs(parseFloat(tx.amount || 0)) || 0;
-    const t = String(tx.type || '').toUpperCase();
-    if (t === 'OUT') actualOut += amt;
-    else if (t === 'PURCHASE_IN') purchaseIn += amt;
-    else if (t === 'WASTE' || t === 'BREAKAGE' || t === 'EXPIRED') wasteLoss += amt;
+const OWNER_WASTE_TYPES = new Set(['WASTE', 'BREAKAGE', 'EXPIRED']);
+
+// McCabe-safe pure helper (V(G) <= 8) for Owner Executive financial breakdown
+function summarizeOwnerPeriodMetrics(transactions = [], period = '') {
+  const totals = { OUT: 0, PURCHASE_IN: 0, WASTE: 0 };
+  for (const tx of transactions) {
+    if (!String(tx?.date ?? '').startsWith(period)) continue;
+    const amt = Math.abs(Number(tx?.amount) || 0);
+    const key = String(tx?.type ?? '').toUpperCase();
+    if (key === 'OUT' || key === 'PURCHASE_IN') totals[key] += amt;
+    else if (OWNER_WASTE_TYPES.has(key)) totals.WASTE += amt;
   }
-  return { actualExpense: actualOut > 0 ? actualOut : purchaseIn, wasteLoss };
+  return { actualExpense: totals.OUT > 0 ? totals.OUT : totals.PURCHASE_IN, wasteLoss: totals.WASTE };
 }
 
 export default function Dashboard() {
