@@ -2923,6 +2923,39 @@ export const api = {
     await supabase.from('transactions').delete().eq('id', txId).eq('tenant_id', tenantId).then(() => {}).catch(() => {});
   },
 
+  cancelTransferRequest: async (txId, reason = 'Dibatalkan oleh pemohon', branchIdArg = null) => {
+    const tenantId = await requireTenantId();
+    const branchId = await requireBranchId(branchIdArg);
+    const { data: tx, error: fetchErr } = await supabase
+      .from('transactions')
+      .select('*')
+      .eq('id', txId)
+      .eq('tenant_id', tenantId)
+      .single();
+    if (fetchErr || !tx) throw new Error('Permintaan transfer tidak ditemukan.');
+
+    const match = tx.notes ? tx.notes.match(/Request Transfer \[([^\]]+) ➔ ([^\]]+)\]/) : null;
+    const source = match ? match[1] : 'Central';
+    const target = match ? match[2] : 'Resto';
+    const cleanReason = String(reason || '').trim();
+    const cancelNotes = `[TRANSFER_CANCELED] [REQ_ID:${txId}] Transfer [${source} ➔ ${target}] Dibatalkan${cleanReason ? ': ' + cleanReason : ''}`;
+
+    const { error: insErr } = await supabase.from('transactions').insert({
+      tenant_id: tenantId,
+      ...(tx.branch_id || branchId ? { branch_id: tx.branch_id || branchId } : {}),
+      date: todayWIB(),
+      material_id: tx.material_id,
+      type: 'TRANSFER',
+      location: tx.location || 'RESTO',
+      qty: Number(tx.qty || 0),
+      amount: 0,
+      notes: cancelNotes
+    });
+    if (insErr) throw new Error('Gagal membatalkan permintaan transfer: ' + insErr.message);
+
+    await supabase.from('transactions').delete().eq('id', txId).eq('tenant_id', tenantId).then(() => {}).catch(() => {});
+  },
+
   getTransfers: async (branchIdArg = null) => {
     const tenantId = await getActiveTenantId();
     if (!tenantId) return [];

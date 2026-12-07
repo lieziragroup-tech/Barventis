@@ -13,7 +13,7 @@ import {
   TrendingUp,
   AlertCircle,
   RotateCcw,
-  CheckCircle2,
+  CheckCircle2, XCircle,
   Loader2,
   Calendar,
   Building,
@@ -1408,9 +1408,15 @@ export default function InterBranchTransfer() {
                       {t.notes || '-'}
                     </td>
                     <td className="py-3 px-4 text-center">
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20">
-                        <CheckCircle2 size={12} /> Completed
-                      </span>
+                      {t.status === 'REJECTED' ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-500/15 text-rose-700 dark:text-rose-400 border border-rose-500/20">
+                          <XCircle size={12} /> Ditolak
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20">
+                          <CheckCircle2 size={12} /> Completed
+                        </span>
+                      )}
                     </td>
                   </tr>
                 ))

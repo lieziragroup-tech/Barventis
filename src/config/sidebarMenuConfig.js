@@ -59,7 +59,7 @@ export function getSidebarGroupsForRole({
           { to: `${basePath}/olah-bahan`, label: 'Olah Bahan', subtitle: 'Produksi sirup, potong buah dan cutting portion', icon: Scissors },
           { to: `${basePath}/procurement?tab=invoicing`, label: 'Permintaan PO', subtitle: 'Ajukan PO, ACC Central dan terima barang', icon: ShoppingBag },
           { to: `${basePath}/transfer`, label: 'Mutasi Gudang', subtitle: 'Minta atau terima barang dari Central (Rp 0)', icon: Truck },
-          { to: `${basePath}/sistem?tab=stock-ledger&loc=CENTRAL`, label: 'Stok Central', subtitle: 'Lihat sisa stok gudang Central (Baca Saja)', icon: PackageCheck }
+          { to: `${basePath}/sistem?tab=stock-ledger&loc=CENTRAL`, label: 'Stock Ledger', subtitle: 'Lihat stok cabang dan gudang Central', icon: PackageCheck }
         ]
       },
       {
