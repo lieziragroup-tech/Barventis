@@ -691,7 +691,7 @@ export default function Dashboard() {
 
           <div className="glass-card kpi-card" onClick={() => navigate('/dashboard/procurement?tab=invoicing')} style={{ cursor: 'pointer' }}>
             <div className="kpi-header">
-              <span className="kpi-title">Antrean Review & ACC Owner</span>
+              <span className="kpi-title">Antrean PO Perlu Diproses</span>
               <div className="kpi-icon-wrap" style={{ background: purchasingMetrics.actionQueueCount > 0 ? 'var(--warning-glow)' : 'var(--success-glow)', color: purchasingMetrics.actionQueueCount > 0 ? 'var(--warning)' : 'var(--success)' }}>
                 <ShoppingCart size={20} />
               </div>
@@ -816,7 +816,7 @@ export default function Dashboard() {
                   </div>
                 </div>
                 <div className="p-3 rounded-xl border border-[var(--border)] bg-[var(--bg-primary)]">
-                  <div className="text-[11px] font-semibold text-[var(--text-secondary)]">Menunggu ACC Owner</div>
+                  <div className="text-[11px] font-semibold text-[var(--text-secondary)]">Menunggu Keputusan / Selesai</div>
                   <div className="text-sm font-extrabold font-mono tabular-nums mt-1" style={{ color: 'var(--warning)' }}>
                     {purchasingMetrics.pendingAccCount} PO · {formatIDR(purchasingMetrics.pendingAccValue)}
                   </div>
@@ -882,7 +882,7 @@ export default function Dashboard() {
                 Daftar Purchase Order (PO) Bulan {periodLabel}
               </h3>
               <p className="text-xs text-[var(--text-secondary)] m-0 mt-0.5">
-                Pantau seluruh pembuatan PO, penggantian supplier, status ACC Owner, dan total nilai PO bulan berjalan.
+                Pantau seluruh pembuatan PO, penggantian supplier, status On Checked & Accept/Reject, dan total nilai PO bulan berjalan.
               </p>
             </div>
 

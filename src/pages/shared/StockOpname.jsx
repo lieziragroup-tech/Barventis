@@ -15,10 +15,18 @@ export default function StockOpname({ defaultLocation } = {}) {
   const { currentTenant, stock, showToast, handleCompleteOpname: onCompleteOpname, unitConversionMap } = useData();
   const [step, setStep] = useState(1); // 1: Init, 2: Count, 3: Reconcile, 4: Approve & Sign
   
-  const [locations, setLocations] = useState(() => locationService.getLocations(currentTenant?.id));
+  const filterWarehouseOnly = (list) => (list || [])
+    .filter(l => !['KITCHEN', 'SERVICE'].includes(String(l.code || '').toUpperCase()))
+    .map(l => {
+      const code = String(l.code || '').toUpperCase();
+      if (code === 'RESTO') return { ...l, name: 'Gudang Resto (Cabang)' };
+      if (code === 'CENTRAL') return { ...l, name: 'Gudang Central' };
+      return l;
+    });
+  const [locations, setLocations] = useState(() => filterWarehouseOnly(locationService.getLocations(currentTenant?.id)));
   useEffect(() => {
     const updateLocs = () => {
-      setLocations(locationService.getLocations(currentTenant?.id));
+      setLocations(filterWarehouseOnly(locationService.getLocations(currentTenant?.id)));
     };
     updateLocs();
     return locationService.subscribe(updateLocs);

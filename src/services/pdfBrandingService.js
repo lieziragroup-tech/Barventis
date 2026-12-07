@@ -250,7 +250,7 @@ export function drawPdfValidationFooter(doc, marginX = 14) {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.5);
     doc.setTextColor(15, 118, 110);
-    doc.text(`Dokumen Resmi Tervalidasi • ${label}`, pageWidth - marginX, footerY, { align: 'right' });
+    doc.text(`${label}`, pageWidth - marginX, footerY, { align: 'right' });
   }
 }
 

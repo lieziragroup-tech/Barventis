@@ -224,7 +224,7 @@ export function getSpotlightGuideForRole(role = '', isHeadBarUser = false, baseP
         fallbackTargets: ['po-toolbar-controls', 'hub-tab-invoicing'],
         route: `${basePath}/procurement?tab=invoicing`,
         title: 'Tab Pembuatan PO & Penerimaan (7 Tahapan)',
-        description: 'Buat PO baru, awasi status (Requested hingga Completed), kirim pesanan lewat WhatsApp supplier, lakukan ACC Owner, dan selesaikan Goods Receipt berfoto GPS.',
+        description: 'Proses PO dari cabang/Central, hubungi supplier via WhatsApp, ubah status ke In Order, dan selesaikan PO setelah keputusan Accept atau Reject dari penerima.',
         tip: 'Perubahan harga satuan saat penerimaan otomatis tercatat ke riwayat harga dan HPP resep.',
       },
       {
@@ -1069,7 +1069,7 @@ export function getSpotlightGuideForRole(role = '', isHeadBarUser = false, baseP
         target: 'dash-purchasing-kpi',
         route: basePath,
         title: '4 Kartu KPI Pengadaan Bulanan',
-        description: 'Lihat Total Nilai PO bulan ini, Total Dokumen PO, Antrean Review & ACC Owner, serta jumlah Supplier dan bahan stok menipis.',
+        description: 'Lihat Total Nilai PO bulan ini, Total Dokumen PO, Antrean PO Perlu Diproses, serta jumlah Supplier dan bahan stok menipis.',
         tip: 'Klik kartu KPI mana saja untuk langsung masuk ke daftar PO atau Master Supplier.',
       },
       {

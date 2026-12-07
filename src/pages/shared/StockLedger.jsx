@@ -91,7 +91,7 @@ const parseFullPack = resolvePackInfo;
 
 function StockLedgerInner({ readOnly = false }) {
   const { profile } = useAuth();
-  const { currentTenant, stock, loadingData, handleAdjustStock, handleUpdateItem, handleAddItem, handleDeleteItem, refreshData, activeBranchId, branches, canSwitchBranch, switchBranch } = useData();
+  const { currentTenant, stock, loadingData, handleAdjustStock, handleUpdateItem, handleAddItem, handleDeleteItem, refreshData, activeBranchId } = useData();
   const isReadOnlyStock = Boolean(readOnly || String(profile?.role || '').trim().toLowerCase() === 'purchasing');
   const onAdjustStock = handleAdjustStock;
   const onUpdateItem = handleUpdateItem;
@@ -109,10 +109,22 @@ function StockLedgerInner({ readOnly = false }) {
   }, [currentTenant]);
 
   const [activeLoc, setActiveLoc] = useState('ALL');
+  const warehouseLocations = useMemo(() => {
+    const DIVISION_DUPLICATE_CODES = new Set(['KITCHEN', 'SERVICE']);
+    return locations
+      .filter(l => !DIVISION_DUPLICATE_CODES.has(String(l.code || '').toUpperCase()))
+      .map(l => {
+        const code = String(l.code || '').toUpperCase();
+        if (code === 'ALL') return { ...l, name: 'Semua Gudang (Resto + Central)' };
+        if (code === 'RESTO') return { ...l, name: 'Gudang Resto (Cabang)' };
+        if (code === 'CENTRAL') return { ...l, name: 'Gudang Central' };
+        return l;
+      });
+  }, [locations]);
   const safeActiveLoc = useMemo(() => {
     if (activeLoc === 'ALL') return 'ALL';
-    return locations.some(l => l.code.toUpperCase() === activeLoc.toUpperCase()) ? activeLoc : 'ALL';
-  }, [locations, activeLoc]);
+    return warehouseLocations.some(l => l.code.toUpperCase() === activeLoc.toUpperCase()) ? activeLoc : 'ALL';
+  }, [warehouseLocations, activeLoc]);
 
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -618,30 +630,16 @@ function StockLedgerInner({ readOnly = false }) {
                   <option value="WARNING">Stok Menipis</option>
                   <option value="CRITICAL">Habis</option>
                 </select>
-                {canSwitchBranch && Array.isArray(branches) && branches.length > 0 && (
-                  <select
-                    className="form-control"
-                    style={{ width: '175px', fontWeight: 600 }}
-                    value={activeBranchId || ''}
-                    onChange={e => { switchBranch(e.target.value); setCurrentPage(1); }}
-                    title="Pilih Cabang untuk memantau stok"
-                  >
-                    {branches.map(b => (
-                      <option key={b.id} value={b.id}>
-                        Cabang {b.name}
-                      </option>
-                    ))}
-                  </select>
-                )}
                 <select 
                   className="form-control" 
-                  style={{ width: '190px' }} 
+                  style={{ width: '215px' }} 
                   value={safeActiveLoc} 
                   onChange={e => { setActiveLoc(e.target.value); setCurrentPage(1); }}
+                  title="Filter lokasi gudang penyimpanan"
                 >
-                  {locations.map(loc => (
+                  {warehouseLocations.map(loc => (
                     <option key={loc.code} value={loc.code}>
-                      {loc.code === 'ALL' ? 'Semua Lokasi (Resto + Central)' : loc.name}
+                      {loc.name}
                     </option>
                   ))}
                 </select>

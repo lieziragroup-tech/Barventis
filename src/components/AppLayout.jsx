@@ -58,7 +58,7 @@ const ROLE_SIDEBAR_CONFIG = {
   Purchasing: {
     groupTitle: 'Divisi Purchasing & PO',
     items: (basePath) => [
-      { to: `${basePath}/procurement?tab=invoicing`, label: 'Pembuatan PO', subtitle: 'Buat PO baru, review cabang & ACC Owner', icon: ShoppingCart },
+      { to: `${basePath}/procurement?tab=invoicing`, label: 'Pembuatan PO', subtitle: 'Proses PO, chat WA supplier & selesaikan PO', icon: ShoppingCart },
       { to: basePath, exact: true, label: 'Total PO Bulanan', subtitle: 'Ringkasan total nilai & dokumen PO bulan ini', icon: LayoutDashboard },
       { to: `${basePath}/procurement?tab=marketlist`, label: 'Komparasi Harga', subtitle: 'Analisis efisiensi harga & kualitas supplier', icon: Tag },
       { to: `${basePath}/procurement?tab=pembelian`, label: 'Supplier', subtitle: 'Direktori master supplier & pencatatan belanja', icon: Building2 },
