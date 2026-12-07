@@ -81,6 +81,9 @@ const NavItem = ({ to, exact, label, subtitle, icon: Icon, isHovered, onClick , 
       if (targetPathname.endsWith('/daily-inventory') && (currentTab === 'waste' || currentTab === 'berita-acara')) {
         return false;
       }
+      if (targetPathname.endsWith('/sistem') && currentTab === 'stock-ledger') {
+        return false;
+      }
       return true;
     }
     const currentTab = new URLSearchParams(location.search).get('tab') || DEFAULT_HUB_TABS[targetPathname] || '';

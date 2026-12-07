@@ -29,6 +29,8 @@ import {
 import { useData } from '../../contexts/DataContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { api } from '../../services/api';
+import { formatLocationDisplay } from '../../utils/locationLabelUtils';
+import UnsavedChangesModal, { useBeforeUnloadGuard } from '../../components/shared/UnsavedChangesModal';
 import Pagination from '../../components/shared/Pagination';
 import MaterialAutocomplete from '../../components/shared/MaterialAutocomplete';
 import useIsMobile from '../../hooks/useIsMobile';
@@ -152,6 +154,13 @@ export default function InterBranchTransfer() {
   const [busyTxId, setBusyTxId] = useState(null);
   const [error, setError] = useState('');
   const [showModal, setShowModal] = useState(false);
+  const [showUnsavedConfirm, setShowUnsavedConfirm] = useState(false);
+  const isTransferFormDirty = showModal && Boolean(form?.material_id || form?.quantity || String(form?.notes || '').trim());
+  useBeforeUnloadGuard(isTransferFormDirty);
+  const requestCloseTransferModal = () => {
+    if (isTransferFormDirty) { setShowUnsavedConfirm(true); return; }
+    setShowModal(false);
+  };
 
   // Inter-Branch Dispatch & Receive Modals
   const [showInterBranchModal, setShowInterBranchModal] = useState(false);
@@ -1226,8 +1235,8 @@ export default function InterBranchTransfer() {
             <div className="space-y-2 md:hidden">
               {requests.map(r => {
                 const match = r.notes ? r.notes.match(/Request Transfer \[([^\]]+) ➔ ([^\]]+)\](?: - (.*))?/) : null;
-                const source = match ? match[1] : 'Central Warehouse';
-                const target = match ? match[2] : 'Resto Bar';
+                const source = formatLocationDisplay(match ? match[1] : 'Central', activeBranch?.name);
+                const target = formatLocationDisplay(match ? match[2] : 'Resto', activeBranch?.name);
                 const notes = match ? match[3] : r.notes;
                 return (
                   <div key={r.id} className="p-3 rounded-xl border border-amber-200 bg-amber-50/40 space-y-2">
@@ -1265,8 +1274,8 @@ export default function InterBranchTransfer() {
                 <tbody className="divide-y divide-amber-100 text-sm">
                   {requests.map(r => {
                     const match = r.notes ? r.notes.match(/Request Transfer \[([^\]]+) ➔ ([^\]]+)\](?: - (.*))?/) : null;
-                    const source = match ? match[1] : 'Central Warehouse';
-                    const target = match ? match[2] : 'Resto Bar';
+                    const source = formatLocationDisplay(match ? match[1] : 'Central', activeBranch?.name);
+                const target = formatLocationDisplay(match ? match[2] : 'Resto', activeBranch?.name);
                     const notes = match ? match[3] : r.notes;
                     return (
                       <tr key={r.id} className="bg-white hover:bg-amber-50/50">
@@ -1377,11 +1386,11 @@ export default function InterBranchTransfer() {
                     <td className="py-3 px-4">
                       <div className="flex items-center gap-1.5 text-xs font-medium">
                         <span className="px-2 py-0.5 rounded-md bg-slate-500/10 text-[var(--text-primary)] border border-slate-500/20">
-                          {t.source_branch}
+                          {formatLocationDisplay(t.source_branch, activeBranch?.name)}
                         </span>
                         <ArrowRight size={13} className="text-indigo-500 shrink-0" />
                         <span className="px-2 py-0.5 rounded-md bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/20">
-                          {t.target_branch}
+                          {formatLocationDisplay(t.target_branch, activeBranch?.name)}
                         </span>
                       </div>
                     </td>
@@ -2195,6 +2204,11 @@ export default function InterBranchTransfer() {
           </div>
         </div>
       )}
+      <UnsavedChangesModal
+        open={showUnsavedConfirm}
+        onStay={() => setShowUnsavedConfirm(false)}
+        onLeave={() => { setShowUnsavedConfirm(false); setShowModal(false); }}
+      />
     </div>
   );
 }

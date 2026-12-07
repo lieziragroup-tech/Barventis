@@ -5,6 +5,7 @@ import { api } from '../../services/api';
 import { formatIDR } from '../../services/costUtils';
 import { computeLeadTimeMeta } from './ComparePriceModal';
 import CentralPriorityBanner from '../procurement/CentralPriorityBanner';
+import UnsavedChangesModal, { useBeforeUnloadGuard } from '../shared/UnsavedChangesModal';
 import { buildPendingCentralMap, analyzePoItemsAgainstCentral } from '../procurement/centralStockPriorityHelper';
 
 const COMPARE_STORAGE_KEY = 'barventis_supplier_price_comparisons_v17';
@@ -72,6 +73,13 @@ export default function CreatePoSlideOver({
   const [allowCentralOverride, setAllowCentralOverride] = useState(false);
   const [centralOverrideReason, setCentralOverrideReason] = useState('');
   const [processingSplit, setProcessingSplit] = useState(false);
+  const [confirmExitOpen, setConfirmExitOpen] = useState(false);
+  const isPoFormDirty = Boolean(open && (items.length > 0 || notes.trim().length > 0 || newSup.name.trim().length > 0));
+  useBeforeUnloadGuard(isPoFormDirty);
+  const handleRequestClose = () => {
+    if (isPoFormDirty && !processingSplit) { setConfirmExitOpen(true); return; }
+    onClose();
+  };
 
   useEffect(() => {
     if (!open || isCentral) return;
@@ -233,12 +241,12 @@ export default function CreatePoSlideOver({
     if (!centralAnalysis.hasCentralCoverage) return;
     setProcessingSplit(true);
     try {
-      const targetLabel = activeUser?.branch_name || 'Resto Cabang';
+      const targetLabel = activeUser?.branch_name || 'Resto';
       for (const it of centralAnalysis.transferItems) {
         await api.createTransferRequest({
           material_id: it.material_id,
           qty: it.fromCentral,
-          source_branch: 'Central Warehouse',
+          source_branch: 'Central',
           target_branch: targetLabel,
           notes: `Prioritas Central dari pengajuan PO (${activeUser?.name || 'Head Bar'})`,
           branch_id: activeBranchId
@@ -361,7 +369,7 @@ export default function CreatePoSlideOver({
   return (
     <div
       style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', zIndex: 1000, display: 'flex', justifyContent: 'flex-end' }}
-      onClick={onClose}
+      onClick={handleRequestClose}
     >
       <div
         style={{ width: '100%', maxWidth: '760px', background: 'var(--bg-primary)', height: '100vh', padding: '24px', overflowY: 'auto', borderLeft: '1px solid var(--border)', boxShadow: '-10px 0 30px rgba(0,0,0,0.2)' }}
@@ -376,7 +384,7 @@ export default function CreatePoSlideOver({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleRequestClose}
             aria-label="Tutup"
             style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: '50%', width: '36px', height: '36px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: 'var(--text-muted)' }}
           >
@@ -656,8 +664,8 @@ export default function CreatePoSlideOver({
                 disabled={isCentral || isRekanBar}
                 onChange={(e) => setLocation(e.target.value)}
               >
-                <option value="RESTO">Bar / Resto (Masuk Langsung Resto)</option>
-                <option value="CENTRAL">Gudang Central</option>
+                <option value="RESTO">Resto (Cabang)</option>
+                <option value="CENTRAL">Central</option>
               </select>
             </div>
             <div>
@@ -703,7 +711,7 @@ export default function CreatePoSlideOver({
               Total: <span style={{ color: 'var(--accent)' }}>{formatIDR(totalOrder)}</span>
             </div>
             <div style={{ display: 'flex', gap: '10px' }}>
-              <button type="button" className="btn btn-secondary" onClick={onClose}>Tutup</button>
+              <button type="button" className="btn btn-secondary" onClick={handleRequestClose}>Tutup</button>
               <button type="submit" className="btn btn-primary" style={{ fontWeight: 700 }} disabled={items.length === 0}>
                 Simpan PO
               </button>
@@ -711,6 +719,13 @@ export default function CreatePoSlideOver({
           </div>
         </form>
       </div>
+      <UnsavedChangesModal
+        open={confirmExitOpen}
+        title="Batalkan Pengisian PO?"
+        message="Daftar bahan yang sudah Anda pilih belum disimpan. Tetap di sini untuk menyelesaikan pengajuan PO atau keluar tanpa menyimpan?"
+        onStay={() => setConfirmExitOpen(false)}
+        onLeave={() => { setConfirmExitOpen(false); onClose(); }}
+      />
     </div>
   );
 }

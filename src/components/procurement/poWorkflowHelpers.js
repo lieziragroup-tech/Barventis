@@ -71,7 +71,7 @@ export function resolvePoRowActions(inv, roles = {}) {
     canOpenCheckModal: isReceiver && isOnChecked,
     canAcceptOrReject: isReceiver && isOnChecked,
     canFinalizePo: false,
-    canCancel: isPurch && PROCESSABLE_WF_SET.has(wf)
+    canCancel: (isPurch || isReceiver) && PROCESSABLE_WF_SET.has(wf)
   };
 }
 

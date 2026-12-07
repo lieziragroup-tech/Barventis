@@ -585,9 +585,11 @@ export default function Invoicing() {
       return;
     }
     try {
+      const actorLabel = activeUser?.name || activeUser?.role || 'Pengguna';
+      const formattedReason = `[Dibatalkan oleh ${actorLabel}]: ${reason}`;
       await api.updatePoWorkflowAndSupplier(inv.id, {
         workflow_status: 'CANCELED',
-        rejection_reason: reason
+        rejection_reason: formattedReason
       });
       await api.updateInvoiceStatus(inv.id, 'CANCELLED');
       setPoActionDialog(null);
@@ -1539,7 +1541,7 @@ Catatan: ${inv.notes || '-'}`,
                             </button>
 
                             {/* Batalkan PO (hanya saat Draft / Sudah Dipesan) */}
-                            {isPurchasing && resolvePoRowActions(inv, { isPurchasing, isHeadBar, isCentral }).canCancel && (
+                            {resolvePoRowActions(inv, { isPurchasing, isHeadBar, isCentral }).canCancel && (
                               <button
                                 type="button"
                                 disabled={busyPoId === inv.id}
@@ -2329,7 +2331,10 @@ Catatan: ${inv.notes || '-'}`,
                 <div style={{ marginTop: '12px' }}>
                   {poActionDialog.type === 'CANCEL_PO' && (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '8px' }}>
-                      {['Stok cabang/Central masih tersedia', 'Order ganda / duplikat', 'Supplier kosong / tunda order'].map(preset => (
+                      {(isPurchasing
+                        ? ['Stok cabang/Central masih tersedia', 'Order ganda / duplikat', 'Supplier kosong / tunda order']
+                        : ['Salah input item / jumlah', 'Kebutuhan batal / stok ternyata masih cukup', 'Sudah dipenuhi lewat Mutasi Central', 'Salah pilih jadwal kirim']
+                      ).map(preset => (
                         <button
                           key={preset}
                           type="button"

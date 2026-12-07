@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { X, MessageCircle, Check, AlertTriangle, Package, Clock, Ban, Scale } from 'lucide-react';
 import { formatIDR } from '../../services/costUtils';
+import UnsavedChangesModal, { useBeforeUnloadGuard } from '../shared/UnsavedChangesModal';
 import {
   buildSupplierWaUrl,
   findSupportingSuppliersForPo,
@@ -136,6 +137,14 @@ export default function PoPurchasingProcessModal({
   onClose
 }) {
   const [waMode, setWaMode] = useState('INQUIRY');
+  const [hasEdits, setHasEdits] = useState(false);
+  const [confirmExitOpen, setConfirmExitOpen] = useState(false);
+  useBeforeUnloadGuard(Boolean(reviewPoModal && hasEdits));
+  const handleRequestClose = () => {
+    if (savingReviewPo) return;
+    if (hasEdits) { setConfirmExitOpen(true); return; }
+    onClose();
+  };
 
   const supTargets = useMemo(
     () => findSupportingSuppliersForPo(reviewPoModal, suppliersList, stock),
@@ -163,6 +172,7 @@ export default function PoPurchasingProcessModal({
   const lastWaTime = formatShortTimeWib(reviewPoModal.last_wa_contacted_at);
 
   const handleUpdateItemField = (idx, field, val) => {
+    setHasEdits(true);
     setReviewPoModal(prev => {
       if (!prev) return prev;
       const nextItems = [...prev.items];
@@ -175,7 +185,7 @@ export default function PoPurchasingProcessModal({
     <div
       className="modal-overlay"
       style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.62)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1150, padding: '16px' }}
-      onClick={() => !savingReviewPo && onClose()}
+      onClick={handleRequestClose}
     >
       <div
         className="glass-card modal-card"
@@ -207,7 +217,7 @@ export default function PoPurchasingProcessModal({
           <button
             type="button"
             disabled={savingReviewPo}
-            onClick={onClose}
+            onClick={handleRequestClose}
             style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: '50%', width: '32px', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: 'var(--text-muted)' }}
           >
             <X size={16} />
@@ -483,6 +493,13 @@ export default function PoPurchasingProcessModal({
           </div>
         </div>
       </div>
+      <UnsavedChangesModal
+        open={confirmExitOpen}
+        title="Perubahan Proses PO Belum Disimpan"
+        message="Anda sudah mengubah data supplier, qty, atau harga deal. Tetap di sini untuk menyelesaikan proses PO atau keluar tanpa menyimpan?"
+        onStay={() => setConfirmExitOpen(false)}
+        onLeave={() => { setConfirmExitOpen(false); setHasEdits(false); onClose(); }}
+      />
     </div>
   );
 }

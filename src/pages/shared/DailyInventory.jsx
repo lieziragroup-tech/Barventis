@@ -1438,7 +1438,7 @@ export default function DailyInventory({ category: _category, initialTab, standa
                       ? 'Area Service (Floor)'
                       : 'Resto (Operasional Cabang)'}
               </option>
-              <option value="CENTRAL">Central Warehouse</option>
+              <option value="CENTRAL">Central</option>
             </select>
             {userRoleConfig?.allowedCategories?.length > 0 && (
               <button

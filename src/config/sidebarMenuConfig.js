@@ -72,7 +72,7 @@ export function getSidebarGroupsForRole({
           { to: `${basePath}/pos-upload`, label: 'Upload Penjualan ESB', subtitle: 'Unggah file penjualan ESB untuk banding COGS', icon: BarChart3 },
           { to: `${basePath}/excel-cost-control`, label: 'Cost Control', subtitle: 'Cek selisih ESB vs aktual dan isi catatan', icon: BarChart3 },
           { to: `${basePath}/excel-berita-acara`, label: 'Berita Acara', subtitle: 'Ajukan dan cetak Berita Acara waste/pecah', icon: FileCheck2 },
-          { to: `${basePath}/sistem`, label: 'Pengaturan', subtitle: 'Kelola cabang, staf, logo PDF dan overhead', icon: Settings }
+          { to: `${basePath}/sistem?tab=config`, label: 'Pengaturan', subtitle: 'Kelola cabang, staf, logo PDF dan overhead', icon: Settings }
         ]
       }
     );

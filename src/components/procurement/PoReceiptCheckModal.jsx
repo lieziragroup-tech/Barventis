@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { X, CheckCircle2, AlertTriangle, ClipboardCheck, Camera, FileText } from 'lucide-react';
 import { formatIDR } from '../../services/costUtils';
+import UnsavedChangesModal, { useBeforeUnloadGuard } from '../shared/UnsavedChangesModal';
 
 function mapSingleCheckItem(it, idx, prev) {
   const poQty = Number(it.qty || 0);
@@ -74,19 +75,30 @@ export default function PoReceiptCheckModal({
   const [goodsPhotoPreview, setGoodsPhotoPreview] = useState('');
   const [notePhotoFile, setNotePhotoFile] = useState(null);
   const [notePhotoPreview, setNotePhotoPreview] = useState('');
+  const [hasCheckEdits, setHasCheckEdits] = useState(false);
+  const [confirmExitOpen, setConfirmExitOpen] = useState(false);
+  useBeforeUnloadGuard(Boolean(invoice && hasCheckEdits));
+  const handleRequestClose = () => {
+    if (saving) return;
+    if (hasCheckEdits) { setConfirmExitOpen(true); return; }
+    onClose();
+  };
 
   const summary = useMemo(() => summarizeCheckResult(rows), [rows]);
 
   const updateRow = (idx, patch) => {
+    setHasCheckEdits(true);
     setRows(prev => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
   };
 
   const handlePickGoodsPhoto = (file) => {
+    if (file) setHasCheckEdits(true);
     setGoodsPhotoFile(file);
     setGoodsPhotoPreview(file ? URL.createObjectURL(file) : '');
   };
 
   const handlePickNotePhoto = (file) => {
+    if (file) setHasCheckEdits(true);
     setNotePhotoFile(file);
     setNotePhotoPreview(file ? URL.createObjectURL(file) : '');
   };
@@ -114,7 +126,7 @@ export default function PoReceiptCheckModal({
   return (
     <div
       style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.65)', backdropFilter: 'blur(4px)', zIndex: 1250, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px' }}
-      onClick={() => !saving && onClose()}
+      onClick={handleRequestClose}
     >
       <div
         className="glass-card modal-card"
@@ -134,7 +146,7 @@ export default function PoReceiptCheckModal({
           <button
             type="button"
             disabled={saving}
-            onClick={onClose}
+            onClick={handleRequestClose}
             style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: '50%', width: '32px', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: 'var(--text-muted)' }}
           >
             <X size={16} />
@@ -287,7 +299,7 @@ export default function PoReceiptCheckModal({
             <span>Status PO: On Checked (lanjut pilih Terima Barang atau Reject setelah keluar)</span>
           </div>
           <div style={{ display: 'flex', gap: '8px' }}>
-            <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>
+            <button type="button" className="btn btn-secondary" onClick={handleRequestClose} disabled={saving}>
               Tutup
             </button>
             <button type="button" className="btn btn-primary" onClick={handleSave} disabled={saving} style={{ fontWeight: 700 }}>
@@ -296,6 +308,13 @@ export default function PoReceiptCheckModal({
           </div>
         </div>
       </div>
+      <UnsavedChangesModal
+        open={confirmExitOpen}
+        title="Checklist Penerimaan Belum Disimpan"
+        message="Hasil pengecekan barang, harga, foto, atau catatan waste belum disimpan. Tetap di sini untuk menyimpan checklist atau keluar tanpa menyimpan?"
+        onStay={() => setConfirmExitOpen(false)}
+        onLeave={() => { setConfirmExitOpen(false); setHasCheckEdits(false); onClose(); }}
+      />
     </div>
   );
 }

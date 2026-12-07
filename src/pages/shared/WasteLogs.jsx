@@ -454,7 +454,7 @@ export default function WasteLogs() {
       'Nama Bahan': log.item_name,
       SKU: log.sku,
       Kategori: log.category,
-      Lokasi: log.location === 'CENTRAL' ? 'Central Warehouse' : 'Resto Bar',
+      Lokasi: log.location === 'CENTRAL' ? 'Central' : 'Resto',
       'Qty Terbuang': log.quantity,
       Satuan: log.unit,
       'Harga Satuan (Rp)': log.price,
@@ -700,7 +700,7 @@ export default function WasteLogs() {
             >
               <option value="ALL">Semua Lokasi</option>
               <option value="RESTO">Resto Bar / Outlet</option>
-              <option value="CENTRAL">Central Warehouse</option>
+              <option value="CENTRAL">Central</option>
             </select>
           </div>
 
@@ -867,7 +867,7 @@ export default function WasteLogs() {
                           }`}
                         >
                           <Building2 size={10} />
-                          {log.location === 'CENTRAL' ? 'Central' : 'Resto Bar'}
+                          {log.location === 'CENTRAL' ? 'Central' : 'Resto'}
                         </span>
                       </td>
 
@@ -975,7 +975,7 @@ export default function WasteLogs() {
                     <div>
                       <div className="font-bold text-sm text-[var(--text-primary)]">{log.item_name}</div>
                       <div className="text-xs text-[var(--text-secondary)]">
-                        Lokasi: {log.location === 'CENTRAL' ? 'Central Warehouse' : 'Resto Bar'}
+                        Lokasi: {log.location === 'CENTRAL' ? 'Central' : 'Resto'}
                       </div>
                     </div>
                     <div className="text-right">
@@ -1338,7 +1338,7 @@ export default function WasteLogs() {
                     <div>
                       <span className="font-bold">Peringatan:</span> Kuantitas yang dimasukkan (
                       {wasteForm.quantity} {selectedMaterial.unit}) melebihi catatan stok di{' '}
-                      {wasteForm.location === 'CENTRAL' ? 'Central' : 'Resto Bar'} ({availableStockAtLoc}{' '}
+                      {wasteForm.location === 'CENTRAL' ? 'Central' : 'Resto'} ({availableStockAtLoc}{' '}
                       {selectedMaterial.unit}). Stok akan disesuaikan menjadi 0.
                     </div>
                   </div>
@@ -1544,7 +1544,7 @@ export default function WasteLogs() {
                 <div>
                   <span className="text-xs font-semibold text-[var(--text-secondary)] block">Tanggal & Lokasi:</span>
                   <p className="text-xs text-[var(--text-primary)]">
-                    {selectedDetailLog.date} • {selectedDetailLog.location === 'CENTRAL' ? 'Central Warehouse' : 'Resto Bar'}
+                    {selectedDetailLog.date} • {selectedDetailLog.location === 'CENTRAL' ? 'Central' : 'Resto'}
                   </p>
                 </div>
                 <div>
@@ -1616,7 +1616,7 @@ export default function WasteLogs() {
                   {logToDelete.quantity} {logToDelete.unit}
                 </strong>{' '}
                 akan dikembalikan secara otomatis ke gudang{' '}
-                <strong>{logToDelete.location === 'CENTRAL' ? 'Central' : 'Resto Bar'}</strong>.
+                <strong>{logToDelete.location === 'CENTRAL' ? 'Central' : 'Resto'}</strong>.
               </div>
             </div>
 
