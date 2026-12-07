@@ -86,8 +86,8 @@ export default function InterBranchTransfer() {
 
   // Multi-Item Transfer Cart & Global Route Header
   const [routeHeader, setRouteHeader] = useState({
-    source_branch: 'Central Warehouse',
-    target_branch: 'Resto Bar',
+    source_branch: 'Central',
+    target_branch: 'Resto',
     notes: ''
   });
 
@@ -154,13 +154,7 @@ export default function InterBranchTransfer() {
   const [busyTxId, setBusyTxId] = useState(null);
   const [error, setError] = useState('');
   const [showModal, setShowModal] = useState(false);
-  const [showUnsavedConfirm, setShowUnsavedConfirm] = useState(false);
-  const isTransferFormDirty = showModal && Boolean(form?.material_id || form?.quantity || String(form?.notes || '').trim());
-  useBeforeUnloadGuard(isTransferFormDirty);
-  const requestCloseTransferModal = () => {
-    if (isTransferFormDirty) { setShowUnsavedConfirm(true); return; }
-    setShowModal(false);
-  };
+
 
   // Inter-Branch Dispatch & Receive Modals
   const [showInterBranchModal, setShowInterBranchModal] = useState(false);
@@ -178,6 +172,13 @@ export default function InterBranchTransfer() {
   const [page, setPage] = useState(1);
   const itemsPerPage = 10;
   const [transferCart, setTransferCart] = useState([]);
+  const [showUnsavedConfirm, setShowUnsavedConfirm] = useState(false);
+  const isTransferFormDirty = showModal && (transferCart.length > 0 || String(routeHeader?.notes || '').trim().length > 0);
+  useBeforeUnloadGuard(isTransferFormDirty);
+  const requestCloseTransferModal = () => {
+    if (isTransferFormDirty) { setShowUnsavedConfirm(true); return; }
+    setShowModal(false);
+  };
 
   const fetchTransfers = useCallback(async () => {
     setLoading(true);
@@ -207,7 +208,8 @@ export default function InterBranchTransfer() {
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape' && showModal && !submitting) {
-        setShowModal(false);
+        if (isTransferFormDirty) setShowUnsavedConfirm(true);
+        else setShowModal(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);

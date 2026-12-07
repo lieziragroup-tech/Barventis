@@ -69,11 +69,12 @@ export default function Invoicing() {
 
   const [searchParams, setSearchParams] = useSearchParams();
   const rawRole = String(activeUser?.role || '').trim().toLowerCase();
+  const subRole = String(activeUser?.sub_role || '').trim().toLowerCase();
   const isOwner = ['admin / owner', 'admin  owner', 'owner', 'super admin', 'superadmin'].includes(rawRole);
   const isPurchasing = rawRole === 'purchasing';
   const isCentral = rawRole === 'central';
-  const isHeadBar = rawRole === 'head bar' || rawRole === 'supervisor';
-  const isRekanBar = rawRole === 'rekan bar' || rawRole === 'bar' || rawRole === 'barista';
+  const isHeadBar = rawRole === 'head bar' || rawRole === 'supervisor' || subRole === 'head bar' || subRole === 'head_bar';
+  const isRekanBar = !isHeadBar && (rawRole === 'rekan bar' || rawRole === 'bar' || rawRole === 'barista');
   const canSeePoPrices = isOwner || isPurchasing || isHeadBar || isCentral;
   const userDivisionScope = getUserDivisionScope(activeUser?.role);
 
