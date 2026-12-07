@@ -20,6 +20,7 @@ import {
 } from '../../services/modules/roleBoundaryUtils';
 import { FocalActionBanner, StatusPill } from '../../components/dashboard/DashboardPrimitives';
 import OwnerExecutiveDashboard from '../../components/dashboard/OwnerExecutiveDashboard';
+import { CHART_COLORS, ModernChartTooltip } from '../../components/shared/ChartDesignSystem';
 import {
   CentralDashboardView,
   HeadBarDashboardView,
@@ -514,7 +515,7 @@ export default function Dashboard() {
     return Object.entries(categoryVals).map(([name, value]) => ({ name, value: Math.round(value) })).sort((a, b) => b.value - a.value).slice(0, 6);
   }, [stock, unitConversionMap]);
 
-  const COLORS = ['#3b82f6', '#059669', '#d97706', '#7c3aed', '#dc2626', '#0d9488'];
+  const COLORS = CHART_COLORS.series;
   const tooltipStyle = { background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', color: 'var(--text-primary)', boxShadow: 'var(--card-shadow)' };
 
   // ============================================================================
@@ -1266,7 +1267,7 @@ export default function Dashboard() {
                         <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" opacity={0.6} />
                         <XAxis dataKey="name" stroke="var(--text-muted)" tick={{ fontSize: 10 }} minTickGap={28} interval="preserveStartEnd" />
                         <YAxis domain={[0, (dataMax) => Math.max(35, Math.ceil((Number.isFinite(Number(dataMax)) ? Number(dataMax) : 0) + 5))]} stroke="var(--text-muted)" tick={{ fontSize: 11 }} unit="%" />
-                        <Tooltip contentStyle={tooltipStyle} />
+                        <Tooltip content={<ModernChartTooltip />} />
                         <Legend verticalAlign="top" height={36} />
                         <Line
                           type="monotone"
@@ -1312,7 +1313,7 @@ export default function Dashboard() {
                         <Pie data={pieData} cx="50%" cy="50%" innerRadius={52} outerRadius={82} paddingAngle={3} dataKey="value">
                           {pieData.map((entry, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
                         </Pie>
-                        <Tooltip formatter={(v) => formatIDR(v)} contentStyle={tooltipStyle} />
+                        <Tooltip formatter={(v) => formatIDR(v)} content={<ModernChartTooltip />} />
                       </PieChart>
                     </ResponsiveContainer>
                   )}
@@ -1345,7 +1346,7 @@ export default function Dashboard() {
                         <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" opacity={0.6} />
                         <XAxis type="number" stroke="var(--text-muted)" tickFormatter={(v) => `${(v / 1000000).toFixed(1)}M`} tick={{ fontSize: 10 }} />
                         <YAxis dataKey="name" type="category" stroke="var(--text-muted)" tick={{ fontSize: 10 }} width={95} />
-                        <Tooltip formatter={(v) => formatIDR(v)} contentStyle={tooltipStyle} />
+                        <Tooltip formatter={(v) => formatIDR(v)} content={<ModernChartTooltip />} />
                         <Bar dataKey="cost" fill="var(--warning)" radius={[0, 4, 4, 0]} name="Nilai (IDR)" />
                       </BarChart>
                     </ResponsiveContainer>

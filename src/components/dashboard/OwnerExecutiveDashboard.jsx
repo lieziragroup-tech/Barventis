@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
+import { BarChart, Bar, Cell, LabelList, ReferenceLine, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
+import { CHART_COLORS, formatAxisShortRp, formatBarLabelRp, ModernChartTooltip } from '../shared/ChartDesignSystem';
 import { Calendar, Building2, FileCheck2, AlertTriangle, ArrowUpRight } from 'lucide-react';
 import { beritaAcaraService, costControlAdjustmentService } from '../../services/modules/stakeholderV4Service';
 
@@ -16,10 +17,27 @@ export function computeOwnerProfitSummary(revenue, actualExpense, theoreticalCog
 }
 
 export function buildProfitComparisonSeries(summary) {
+  const isOverSpend = summary.exp > summary.rev && summary.rev > 0;
+  const isLoss = summary.netProfit < 0;
   return [
-    { label: 'Omzet (ESB)', nilai: Math.round(summary.rev) },
-    { label: 'Pengeluaran Aktual', nilai: Math.round(summary.exp) },
-    { label: 'Estimasi Laba', nilai: Math.round(summary.netProfit) }
+    {
+      label: 'Omzet (ESB)',
+      nilai: Math.round(summary.rev),
+      fill: CHART_COLORS.revenue,
+      hint: 'Total penjualan dari file ESB Head Bar'
+    },
+    {
+      label: 'Pengeluaran Aktual',
+      nilai: Math.round(summary.exp),
+      fill: isOverSpend ? CHART_COLORS.expenseOver : CHART_COLORS.expenseNormal,
+      hint: `Rasio biaya ${summary.costRatioPct.toFixed(1)}% dari omzet`
+    },
+    {
+      label: isLoss ? 'Estimasi Rugi' : 'Estimasi Laba',
+      nilai: Math.round(summary.netProfit),
+      fill: isLoss ? CHART_COLORS.profitNegative : CHART_COLORS.profitPositive,
+      hint: `Margin bersih ${summary.profitMarginPct.toFixed(1)}%`
+    }
   ];
 }
 
@@ -195,14 +213,25 @@ export default function OwnerExecutiveDashboard({
               Buka Cost Control <ArrowUpRight size={16} />
             </button>
           </div>
-          <div style={{ width: '100%', height: 270 }}>
+          <div className="flex flex-wrap items-center gap-4 mb-4 text-xs font-semibold text-[var(--text-secondary)]">
+            <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full" style={{ background: CHART_COLORS.revenue }} /> Omzet</span>
+            <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full" style={{ background: summary.exp > summary.rev ? CHART_COLORS.expenseOver : CHART_COLORS.expenseNormal }} /> Pengeluaran</span>
+            <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full" style={{ background: summary.netProfit < 0 ? CHART_COLORS.profitNegative : CHART_COLORS.profitPositive }} /> {summary.netProfit < 0 ? 'Rugi' : 'Laba'}</span>
+          </div>
+          <div style={{ width: '100%', height: 285 }}>
             <ResponsiveContainer>
-              <BarChart data={chartData} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                <XAxis dataKey="label" tick={{ fontSize: 13, fill: '#334155', fontWeight: 600 }} />
-                <YAxis tick={{ fontSize: 12, fill: '#64748B' }} tickFormatter={(v) => `${Math.round(v / 1000000)}jt`} />
-                <Tooltip formatter={(val) => formatRpCompact(val)} />
-                <Bar dataKey="nilai" fill="#0F766E" radius={[6, 6, 0, 0]} maxBarSize={72} />
+              <BarChart data={chartData} margin={{ top: 26, right: 16, left: 4, bottom: 8 }} barCategoryGap="28%">
+                <CartesianGrid vertical={false} strokeDasharray="3 3" stroke={CHART_COLORS.grid} />
+                <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fontSize: 13, fill: '#1E293B', fontWeight: 600 }} dy={6} />
+                <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 12, fill: '#64748B' }} tickFormatter={formatAxisShortRp} width={54} />
+                <ReferenceLine y={0} stroke={CHART_COLORS.zeroLine} strokeWidth={1.5} />
+                <Tooltip cursor={{ fill: 'rgba(15, 23, 42, 0.04)' }} content={<ModernChartTooltip />} />
+                <Bar dataKey="nilai" radius={[8, 8, 8, 8]} maxBarSize={68}>
+                  {chartData.map((entry) => (
+                    <Cell key={entry.label} fill={entry.fill} />
+                  ))}
+                  <LabelList dataKey="nilai" position="top" formatter={formatBarLabelRp} style={{ fontSize: 12, fontWeight: 700, fill: '#0F172A' }} />
+                </Bar>
               </BarChart>
             </ResponsiveContainer>
           </div>
