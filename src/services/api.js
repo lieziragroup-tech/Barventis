@@ -348,7 +348,9 @@ function buildUpdatedPoMetaNotes(prevMeta, opts, origSup) {
     receipt_check_note: pickDefined(opts.receipt_check_note, prevMeta.receipt_check_note),
     receipt_waste_summary: pickDefined(opts.receipt_waste_summary, prevMeta.receipt_waste_summary),
     checked_by_name: opts.checked_by_name || prevMeta.checked_by_name,
-    checked_at: opts.checked_at || prevMeta.checked_at
+    checked_at: opts.checked_at || prevMeta.checked_at,
+    last_wa_contacted_at: opts.last_wa_contacted_at || prevMeta.last_wa_contacted_at,
+    last_wa_supplier: opts.last_wa_supplier || prevMeta.last_wa_supplier
   });
 }
 
@@ -388,6 +390,8 @@ function parsePoMeta(inv) {
     receipt_waste_summary: meta.receipt_waste_summary || '',
     checked_by_name: meta.checked_by_name || '',
     checked_at: meta.checked_at || null,
+    last_wa_contacted_at: meta.last_wa_contacted_at || null,
+    last_wa_supplier: meta.last_wa_supplier || '',
     clean_notes: cleanNotes
   };
 }

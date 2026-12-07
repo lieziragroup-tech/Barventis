@@ -10,11 +10,11 @@ import { getUserDivisionScope, getMaterialDivision } from '../../services/locati
 import ComparePriceModal from '../../components/modals/ComparePriceModal';
 import CreatePoSlideOver from '../../components/modals/CreatePoSlideOver';
 import PoReceiptCheckModal from '../../components/procurement/PoReceiptCheckModal';
+import PoPurchasingProcessModal from '../../components/procurement/PoPurchasingProcessModal';
 import {
   resolvePoRowActions,
   PO_STATUS_BADGE_META,
-  buildSupplierWaUrl,
-  findSupportingSuppliersForPo
+  formatShortTimeWib
 } from '../../components/procurement/poWorkflowHelpers';
 import { useAuth } from '../../contexts/AuthContext';
 import { supabase } from '../../lib/supabase';
@@ -786,6 +786,22 @@ export default function Invoicing() {
   };
 
 
+  // v7.6: Catat jejak waktu terakhir WA supplier tanpa mengunci modal edit
+  const handleLogWaContact = async (po, supplierName) => {
+    const nowIso = new Date().toISOString();
+    setReviewPoModal(prev => (prev && prev.id === po.id ? { ...prev, last_wa_contacted_at: nowIso, last_wa_supplier: supplierName } : prev));
+    try {
+      await api.updatePoWorkflowAndSupplier(po.id, {
+        workflow_status: po.workflow_status || 'ON_REVIEW',
+        last_wa_contacted_at: nowIso,
+        last_wa_supplier: supplierName
+      });
+      await reloadInvoices();
+    } catch {
+      // non-blocking WA timestamp log
+    }
+  };
+
   const handleContactSupplierWA = async (inv) => {
     const curWf = String(inv.workflow_status || inv.status || '').toUpperCase();
     if ((isPurchasing || isOwner) && ['REQUESTED', 'DRAFT', 'ON_REVIEW'].includes(curWf)) {
@@ -1380,7 +1396,14 @@ Catatan: ${inv.notes || '-'}`,
                         </td>
                         <td style={{ textAlign: 'right', fontSize: '0.85rem' }}>{inv.items?.length || 0} bahan</td>
                         {canSeePoPrices && <td style={{ textAlign: 'right', fontWeight: 700 }}>{formatIDR(inv.total)}</td>}
-                        <td style={{ textAlign: 'center' }}>{statusBadge(inv.status, wf)}</td>
+                        <td style={{ textAlign: 'center' }}>
+                          <div>{statusBadge(inv.status, wf)}</div>
+                          {inv.last_wa_contacted_at && ['REQUESTED', 'DRAFT', 'ON_REVIEW'].includes(String(wf || '').toUpperCase()) && (
+                            <div style={{ fontSize: '0.67rem', color: '#047857', marginTop: '3px', fontWeight: 600 }}>
+                              Di-WA {formatShortTimeWib(inv.last_wa_contacted_at)}
+                            </div>
+                          )}
+                        </td>
                         <td style={{ textAlign: 'center' }} className="no-print">
                           <div style={{ display: 'inline-flex', gap: '6px', alignItems: 'center', flexWrap: 'nowrap', whiteSpace: 'nowrap', justifyContent: 'center' }}>
                             {/* Detail Modal */}
@@ -1586,28 +1609,29 @@ Catatan: ${inv.notes || '-'}`,
                 </div>
               </div>
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-                {viewInvoice.status !== 'RECEIVED' && viewInvoice.status !== 'GOODS_RECEIVED' && viewInvoice.status !== 'CANCELLED' && (
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    style={{ padding: '6px 12px', fontSize: '0.8rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '6px' }}
-                    onClick={() => {
-                      const targetPo = viewInvoice;
-                      setViewInvoice(null);
-                      openReviewPoModal(targetPo);
-                    }}
-                  >
-                    Proses / Edit PO
-                  </button>
-                )}
-                {(isPurchasing || isOwner) && viewInvoice.status !== 'RECEIVED' && viewInvoice.status !== 'CANCELLED' && (
-                  <button
-                    className="btn btn-secondary"
-                    style={{ padding: '6px 12px', fontSize: '0.8rem', fontWeight: 600, color: '#059669', borderColor: 'rgba(16,185,129,0.4)' }}
-                    onClick={() => handleContactSupplierWA(viewInvoice)}
-                  >
-                    Chat WA
-                  </button>
+                {resolvePoRowActions(viewInvoice, { isPurchasing, isHeadBar, isCentral }).canProcessPo && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ padding: '6px 12px', fontSize: '0.8rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '6px' }}
+                      onClick={() => {
+                        const targetPo = viewInvoice;
+                        setViewInvoice(null);
+                        openReviewPoModal(targetPo);
+                      }}
+                    >
+                      Proses PO
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ padding: '6px 12px', fontSize: '0.8rem', fontWeight: 600, color: '#059669', borderColor: 'rgba(16,185,129,0.4)' }}
+                      onClick={() => handleContactSupplierWA(viewInvoice)}
+                    >
+                      Chat WA
+                    </button>
+                  </>
                 )}
                 <button className="btn btn-secondary" style={{ padding: '6px 12px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '6px' }} onClick={() => handlePrintInvoice(viewInvoice)}>
                   <Download size={14} /> Cetak / PDF
@@ -1640,7 +1664,13 @@ Catatan: ${inv.notes || '-'}`,
 
             {viewInvoice.rejection_reason && (
               <div style={{ fontSize: '0.8rem', marginBottom: '14px', background: 'rgba(239, 68, 68, 0.08)', padding: '10px 14px', borderRadius: 'var(--radius-md)', border: '1px solid rgba(239, 68, 68, 0.3)', color: '#dc2626', fontWeight: 600 }}>
-                Catatan Revisi Owner: &ldquo;{viewInvoice.rejection_reason}&rdquo;
+                Alasan Pembatalan / Penolakan: &ldquo;{viewInvoice.rejection_reason}&rdquo;
+              </div>
+            )}
+
+            {viewInvoice.receipt_waste_summary && (
+              <div style={{ fontSize: '0.8rem', marginBottom: '14px', background: 'rgba(245, 158, 11, 0.08)', padding: '10px 14px', borderRadius: 'var(--radius-md)', border: '1px solid rgba(245, 158, 11, 0.35)', color: '#b45309', fontWeight: 600 }}>
+                Catatan Waste Penerimaan: {viewInvoice.receipt_waste_summary}
               </div>
             )}
 
@@ -2134,274 +2164,29 @@ Catatan: ${inv.notes || '-'}`,
         </div>
       )}
 
-      {/* Purchasing Review, Supplier Comparison & Submit to Owner ACC Modal */}
-      {reviewPoModal && (
-        <div
-          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.65)', backdropFilter: 'blur(5px)', zIndex: 1150, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px' }}
-          onClick={() => !savingReviewPo && setReviewPoModal(null)}
-        >
-          <div
-            className="glass-card modal-card"
-            style={{ width: '820px', maxWidth: '100%', maxHeight: '92vh', display: 'flex', flexDirection: 'column', padding: '24px', overflowY: 'auto' }}
-            onClick={e => e.stopPropagation()}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '1px solid var(--border)', paddingBottom: '14px', marginBottom: '16px' }}>
-              <div>
-                <h3 style={{ fontSize: '1.15rem', fontWeight: 800, margin: 0 }}>
-                  Proses PO: {reviewPoModal.invoice_no}
-                </h3>
-                <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: '4px', marginBottom: 0 }}>
-                  Supplier awal: <strong>{reviewPoModal.original_supplier || reviewPoModal.supplier}</strong> · Divisi: <strong>{reviewPoModal.division || 'BAR'}</strong>
-                </p>
-              </div>
-              <button
-                type="button"
-                style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: '50%', width: '32px', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: 'var(--text-muted)' }}
-                onClick={() => !savingReviewPo && setReviewPoModal(null)}
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '14px', marginBottom: '16px' }}>
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px', gap: '8px' }}>
-                  <label className="form-label" style={{ fontSize: '0.78rem', fontWeight: 700, marginBottom: 0 }}>
-                    Supplier
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setShowQuickAddSupplier((prev) => !prev)}
-                    style={{
-                      fontSize: '0.73rem',
-                      fontWeight: 700,
-                      color: 'var(--accent)',
-                      background: 'rgba(16,185,129,0.1)',
-                      border: '1px solid rgba(16,185,129,0.35)',
-                      borderRadius: '6px',
-                      padding: '2px 8px',
-                      cursor: 'pointer'
-                    }}
-                  >
-                    {showQuickAddSupplier ? 'Tutup' : '+ Supplier Baru'}
-                  </button>
-                </div>
-
-                {showQuickAddSupplier ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '10px', borderRadius: '8px', background: 'var(--bg-secondary)', border: '1px solid var(--accent)' }}>
-                    <input
-                      type="text"
-                      className="form-control"
-                      style={{ fontSize: '0.8rem', padding: '6px 10px' }}
-                      placeholder="Nama supplier baru *"
-                      value={quickSupForm.name}
-                      onChange={(e) => setQuickSupForm((p) => ({ ...p, name: e.target.value }))}
-                    />
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '6px' }}>
-                      <input
-                        type="text"
-                        className="form-control"
-                        style={{ fontSize: '0.78rem', padding: '6px 10px' }}
-                        placeholder="No. WA / HP"
-                        value={quickSupForm.phone}
-                        onChange={(e) => setQuickSupForm((p) => ({ ...p, phone: e.target.value }))}
-                      />
-                      <input
-                        type="text"
-                        className="form-control"
-                        style={{ fontSize: '0.78rem', padding: '6px 10px' }}
-                        placeholder="Nama kontak"
-                        value={quickSupForm.contact_person}
-                        onChange={(e) => setQuickSupForm((p) => ({ ...p, contact_person: e.target.value }))}
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      style={{ padding: '6px 12px', fontSize: '0.78rem', fontWeight: 700 }}
-                      onClick={handleQuickCreateSupplierInReview}
-                      disabled={savingQuickSup}
-                    >
-                      {savingQuickSup ? 'Menyimpan...' : 'Simpan & Pakai Supplier'}
-                    </button>
-                  </div>
-                ) : (
-                  <select
-                    className="form-control"
-                    value={reviewPoModal.supplier}
-                    onChange={e => setReviewPoModal(prev => ({ ...prev, supplier: e.target.value }))}
-                  >
-                    {suppliersList.map(s => (
-                      <option key={s.id || s.name} value={s.name}>{s.name}</option>
-                    ))}
-                    {!suppliersList.some(s => s.name === reviewPoModal.supplier) && (
-                      <option value={reviewPoModal.supplier}>{reviewPoModal.supplier}</option>
-                    )}
-                  </select>
-                )}
-              </div>
-              <div>
-                <label className="form-label" style={{ fontSize: '0.78rem', fontWeight: 700 }}>
-                  Alasan ganti supplier (jika diganti)
-                </label>
-                <input
-                  type="text"
-                  className="form-control"
-                  placeholder="Mis. lebih murah atau stok lama kosong"
-                  value={reviewPoModal.supplier_change_note || ''}
-                  onChange={e => setReviewPoModal(prev => ({ ...prev, supplier_change_note: e.target.value }))}
-                />
-              </div>
-            </div>
-
-            {(reviewPoModal.supplier || '').trim().toLowerCase() !== (reviewPoModal.original_supplier || '').trim().toLowerCase() && (
-              <div style={{ padding: '10px 14px', borderRadius: '8px', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.35)', fontSize: '0.78rem', color: '#d97706', marginBottom: '14px', fontWeight: 600 }}>
-                Perhatian: Supplier diubah dari permintaan awal cabang ({reviewPoModal.original_supplier}) menjadi ({reviewPoModal.supplier}). Catatan pergantian di atas akan ditampilkan kepada pembuat PO cabang dan kepada Owner saat ACC.
-              </div>
-            )}
-
-            {(() => {
-              const supTargets = findSupportingSuppliersForPo(reviewPoModal, suppliersList, stock);
-              if (supTargets.length === 0) return null;
-              return (
-                <div style={{ padding: '12px 14px', borderRadius: '10px', background: 'rgba(16, 185, 129, 0.06)', border: '1px solid rgba(16, 185, 129, 0.25)', marginBottom: '14px' }}>
-                  <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#065f46', marginBottom: '8px' }}>
-                    Komunikasi Supplier via WhatsApp (Supplier yang mendukung item PO ini):
-                  </div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                    {supTargets.map(sup => (
-                      <a
-                        key={sup.name}
-                        href={buildSupplierWaUrl(sup.name, sup.phone, reviewPoModal, tenantName || 'Tim Purchasing')}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="btn btn-secondary"
-                        style={{
-                          padding: '5px 10px',
-                          fontSize: '0.75rem',
-                          fontWeight: 700,
-                          color: '#047857',
-                          borderColor: sup.isCurrent ? '#10b981' : 'var(--border)',
-                          background: sup.isCurrent ? '#ecfdf5' : 'var(--bg-primary)',
-                          textDecoration: 'none'
-                        }}
-                      >
-                        Chat WA: {sup.name}{sup.phone ? ` (${sup.phone})` : ''}
-                      </a>
-                    ))}
-                  </div>
-                </div>
-              );
-            })()}
-
-            <div className="table-container" style={{ marginBottom: '16px', maxHeight: '320px', overflowY: 'auto' }}>
-              <table className="custom-table" style={{ fontSize: '0.82rem' }}>
-                <thead>
-                  <tr>
-                    <th>Bahan Baku</th>
-                    <th style={{ width: '130px', textAlign: 'center' }}>Qty</th>
-                    <th style={{ width: '165px', textAlign: 'right' }}>Harga Beli / Unit (Rp)</th>
-                    <th style={{ width: '130px', textAlign: 'right' }}>Subtotal</th>
-                    <th style={{ width: '140px', textAlign: 'center' }}>Bandingkan</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(reviewPoModal.items || []).map((it, idx) => {
-                    const matObj = (stock || []).find(s => String(s.id) === String(it.material_id) || (s.name || '').toLowerCase() === (it.item_name || '').toLowerCase());
-                    return (
-                      <tr key={idx}>
-                        <td style={{ fontWeight: 600 }}>{it.item_name}</td>
-                        <td>
-                          <input
-                            type="number"
-                            step="any"
-                            min="0.01"
-                            className="form-control tabular-nums"
-                            style={{ width: '100%', minWidth: '96px', padding: '7px 12px', fontSize: '0.88rem', fontWeight: 700, textAlign: 'center' }}
-                            value={it.qty}
-                            onChange={e => {
-                              const nextQty = parseFloat(e.target.value) || 0;
-                              setReviewPoModal(prev => {
-                                const nextItems = [...prev.items];
-                                nextItems[idx] = { ...nextItems[idx], qty: nextQty };
-                                return { ...prev, items: nextItems };
-                              });
-                            }}
-                          />
-                        </td>
-                        <td>
-                          <input
-                            type="number"
-                            step="any"
-                            min="0"
-                            className="form-control text-right font-mono"
-                            style={{ padding: '4px 8px', fontSize: '0.8rem' }}
-                            value={it.unit_price}
-                            onChange={e => {
-                              const nextPrice = parseFloat(e.target.value) || 0;
-                              setReviewPoModal(prev => {
-                                const nextItems = [...prev.items];
-                                nextItems[idx] = { ...nextItems[idx], unit_price: nextPrice };
-                                return { ...prev, items: nextItems };
-                              });
-                            }}
-                          />
-                        </td>
-                        <td style={{ textAlign: 'right', fontWeight: 700, fontFamily: 'monospace' }}>
-                          {formatIDR((parseFloat(it.qty) || 0) * (parseFloat(it.unit_price) || 0))}
-                        </td>
-                        <td style={{ textAlign: 'center' }}>
-                          <button
-                            type="button"
-                            className="btn btn-secondary"
-                            style={{ padding: '4px 8px', fontSize: '0.72rem', fontWeight: 700, color: 'var(--accent)' }}
-                            onClick={() => setCompareItemForPo({
-                              idx,
-                              material: matObj || { id: it.material_id, name: it.item_name, unit: it.unit || 'pck', price: it.unit_price, supplier: reviewPoModal.supplier }
-                            })}
-                          >
-                            Bandingkan
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--border)', paddingTop: '14px', flexWrap: 'wrap', gap: '12px' }}>
-              <div style={{ fontSize: '1.05rem', fontWeight: 800 }}>
-                Total Estimasi PO: <span style={{ color: 'var(--accent)' }}>
-                  {formatIDR((reviewPoModal.items || []).reduce((a, i) => a + ((parseFloat(i.qty) || 0) * (parseFloat(i.unit_price) || 0)), 0))}
-                </span>
-              </div>
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <button type="button" className="btn btn-secondary" onClick={() => setReviewPoModal(null)} disabled={savingReviewPo}>
-                  Batal
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={(e) => handleSavePurchasingReview(e, false)}
-                  disabled={savingReviewPo}
-                >
-                  Simpan Draft
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  style={{ fontWeight: 700 }}
-                  onClick={(e) => handleSavePurchasingReview(e, true)}
-                  disabled={savingReviewPo}
-                >
-                  {savingReviewPo ? 'Memproses...' : 'Proses PO (In Order)'}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* v7.6 Human-Centered Purchasing Process Modal (Hybrid WA + Live Stock + Price Variance) */}
+      <PoPurchasingProcessModal
+        reviewPoModal={reviewPoModal}
+        setReviewPoModal={setReviewPoModal}
+        suppliersList={suppliersList}
+        stock={stock}
+        tenantName={tenantName || 'Tim Purchasing'}
+        savingReviewPo={savingReviewPo}
+        showQuickAddSupplier={showQuickAddSupplier}
+        setShowQuickAddSupplier={setShowQuickAddSupplier}
+        quickSupForm={quickSupForm}
+        setQuickSupForm={setQuickSupForm}
+        savingQuickSup={savingQuickSup}
+        onQuickCreateSupplier={handleQuickCreateSupplierInReview}
+        onSaveReview={handleSavePurchasingReview}
+        onOpenCompare={(idx, material) => setCompareItemForPo({ idx, material })}
+        onLogWaContact={handleLogWaContact}
+        onRequestCancelPo={(po) => {
+          setReviewPoModal(null);
+          handleCancelPO(po);
+        }}
+        onClose={() => setReviewPoModal(null)}
+      />
 
       {/* Multi-Supplier Comparison Modal inside PO Review */}
       {compareItemForPo && (

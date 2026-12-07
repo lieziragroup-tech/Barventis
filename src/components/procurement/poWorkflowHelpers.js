@@ -51,7 +51,7 @@ function isAreaReceiverRole(loc, roles) {
   return Boolean(roles.isHeadBar);
 }
 
-// McCabe-safe strict PO stage-action resolver (V(G) <= 9)
+// McCabe-safe strict PO stage-action resolver (V(G) <= 10)
 export function resolvePoRowActions(inv, roles = {}) {
   const wf = pickPoWorkflowCode(inv);
   const isPurch = Boolean(roles.isPurchasing);
@@ -71,7 +71,7 @@ export function resolvePoRowActions(inv, roles = {}) {
     canOpenCheckModal: isReceiver && isOnChecked,
     canAcceptOrReject: isReceiver && isOnChecked,
     canFinalizePo: false,
-    canCancel: isPurch && !isOnChecked
+    canCancel: isPurch && PROCESSABLE_WF_SET.has(wf)
   };
 }
 
@@ -81,7 +81,11 @@ export function normalizeWaPhone(rawPhone) {
   return digits.startsWith('0') ? `62${digits.slice(1)}` : digits;
 }
 
-function formatPoItemLine(it, i) {
+function formatInquiryItemLine(it, i) {
+  return `${i + 1}. ${it.item_name} - ${it.qty} ${it.unit || 'pck'}`;
+}
+
+function formatOrderItemLine(it, i) {
   const price = Number(it.unit_price || 0).toLocaleString('id-ID');
   return `${i + 1}. ${it.item_name} - ${it.qty} ${it.unit || 'pck'} (@ Rp ${price})`;
 }
@@ -91,40 +95,92 @@ function computePoTotal(items, fallbackTotal) {
   return sum > 0 ? sum : Number(fallbackTotal || 0);
 }
 
-export function buildSupplierWaUrl(supplierName, phone, po = {}, companyName = 'Tim Purchasing') {
+export function buildSupplierWaUrl(supplierName, phone, po = {}, companyName = 'Tim Purchasing', mode = 'INQUIRY') {
   const waPhone = normalizeWaPhone(phone);
   const items = Array.isArray(po.items) ? po.items : [];
-  const lines = items.map(formatPoItemLine).join('\n');
+  const isOrder = mode === 'CONFIRM_ORDER';
+  const lines = items.map(isOrder ? formatOrderItemLine : formatInquiryItemLine).join('\n');
   const totalStr = computePoTotal(items, po.total).toLocaleString('id-ID');
-  const msg = `Halo *${supplierName}*,\nKami dari Purchasing *${companyName}* ingin menanyakan ketersediaan dan konfirmasi harga untuk Purchase Order:\n\n*No. PO:* ${po.invoice_no || '-'}\n*Area Kirim:* ${po.location || 'RESTO'}\n\n*Daftar Item:*\n${lines}\n\n*Estimasi Total:* Rp ${totalStr}\n\nMohon info ketersediaan stok, harga terbaru, dan jadwal pengiriman. Terima kasih.`;
+  const msg = isOrder
+    ? `Halo *${supplierName}*,\nKami dari Purchasing *${companyName}* mengonfirmasi pemesanan Purchase Order:\n\n*No. PO:* ${po.invoice_no || '-'}\n*Area Kirim:* ${po.location || 'RESTO'}\n\n*Rincian Deal:*\n${lines}\n\n*Total Nilai PO:* Rp ${totalStr}\n\nMohon diproses sesuai kesepakatan dan sertakan Nota/Surat Jalan saat pengiriman. Terima kasih.`
+    : `Halo *${supplierName}*,\nKami dari Purchasing *${companyName}* ingin menanyakan ketersediaan stok dan harga terbaru untuk kebutuhan berikut:\n\n*Ref. PO:* ${po.invoice_no || '-'}\n*Area Kirim:* ${po.location || 'RESTO'}\n\n*Daftar Bahan:*\n${lines}\n\nMohon info stok ready, harga per satuan terbaru, serta estimasi kirimnya. Terima kasih.`;
   const base = waPhone ? `https://wa.me/${waPhone}` : 'https://wa.me/';
   return `${base}?text=${encodeURIComponent(msg)}`;
 }
 
-function findMaterialForPoItem(it, stock) {
-  const targetId = String(it.material_id ?? '');
-  const targetName = String(it.item_name ?? '').toLowerCase();
-  return stock.find(s => String(s.id) === targetId || String(s.name ?? '').toLowerCase() === targetName);
+export function findMaterialForPoItem(it, stock = []) {
+  const targetId = String(it?.material_id ?? '');
+  const targetName = String(it?.item_name ?? '').toLowerCase().trim();
+  return stock.find(s => String(s.id) === targetId || String(s.name ?? '').toLowerCase().trim() === targetName) || null;
 }
 
-function buildSupplierContactEntry(name, currentSupLower, suppliersList) {
+function estimateSupplierRefTotal(supName, items, stock) {
+  const low = supName.toLowerCase();
+  let sum = 0;
+  let matchedCount = 0;
+  for (const it of items) {
+    const mat = findMaterialForPoItem(it, stock);
+    const matSup = String(mat?.supplier ?? '').toLowerCase().trim();
+    const refPrice = matSup === low ? Number(mat?.new_price || mat?.price || it.unit_price || 0) : Number(it.unit_price || 0);
+    if (matSup === low) matchedCount += 1;
+    sum += Number(it.qty || 0) * refPrice;
+  }
+  return { refTotal: sum, matchedCount };
+}
+
+function buildSupplierContactEntry(name, currentSupLower, suppliersList, items, stock) {
   const low = name.toLowerCase();
   const match = suppliersList.find(s => String(s.name ?? '').toLowerCase().trim() === low);
+  const { refTotal, matchedCount } = estimateSupplierRefTotal(name, items, stock);
   return {
     name,
     phone: match ? (match.phone || match.contact || '') : '',
-    isCurrent: currentSupLower === low
+    isCurrent: currentSupLower === low,
+    refTotal,
+    matchedCount,
+    isCheapest: false
   };
+}
+
+function markCheapestSupplier(entries) {
+  if (entries.length <= 1) return entries;
+  const positiveTotals = entries.map(e => e.refTotal).filter(v => v > 0);
+  if (positiveTotals.length === 0) return entries;
+  const minVal = Math.min(...positiveTotals);
+  return entries.map(e => ({ ...e, isCheapest: e.refTotal === minVal }));
 }
 
 export function findSupportingSuppliersForPo(reviewPo, suppliersList = [], stock = []) {
   const names = new Set();
   const currentSup = String(reviewPo?.supplier ?? '').trim();
   if (currentSup) names.add(currentSup);
-  for (const it of (reviewPo?.items ?? [])) {
+  const items = Array.isArray(reviewPo?.items) ? reviewPo.items : [];
+  for (const it of items) {
     const mat = findMaterialForPoItem(it, stock);
     if (mat && mat.supplier) names.add(String(mat.supplier).trim());
   }
   const currentLow = currentSup.toLowerCase();
-  return [...names].filter(Boolean).map(n => buildSupplierContactEntry(n, currentLow, suppliersList));
+  const raw = [...names].filter(Boolean).map(n => buildSupplierContactEntry(n, currentLow, suppliersList, items, stock));
+  return markCheapestSupplier(raw).sort((a, b) => Number(b.isCurrent) - Number(a.isCurrent) || a.refTotal - b.refTotal);
+}
+
+export function evaluateDealPriceVariance(dealPrice, refPrice) {
+  const deal = Number(dealPrice || 0);
+  const ref = Number(refPrice || 0);
+  if (ref <= 0 || deal <= 0) return { pct: 0, severity: 'NONE', label: '' };
+  const pct = Math.round(((deal - ref) / ref) * 100);
+  if (pct >= 10) return { pct, severity: 'HIGH', label: `Naik +${pct}% dari Rp ${ref.toLocaleString('id-ID')}` };
+  if (pct <= -5) return { pct, severity: 'SAVING', label: `Hemat ${Math.abs(pct)}% dari Rp ${ref.toLocaleString('id-ID')}` };
+  return { pct, severity: 'NORMAL', label: '' };
+}
+
+export function formatShortTimeWib(isoStr) {
+  if (!isoStr) return '';
+  try {
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return '';
+  }
 }
