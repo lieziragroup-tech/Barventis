@@ -415,7 +415,8 @@ export default function CostControl() {
       </div>
 
       <div data-tour="cost-dual-comparison">
-        <CostControlDualComparison branchId={activeBranch?.id}
+        <CostControlDualComparison
+        canEdit={canWriteNotes} branchId={activeBranch?.id}
           period={period}
           openingStock={openingStock}
           totalPembelian={totalPembelian}

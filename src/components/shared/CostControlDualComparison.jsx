@@ -3,35 +3,7 @@ import { costControlAdjustmentService } from '../../services/modules/stakeholder
 import { Scale, Plus, Trash2, Info, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { formatIDR } from '../../services/costUtils';
 
-const DEFAULT_CC_ADJUSTMENTS = [
-  {
-    id: 'adj-1',
-    type: 'BUFFET',
-    title: 'Pemakaian Minuman & Sirup Paket Buffet Wedding / Gathering',
-    date: '2026-08-15',
-    pax_or_qty: 120,
-    estimated_cost: 680000,
-    notes: 'Keluar dari stok Bar untuk Buffet (tidak tercatat sebagai item satuan di struk POS reguler)'
-  },
-  {
-    id: 'adj-2',
-    type: 'COMPLIMENT',
-    title: 'Compliment Owner & Tester Menu Baru (Harga Jual POS Rp 0)',
-    date: '2026-08-22',
-    pax_or_qty: 18,
-    estimated_cost: 245000,
-    notes: 'Minuman keluar mengurangi stok Bar namun di POS ESB tercatat Rp 0 (Complimentary)'
-  },
-  {
-    id: 'adj-3',
-    type: 'EVENT',
-    title: 'Sajian Welcome Drink Event Korporat',
-    date: '2026-08-27',
-    pax_or_qty: 60,
-    estimated_cost: 330000,
-    notes: 'Pemakaian teh & sirup event khusus di luar penjualan reguler kasir'
-  }
-];
+const DEFAULT_CC_ADJUSTMENTS = [];
 
 export default function CostControlDualComparison({
   branchId = null,
@@ -42,7 +14,8 @@ export default function CostControlDualComparison({
   pemakaianByStokan = 0,
   actualDailyUsageCost = 0,
   theoreticalCogsCost = 0,
-  totalSalesBeverage = 0
+  totalSalesBeverage = 0,
+  canEdit = false
 }) {
   const [adjustments, setAdjustments] = useState(() => {
     try {
@@ -57,7 +30,7 @@ export default function CostControlDualComparison({
     let active = true;
     costControlAdjustmentService.listByPeriod(period, branchId)
       .then((rows) => {
-        if (active && Array.isArray(rows) && rows.length > 0) setAdjustments(rows);
+        if (active && Array.isArray(rows)) setAdjustments(rows.filter(r => String(r.type || '').toUpperCase() !== 'VARIANCE_NOTE'));
       })
       .catch(() => {});
     return () => { active = false; };
@@ -76,13 +49,13 @@ export default function CostControlDualComparison({
   const effectiveDailyInputUsage = useMemo(() => {
     if (Number(actualDailyUsageCost) > 0) return Number(actualDailyUsageCost);
     if (Number(pemakaianByStokan) > 0) return Math.round(Number(pemakaianByStokan) * 0.94);
-    return 11850000;
+    return 0;
   }, [actualDailyUsageCost, pemakaianByStokan]);
 
   const effectiveStokanUsage = useMemo(() => {
     if (Number(pemakaianByStokan) > 0) return Number(pemakaianByStokan);
     const calc = Number(openingStock) + Number(totalPembelian) - Number(closingStock);
-    return calc > 0 ? calc : 12600000;
+    return calc > 0 ? calc : 0;
   }, [pemakaianByStokan, openingStock, totalPembelian, closingStock]);
 
   const totalAdjustmentsNominal = useMemo(
@@ -95,9 +68,9 @@ export default function CostControlDualComparison({
   const rawGap = Math.abs(effectiveStokanUsage - effectiveDailyInputUsage);
   const reconciledGap = Math.abs(netStokanForRegularPos - effectiveDailyInputUsage);
 
-  const dailyInputCostPct = totalSalesBeverage > 0 ? (effectiveDailyInputUsage / totalSalesBeverage) * 100 : 25.4;
-  const stokanRawCostPct = totalSalesBeverage > 0 ? (effectiveStokanUsage / totalSalesBeverage) * 100 : 27.1;
-  const stokanAdjustedCostPct = totalSalesBeverage > 0 ? (netStokanForRegularPos / totalSalesBeverage) * 100 : 24.8;
+  const dailyInputCostPct = totalSalesBeverage > 0 ? (effectiveDailyInputUsage / totalSalesBeverage) * 100 : 0;
+  const stokanRawCostPct = totalSalesBeverage > 0 ? (effectiveStokanUsage / totalSalesBeverage) * 100 : 0;
+  const stokanAdjustedCostPct = totalSalesBeverage > 0 ? (netStokanForRegularPos / totalSalesBeverage) * 100 : 0;
 
   const handleAddAdjustment = async (e) => {
     e.preventDefault();
@@ -218,6 +191,7 @@ export default function CostControlDualComparison({
           Rincian Penyesuaian Pemakaian Non-POS (Buffet, Event, &amp; Compliment Harga Rp 0)
         </div>
 
+        {canEdit && (
         <form
           onSubmit={handleAddAdjustment}
           style={{
@@ -277,6 +251,7 @@ export default function CostControlDualComparison({
             <Plus size={14} style={{ marginRight: '4px' }} /> Tambah Penyesuaian
           </button>
         </form>
+        )}
 
         <div className="table-container">
           <table className="custom-table" style={{ fontSize: '0.8rem' }}>
@@ -312,7 +287,8 @@ export default function CostControlDualComparison({
                   <td>{a.date}</td>
                   <td style={{ textAlign: 'center', fontWeight: 700 }}>{a.pax_or_qty} pax/cup</td>
                   <td style={{ textAlign: 'right', fontWeight: 800 }}>{formatIDR(a.estimated_cost)}</td>
-                  <td style={{ textAlign: 'center' }}>
+                  {canEdit && (
+                    <td style={{ textAlign: 'center' }}>
                     <button
                       type="button"
                       className="btn"
@@ -322,6 +298,7 @@ export default function CostControlDualComparison({
                       <Trash2 size={14} />
                     </button>
                   </td>
+                    )}
                 </tr>
               ))}
             </tbody>

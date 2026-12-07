@@ -50,7 +50,7 @@ export default function BeritaAcaraMonthly() {
   const [wasteItems, setWasteItems] = useState([]);
   const [breakageItems, setBreakageItems] = useState([]);
   const [disposalPhotos, setDisposalPhotos] = useState([]);
-  const [status, setStatus] = useState('APPROVED');
+  const [status, setStatus] = useState('DRAFT');
   const [savedDocId, setSavedDocId] = useState(null);
 
   // Mode Cetak: 'COMPACT_1PAGE' (tanpa foto agar hemat kertas 1 lembar) vs 'FULL_WITH_PHOTOS' (dengan foto kecil)
@@ -242,7 +242,7 @@ export default function BeritaAcaraMonthly() {
         setClosingStatement(doc.closing_statement || 'Demikian Berita Acara ini dibuat menurut keadaan yang sebenarnya untuk di pergunakan sebagaimana mestinya.');
         setSignCity(doc.sign_city || '');
         setDisposalPhotos(Array.isArray(doc.disposal_photo_urls) ? doc.disposal_photo_urls : []);
-        setStatus(doc.status || 'APPROVED');
+        setStatus(doc.status || 'SUBMITTED');
         setSavedDocId(doc.id || null);
       }
 
@@ -475,6 +475,63 @@ export default function BeritaAcaraMonthly() {
     window.print();
   };
 
+  // Barventis v7.2: Owner tidak bisa membuat BA baru — hanya melihat BA dari Head Bar + 3 aksi (Setujui, Edit, Tolak)
+  const isOwnerExecutive = isOwnerReadOnlyMode(resolveDashboardRole(activeUser));
+  if (isOwnerExecutive) {
+    return (
+      <OwnerBeritaAcaraView
+        periodMonth={periodMonth}
+        setPeriodMonth={setPeriodMonth}
+        hasSubmittedDoc={Boolean(savedDocId)}
+        status={status}
+        submitterName={submitterName}
+        locationDivision={locationDivision}
+        wasteItems={wasteItems}
+        breakageItems={breakageItems}
+        dispositionStatement={dispositionStatement}
+        saving={savingDoc}
+        onPrint={() => window.print()}
+        onApprove={async (note) => {
+          if (!savedDocId) return;
+          setSavingDoc(true);
+          try {
+            await beritaAcaraService.confirmByOwner(savedDocId, 'APPROVED', note);
+            setStatus('APPROVED');
+          } finally { setSavingDoc(false); }
+        }}
+        onEditApprove={async ({ wasteItems: nextWaste, breakageItems: nextBreakage, ownerNote }) => {
+          if (!savedDocId) return;
+          setSavingDoc(true);
+          try {
+            const totW = (nextWaste || []).reduce((s, r) => s + (Number(r.total_harga) || 0), 0);
+            const totB = (nextBreakage || []).reduce((s, r) => s + (Number(r.total_harga) || 0), 0);
+            await beritaAcaraService.saveDocument({
+              periodMonth, documentDate, locationDivision, submitterName, submitterNip, submitterTitle,
+              introStatement, approverName: activeUser?.name || approverName, approverTitle,
+              dispositionStatement: ownerNote || dispositionStatement, closingStatement, signCity,
+              wasteItems: nextWaste, breakageItems: nextBreakage,
+              totalWasteAmount: totW, totalBreakageAmount: totB,
+              disposalPhotos, status: 'APPROVED'
+            }, activeBranch?.id || null);
+            await beritaAcaraService.confirmByOwner(savedDocId, 'APPROVED', ownerNote);
+            setWasteItems(nextWaste);
+            setBreakageItems(nextBreakage);
+            setDispositionStatement(ownerNote || dispositionStatement);
+            setStatus('APPROVED');
+          } finally { setSavingDoc(false); }
+        }}
+        onReject={async (note) => {
+          if (!savedDocId) return;
+          setSavingDoc(true);
+          try {
+            await beritaAcaraService.confirmByOwner(savedDocId, 'REJECTED', note);
+            setStatus('REJECTED');
+          } finally { setSavingDoc(false); }
+        }}
+      />
+    );
+  }
+
   return (
     <div className="fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
       {/* Print-specific CSS for 1-Page Paper Saving Mode */}
@@ -517,7 +574,7 @@ export default function BeritaAcaraMonthly() {
               color: status === 'APPROVED' ? 'var(--success)' : 'var(--warning)',
               border: '1px solid currentColor'
             }}>
-              {status === 'APPROVED' ? 'DISETUJUI OWNER' : 'MENUNGGU ACC OWNER'}
+              {status === 'APPROVED' ? 'Disetujui' : status === 'REJECTED' ? 'Ditolak' : 'Draft'}
             </span>
           </div>
           <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', margin: 0 }}>
@@ -648,7 +705,7 @@ export default function BeritaAcaraMonthly() {
                   {pdfBrand.validationLabel || currentTenant?.company_name || 'Dokumen Resmi Perusahaan'}
                 </div>
                 <div style={{ fontSize: '0.72rem', color: '#0d9488', fontWeight: 600 }}>
-                  Dokumen Resmi Tervalidasi
+                  
                 </div>
               </div>
             </div>
@@ -1099,63 +1156,7 @@ export default function BeritaAcaraMonthly() {
             <tbody>
               {sixMonthBreakageHistory.map((st, i) => {
                 const isRepeated = !st.is_external && st.total_qty >= 2;
-                const isOwnerExecutive = isOwnerReadOnlyMode(resolveDashboardRole(activeUser));
-  if (isOwnerExecutive) {
-    return (
-      <OwnerBeritaAcaraView
-        periodMonth={periodMonth}
-        setPeriodMonth={setPeriodMonth}
-        hasSubmittedDoc={Boolean(savedDocId)}
-        status={status}
-        submitterName={submitterName}
-        locationDivision={locationDivision}
-        wasteItems={wasteItems}
-        breakageItems={breakageItems}
-        dispositionStatement={dispositionStatement}
-        saving={savingDoc}
-        onPrint={() => window.print()}
-        onApprove={async (note) => {
-          if (!savedDocId) return;
-          setSavingDoc(true);
-          try {
-            await beritaAcaraService.confirmByOwner(savedDocId, 'APPROVED', note);
-            setStatus('APPROVED');
-          } finally { setSavingDoc(false); }
-        }}
-        onEditApprove={async ({ wasteItems: nextWaste, breakageItems: nextBreakage, ownerNote }) => {
-          if (!savedDocId) return;
-          setSavingDoc(true);
-          try {
-            const totW = (nextWaste || []).reduce((s, r) => s + (Number(r.total_harga) || 0), 0);
-            const totB = (nextBreakage || []).reduce((s, r) => s + (Number(r.total_harga) || 0), 0);
-            await beritaAcaraService.saveDocument({
-              periodMonth, documentDate, locationDivision, submitterName, submitterNip, submitterTitle,
-              introStatement, approverName: activeUser?.name || approverName, approverTitle,
-              dispositionStatement: ownerNote || dispositionStatement, closingStatement, signCity,
-              wasteItems: nextWaste, breakageItems: nextBreakage,
-              totalWasteAmount: totW, totalBreakageAmount: totB,
-              disposalPhotos, status: 'APPROVED'
-            }, activeBranch?.id || null);
-            await beritaAcaraService.confirmByOwner(savedDocId, 'APPROVED', ownerNote);
-            setWasteItems(nextWaste);
-            setBreakageItems(nextBreakage);
-            setDispositionStatement(ownerNote || dispositionStatement);
-            setStatus('APPROVED');
-          } finally { setSavingDoc(false); }
-        }}
-        onReject={async (note) => {
-          if (!savedDocId) return;
-          setSavingDoc(true);
-          try {
-            await beritaAcaraService.confirmByOwner(savedDocId, 'REJECTED', note);
-            setStatus('REJECTED');
-          } finally { setSavingDoc(false); }
-        }}
-      />
-    );
-  }
-
-  return (
+                return (
                   <tr key={i}>
                     <td style={{ fontWeight: 700 }}>{st.nama_karyawan}</td>
                     <td>
