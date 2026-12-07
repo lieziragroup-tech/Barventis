@@ -92,7 +92,7 @@ const parseFullPack = resolvePackInfo;
 function StockLedgerInner({ readOnly = false }) {
   const { profile } = useAuth();
   const { currentTenant, stock, loadingData, handleAdjustStock, handleUpdateItem, handleAddItem, handleDeleteItem, refreshData, activeBranchId, activeBranch, branches, canSwitchBranch, switchBranch } = useData();
-  const isReadOnlyStock = Boolean(readOnly || String(profile?.role || '').trim().toLowerCase() === 'purchasing');
+  
   const onAdjustStock = handleAdjustStock;
   const onUpdateItem = handleUpdateItem;
   const onAddItem = handleAddItem;
@@ -108,8 +108,16 @@ function StockLedgerInner({ readOnly = false }) {
     return locationService.subscribe(updateLocs);
   }, [currentTenant]);
 
-  const [activeLoc, setActiveLoc] = useState('RESTO');
+  const [searchParamsInit] = useSearchParams();
+  const [activeLoc, setActiveLoc] = useState(() => (String(searchParamsInit.get('loc') || '').toUpperCase() === 'CENTRAL' ? 'CENTRAL' : 'RESTO'));
+  useEffect(() => {
+    const qLoc = String(searchParamsInit.get('loc') || '').toUpperCase();
+    if (qLoc === 'CENTRAL') setActiveLoc('CENTRAL');
+  }, [searchParamsInit]);
   const safeActiveLoc = activeLoc === 'CENTRAL' ? 'CENTRAL' : 'RESTO';
+  const roleLow = String(profile?.role || '').trim().toLowerCase();
+  const canEditCentral = roleLow.includes('owner') || roleLow === 'superadmin' || roleLow === 'super admin' || roleLow === 'central';
+  const isReadOnlyStock = Boolean(readOnly || roleLow === 'purchasing' || (safeActiveLoc === 'CENTRAL' && !canEditCentral));
   const locationDropdownValue = safeActiveLoc === 'CENTRAL'
     ? 'CENTRAL'
     : (canSwitchBranch && activeBranchId ? `BRANCH:${activeBranchId}` : 'RESTO');
@@ -503,7 +511,7 @@ function StockLedgerInner({ readOnly = false }) {
           'MINIMUM STOK': minLevel,
           'STATUS STOK': statusLabel,
           'HARGA SATUAN (RP)': price,
-          'TOTAL NILAI STOK (RP)': totalVal
+          'TOTAL HARGA MATERIAL (RP)': totalVal
         };
       });
 
@@ -532,8 +540,9 @@ function StockLedgerInner({ readOnly = false }) {
         { key: 'supplier', label: 'Supplier' },
         { key: 'resto', label: 'Resto' },
         { key: 'central', label: 'Central' },
-        { key: 'total', label: 'Total' },
+        { key: 'total', label: 'Total Stok' },
         { key: 'price', label: 'Harga Satuan' },
+        { key: 'total_value', label: 'Total Harga Material' },
         { key: 'status', label: 'Status' }
       ];
       let rowNum = 1;
@@ -546,6 +555,8 @@ function StockLedgerInner({ readOnly = false }) {
         if (total === 0) statusText = 'Habis';
         else if (total < minLevel) statusText = 'Menipis';
 
+        const unitPrice = Number(item.new_price) > 0 ? Number(item.new_price) : Number(item.price || 0);
+        const totalMaterialVal = Math.round(total * unitPrice);
         return {
           no: rowNum++,
           name: item.name,
@@ -554,12 +565,13 @@ function StockLedgerInner({ readOnly = false }) {
           resto: `${rQty} ${item.unit || ''}`,
           central: `${cQty} ${item.unit || ''}`,
           total: `${total} ${item.unit || ''}`,
-          price: `Rp ${(Number(item.new_price) > 0 ? Number(item.new_price) : Number(item.price || 0)).toLocaleString('id-ID')}`,
+          price: `Rp ${unitPrice.toLocaleString('id-ID')}`,
+          total_value: `Rp ${totalMaterialVal.toLocaleString('id-ID')}`,
           status: statusText
         };
       });
 
-      const locText = activeLoc === 'ALL' ? 'Semua Gudang' : activeLoc;
+      const locText = safeActiveLoc === 'CENTRAL' ? 'Central' : (activeBranch?.name || 'Resto');
       const catText = catFilter === 'ALL' ? 'Semua Kategori' : catFilter;
       const queryText = search ? ` | Pencarian: "${search}"` : '';
 

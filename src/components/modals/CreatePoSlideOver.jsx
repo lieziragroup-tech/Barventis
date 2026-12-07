@@ -4,6 +4,8 @@ import useDebounce from '../../hooks/useDebounce';
 import { api } from '../../services/api';
 import { formatIDR } from '../../services/costUtils';
 import { computeLeadTimeMeta } from './ComparePriceModal';
+import CentralPriorityBanner from '../procurement/CentralPriorityBanner';
+import { buildPendingCentralMap, analyzePoItemsAgainstCentral } from '../procurement/centralStockPriorityHelper';
 
 const COMPARE_STORAGE_KEY = 'barventis_supplier_price_comparisons_v17';
 
@@ -66,6 +68,19 @@ export default function CreatePoSlideOver({
   const [newSup, setNewSup] = useState({ name: '', phone: '', contact_person: '' });
   const [savingSup, setSavingSup] = useState(false);
   const [updatingMasterId, setUpdatingMasterId] = useState(null);
+  const [pendingCentralMap, setPendingCentralMap] = useState({});
+  const [allowCentralOverride, setAllowCentralOverride] = useState(false);
+  const [centralOverrideReason, setCentralOverrideReason] = useState('');
+  const [processingSplit, setProcessingSplit] = useState(false);
+
+  useEffect(() => {
+    if (!open || isCentral) return;
+    let active = true;
+    api.getTransferRequests(activeBranchId)
+      .then(list => { if (active) setPendingCentralMap(buildPendingCentralMap(list)); })
+      .catch(() => { if (active) setPendingCentralMap({}); });
+    return () => { active = false; };
+  }, [open, isCentral, activeBranchId]);
 
   useEffect(() => {
     if (open && initialPrefill?.material) {
@@ -110,6 +125,11 @@ export default function CreatePoSlideOver({
   );
 
   const leadMeta = useMemo(() => computeLeadTimeMeta(deliveryDate), [deliveryDate]);
+  const centralAnalysis = useMemo(() => {
+    if (isCentral) return { rows: [], transferItems: [], remainingPoItems: [], hasCentralCoverage: false, allCoveredByCentral: false };
+    return analyzePoItemsAgainstCentral(items, stock, pendingCentralMap);
+  }, [isCentral, items, stock, pendingCentralMap]);
+
   const totalOrder = useMemo(
     () => items.reduce((acc, it) => acc + (Number(it.qty || 0) * Number(it.unit_price || 0)), 0),
     [items]
@@ -209,6 +229,67 @@ export default function CreatePoSlideOver({
     }
   };
 
+  const handleExecuteCentralAction = async () => {
+    if (!centralAnalysis.hasCentralCoverage) return;
+    setProcessingSplit(true);
+    try {
+      const targetLabel = activeUser?.branch_name || 'Resto Cabang';
+      for (const it of centralAnalysis.transferItems) {
+        await api.createTransferRequest({
+          material_id: it.material_id,
+          qty: it.fromCentral,
+          source_branch: 'Central Warehouse',
+          target_branch: targetLabel,
+          notes: `Prioritas Central dari pengajuan PO (${activeUser?.name || 'Head Bar'})`,
+          branch_id: activeBranchId
+        });
+      }
+      if (centralAnalysis.remainingPoItems.length === 0) {
+        if (toast) toast(`Permintaan mutasi Rp 0 untuk ${centralAnalysis.transferItems.length} bahan berhasil dikirim ke Gudang Central.`, 'success');
+        setItems([]);
+        setSelectedSupplier('');
+        setNotes('');
+        setAllowCentralOverride(false);
+        setCentralOverrideReason('');
+        onClose();
+        return;
+      }
+      const remTotal = centralAnalysis.remainingPoItems.reduce((acc, r) => acc + (Number(r.qty || 0) * Number(r.unit_price || 0)), 0);
+      const finalSupplier = selectedSupplier.trim() || centralAnalysis.remainingPoItems[0]?.supplier_default || 'Pasar Umum';
+      const deliveryNoteTag = `Jadwal Kirim: ${deliveryDate} (${leadMeta.hLabel})`;
+      const splitTag = `[Auto-Split: ${centralAnalysis.transferItems.length} item diambil dari Central (Rp 0), sisanya PO Purchasing]`;
+      const combinedNotes = [deliveryNoteTag, splitTag, notes.trim()].filter(Boolean).join(' | ');
+      if (toast) toast(`Auto-Split berhasil: ${centralAnalysis.transferItems.length} item dimutasi dari Central, lanjut review PO sisa ke Purchasing.`, 'success');
+      onSubmitPo({
+        supplier: finalSupplier,
+        date: new Date().toISOString().split('T')[0],
+        delivery_date: deliveryDate,
+        due_date: deliveryDate,
+        location: isRekanBar ? 'RESTO' : location,
+        items: centralAnalysis.remainingPoItems.map(it => ({
+          material_id: it.material_id,
+          item_name: it.item_name,
+          qty: parseFloat(it.qty) || 1,
+          unit_price: parseFloat(it.unit_price) || 0,
+          unit: it.unit || 'pck'
+        })),
+        total: remTotal,
+        status: 'DRAFT',
+        notes: combinedNotes,
+        received_date: null
+      });
+      setItems([]);
+      setSelectedSupplier('');
+      setNotes('');
+      setAllowCentralOverride(false);
+      setCentralOverrideReason('');
+    } catch (err) {
+      if (toast) toast(err.message || 'Gagal memproses mutasi ke Central', 'error');
+    } finally {
+      setProcessingSplit(false);
+    }
+  };
+
   const handleSubmitForm = (e) => {
     e.preventDefault();
     if (items.length === 0) {
@@ -217,7 +298,17 @@ export default function CreatePoSlideOver({
     }
     const finalSupplier = selectedSupplier.trim() || items[0]?.supplier_default || 'Pasar Umum';
     const deliveryNoteTag = `Jadwal Kirim: ${deliveryDate} (${leadMeta.hLabel})`;
-    const cleanNotes = notes.trim() ? `${deliveryNoteTag} | ${notes.trim()}` : deliveryNoteTag;
+    if (!isCentral && centralAnalysis.hasCentralCoverage) {
+      if (!allowCentralOverride || !centralOverrideReason.trim()) {
+        setAllowCentralOverride(true);
+        if (toast) toast('Stok masih tersedia di Central. Gunakan Mutasi/Auto-Split Central atau isi alasan wajib untuk tetap mengajukan PO ke Purchasing.', 'warning');
+        return;
+      }
+    }
+    const overrideTag = (!isCentral && centralAnalysis.hasCentralCoverage && centralOverrideReason.trim())
+      ? `[Override Central: ${centralOverrideReason.trim()}]`
+      : '';
+    const cleanNotes = [deliveryNoteTag, overrideTag, notes.trim()].filter(Boolean).join(' | ');
 
     // Simpan pengingat PO agar Purchasing tidak lupa
     try {
@@ -594,6 +685,18 @@ export default function CreatePoSlideOver({
               onChange={(e) => setNotes(e.target.value)}
             />
           </div>
+
+          {!isCentral && centralAnalysis.hasCentralCoverage && (
+            <CentralPriorityBanner
+              analysis={centralAnalysis}
+              processingSplit={processingSplit}
+              allowOverride={allowCentralOverride}
+              setAllowOverride={setAllowCentralOverride}
+              overrideReason={centralOverrideReason}
+              setOverrideReason={setCentralOverrideReason}
+              onExecuteCentralAction={handleExecuteCentralAction}
+            />
+          )}
 
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--border)', paddingTop: '14px', flexWrap: 'wrap', gap: '10px' }}>
             <div style={{ fontSize: '1.05rem', fontWeight: 800 }}>

@@ -1,5 +1,5 @@
 const EXCLUDED_KEY_RX = /^(no|#|id|sku|kode|code|tanggal|date|waktu|time|periode|period|hp|phone|telp|wa|status|rasio|ratio|margin|persen|percent|%|konversi|conversion)$/i;
-const EXCLUDED_SUBSTR_RX = /(tanggal|date|waktu|kode|sku|phone|telp|rasio|ratio|margin|%|persen|percent)/i;
+const EXCLUDED_SUBSTR_RX = /(tanggal|date|waktu|kode|sku|phone|telp|rasio|ratio|margin|%|persen|percent|harga\s*(satuan|\/\s*(pack|unit|pcs|kg|btl|pck)|beli\s*\/\s*unit|bon|nota)|unit_price|price_per|minimum\s*stok|min_stock)/i;
 const CURRENCY_HINT_RX = /(rp|idr|harga|price|total|subtotal|nilai|value|biaya|cost|hpp|cogs|omzet|revenue|sales|penjualan|belanja|pengeluaran|expense|laba|profit|nominal|selisih|variance|amount|petty|tempo)/i;
 const EXISTING_TOTAL_RX = /^(total|grand total|jumlah total|subtotal keseluruhan)/i;
 
@@ -39,7 +39,8 @@ export function isRowAlreadyTotal(rowObj, keys) {
 function isColumnExcluded(colKey, colLabel) {
   const k = String(colKey || '').trim();
   const l = String(colLabel || '').trim();
-  return EXCLUDED_KEY_RX.test(k) || EXCLUDED_KEY_RX.test(l) || EXCLUDED_SUBSTR_RX.test(l);
+  if (/^(price|unit_price|harga)$/i.test(k) && !/(total|nilai|subtotal)/i.test(l)) return true;
+  return EXCLUDED_KEY_RX.test(k) || EXCLUDED_KEY_RX.test(l) || EXCLUDED_SUBSTR_RX.test(l) || EXCLUDED_SUBSTR_RX.test(k);
 }
 
 function detectColumnCurrency(colKey, colLabel, rows) {
