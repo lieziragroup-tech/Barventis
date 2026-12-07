@@ -986,7 +986,14 @@ export default function Dashboard() {
   // VIEW 2B: OWNER EXECUTIVE DASHBOARD (v7.0 — Data, Profit vs Expense, & BA Confirm)
   // ============================================================================
   if (isOwnerRole) {
-    const { actualExpense, wasteLoss } = summarizeOwnerPeriodMetrics(transactions, period);
+    const isAllBranches = canSwitchBranch && branchScope === 'ALL' && multiBranchRows.length > 0;
+    const singleMetrics = summarizeOwnerPeriodMetrics(transactions, period);
+    const revenueEsbVal = isAllBranches
+      ? multiBranchRows.reduce((s, r) => s + Number(r.pos_sales || 0), 0)
+      : totalSalesBeverage;
+    const actualExpenseVal = isAllBranches
+      ? multiBranchRows.reduce((s, r) => s + Number(r.actual_cogs || 0), 0)
+      : singleMetrics.actualExpense;
     return (
       <OwnerExecutiveDashboard
         period={period}
@@ -997,10 +1004,11 @@ export default function Dashboard() {
         branchScope={branchScope}
         setBranchScope={setBranchScope}
         canSwitchBranch={canSwitchBranch}
-        revenueEsb={totalSalesBeverage}
-        actualExpense={actualExpense}
+        onSwitchBranch={switchBranch}
+        revenueEsb={revenueEsbVal}
+        actualExpense={actualExpenseVal}
         theoreticalCogs={realCogsCost}
-        wasteLoss={wasteLoss}
+        wasteLoss={isAllBranches ? 0 : singleMetrics.wasteLoss}
         onNavigate={navigate}
       />
     );

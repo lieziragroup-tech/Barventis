@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
-import { Calendar, FileCheck2, AlertTriangle, ArrowUpRight } from 'lucide-react';
+import { Calendar, Building2, FileCheck2, AlertTriangle, ArrowUpRight } from 'lucide-react';
 import { beritaAcaraService, costControlAdjustmentService } from '../../services/modules/stakeholderV4Service';
 
 // Pure McCabe-safe helpers (V(G) <= 6)
@@ -99,18 +99,36 @@ function HeadBarNotesCard({ varianceNotes }) {
   );
 }
 
-function BranchScopeSwitcher({ canSwitchBranch, branches, activeBranch, branchScope, setBranchScope }) {
+function BranchScopeSwitcher({ canSwitchBranch, branches, activeBranch, branchScope, setBranchScope, onSwitchBranch }) {
   if (!canSwitchBranch || branches.length <= 1) return null;
-  const activeCls = 'bg-white text-[var(--accent)] shadow-xs';
-  const idleCls = 'bg-transparent text-[var(--text-secondary)]';
+  const selectedVal = branchScope === 'ALL' ? 'ALL' : String(activeBranch?.id || '');
+
+  const handleSelectBranch = (val) => {
+    if (val === 'ALL') {
+      setBranchScope('ALL');
+      return;
+    }
+    setBranchScope('ACTIVE');
+    if (typeof onSwitchBranch === 'function' && val && val !== String(activeBranch?.id || '')) {
+      onSwitchBranch(val);
+    }
+  };
+
   return (
-    <div className="grid grid-cols-2 sm:flex items-center gap-1.5 p-1 rounded-xl bg-[var(--bg-tertiary)] border border-[var(--border)]">
-      <button type="button" onClick={() => setBranchScope('ACTIVE')} className={`px-4 py-2 text-sm font-semibold rounded-lg cursor-pointer border-0 ${branchScope === 'ACTIVE' ? activeCls : idleCls}`}>
-        {activeBranch?.name || 'Cabang Aktif'}
-      </button>
-      <button type="button" onClick={() => setBranchScope('ALL')} className={`px-4 py-2 text-sm font-semibold rounded-lg cursor-pointer border-0 ${branchScope === 'ALL' ? activeCls : idleCls}`}>
-        Semua Cabang ({branches.length})
-      </button>
+    <div className="flex items-center gap-2.5 w-full sm:w-auto">
+      <Building2 size={18} className="text-[var(--accent)] shrink-0" />
+      <select
+        aria-label="Pilih Cabang"
+        className="form-control w-full sm:w-[220px] text-sm font-semibold"
+        style={{ minHeight: '42px', padding: '8px 12px' }}
+        value={selectedVal}
+        onChange={(e) => handleSelectBranch(e.target.value)}
+      >
+        <option value="ALL">Semua Cabang ({branches.length})</option>
+        {branches.map((b) => (
+          <option key={b.id} value={String(b.id)}>Cabang {b.name}</option>
+        ))}
+      </select>
     </div>
   );
 }
@@ -124,6 +142,7 @@ export default function OwnerExecutiveDashboard({
   branchScope,
   setBranchScope,
   canSwitchBranch,
+  onSwitchBranch,
   revenueEsb = 0,
   actualExpense = 0,
   theoreticalCogs = 0,
@@ -163,7 +182,7 @@ export default function OwnerExecutiveDashboard({
             {periodOptions.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
           </select>
         </div>
-        <BranchScopeSwitcher canSwitchBranch={canSwitchBranch} branches={branches} activeBranch={activeBranch} branchScope={branchScope} setBranchScope={setBranchScope} />
+        <BranchScopeSwitcher canSwitchBranch={canSwitchBranch} branches={branches} activeBranch={activeBranch} branchScope={branchScope} setBranchScope={setBranchScope} onSwitchBranch={onSwitchBranch} />
       </div>
 
       <OwnerKpiStrip summary={summary} />
