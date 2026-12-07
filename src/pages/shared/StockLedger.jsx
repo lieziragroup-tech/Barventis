@@ -91,7 +91,7 @@ const parseFullPack = resolvePackInfo;
 
 function StockLedgerInner({ readOnly = false }) {
   const { profile } = useAuth();
-  const { currentTenant, stock, loadingData, handleAdjustStock, handleUpdateItem, handleAddItem, handleDeleteItem, refreshData, activeBranchId } = useData();
+  const { currentTenant, stock, loadingData, handleAdjustStock, handleUpdateItem, handleAddItem, handleDeleteItem, refreshData, activeBranchId, activeBranch, branches, canSwitchBranch, switchBranch } = useData();
   const isReadOnlyStock = Boolean(readOnly || String(profile?.role || '').trim().toLowerCase() === 'purchasing');
   const onAdjustStock = handleAdjustStock;
   const onUpdateItem = handleUpdateItem;
@@ -108,23 +108,30 @@ function StockLedgerInner({ readOnly = false }) {
     return locationService.subscribe(updateLocs);
   }, [currentTenant]);
 
-  const [activeLoc, setActiveLoc] = useState('ALL');
-  const warehouseLocations = useMemo(() => {
-    const DIVISION_DUPLICATE_CODES = new Set(['KITCHEN', 'SERVICE']);
-    return locations
-      .filter(l => !DIVISION_DUPLICATE_CODES.has(String(l.code || '').toUpperCase()))
-      .map(l => {
-        const code = String(l.code || '').toUpperCase();
-        if (code === 'ALL') return { ...l, name: 'Semua Gudang (Resto + Central)' };
-        if (code === 'RESTO') return { ...l, name: 'Gudang Resto (Cabang)' };
-        if (code === 'CENTRAL') return { ...l, name: 'Gudang Central' };
-        return l;
-      });
-  }, [locations]);
-  const safeActiveLoc = useMemo(() => {
-    if (activeLoc === 'ALL') return 'ALL';
-    return warehouseLocations.some(l => l.code.toUpperCase() === activeLoc.toUpperCase()) ? activeLoc : 'ALL';
-  }, [warehouseLocations, activeLoc]);
+  const [activeLoc, setActiveLoc] = useState('RESTO');
+  const safeActiveLoc = activeLoc === 'CENTRAL' ? 'CENTRAL' : 'RESTO';
+  const locationDropdownValue = safeActiveLoc === 'CENTRAL'
+    ? 'CENTRAL'
+    : (canSwitchBranch && activeBranchId ? `BRANCH:${activeBranchId}` : 'RESTO');
+
+  const handleSelectDirectLocation = (val) => {
+    if (val === 'CENTRAL') {
+      setActiveLoc('CENTRAL');
+      setCurrentPage(1);
+      return;
+    }
+    if (val.startsWith('BRANCH:')) {
+      const targetBranchId = val.slice(7);
+      if (targetBranchId && targetBranchId !== activeBranchId && switchBranch) {
+        switchBranch(targetBranchId);
+      }
+      setActiveLoc('RESTO');
+      setCurrentPage(1);
+      return;
+    }
+    setActiveLoc('RESTO');
+    setCurrentPage(1);
+  };
 
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -630,18 +637,23 @@ function StockLedgerInner({ readOnly = false }) {
                   <option value="WARNING">Stok Menipis</option>
                   <option value="CRITICAL">Habis</option>
                 </select>
-                <select 
-                  className="form-control" 
-                  style={{ width: '215px' }} 
-                  value={safeActiveLoc} 
-                  onChange={e => { setActiveLoc(e.target.value); setCurrentPage(1); }}
-                  title="Filter lokasi gudang penyimpanan"
+                <select
+                  className="form-control"
+                  style={{ width: '155px', fontWeight: 600 }}
+                  value={locationDropdownValue}
+                  onChange={e => handleSelectDirectLocation(e.target.value)}
+                  title="Pilih area stok"
                 >
-                  {warehouseLocations.map(loc => (
-                    <option key={loc.code} value={loc.code}>
-                      {loc.name}
-                    </option>
-                  ))}
+                  {canSwitchBranch && Array.isArray(branches) && branches.length > 0 ? (
+                    branches.map(b => (
+                      <option key={b.id} value={`BRANCH:${b.id}`}>
+                        {b.name}
+                      </option>
+                    ))
+                  ) : (
+                    <option value="RESTO">{activeBranch?.name || 'Resto'}</option>
+                  )}
+                  <option value="CENTRAL">Central</option>
                 </select>
                 {!isReadOnlyStock && (
                   <>

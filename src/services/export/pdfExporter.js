@@ -1,124 +1,115 @@
 import {
   drawPdfBrandHeaderLogo,
-  drawPdfValidationFooter,
-  drawPdfValidationSealBlock
+  drawPdfValidationFooter
 } from '../pdfBrandingService';
+import { computeExportColumnTotals } from './exportTotalsHelper';
+
+function pickTopSummaryCards(summaryItems) {
+  const currencyItems = summaryItems.filter(it => it.isCurrency);
+  const numericItems = summaryItems.filter(it => !it.isCurrency);
+  return [...currencyItems, ...numericItems].slice(0, 5);
+}
+
+function drawTopSumSummaryBox(doc, summaryItems, marginX, startY, maxTextWidth) {
+  const cards = pickTopSummaryCards(summaryItems);
+  if (cards.length === 0) return startY;
+
+  const boxH = 16;
+  doc.setFillColor(240, 253, 250);
+  doc.setDrawColor(153, 246, 228);
+  doc.setLineWidth(0.3);
+  doc.roundedRect(marginX, startY, maxTextWidth, boxH, 2, 2, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7);
+  doc.setTextColor(15, 118, 110);
+  doc.text('RINGKASAN SUM TOTAL', marginX + 3, startY + 4.3);
+
+  const colW = (maxTextWidth - 6) / cards.length;
+  cards.forEach((item, idx) => {
+    const x = marginX + 3 + idx * colW;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(71, 85, 105);
+    const shortLabel = String(item.label || '').slice(0, 22);
+    doc.text(shortLabel, x, startY + 9.2);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.8);
+    doc.setTextColor(15, 23, 42);
+    doc.text(item.formatted, x, startY + 13.8);
+  });
+
+  return startY + boxH + 4;
+}
+
+function buildPdfFooterRow(columns, totalsByKey) {
+  return columns.map((c, idx) => {
+    if (idx === 0) return 'TOTAL';
+    const stat = totalsByKey[c.key];
+    return stat ? stat.formatted : '';
+  });
+}
+
+function drawPdfTitleLines(doc, title, marginX, startY, maxTextWidth) {
+  const rawLines = String(title || '').split('\n').map(l => l.trim()).filter(Boolean);
+  let cursorY = startY;
+  rawLines.forEach((line, idx) => {
+    const isMain = idx === 0;
+    doc.setFont('helvetica', isMain ? 'bold' : 'normal');
+    doc.setFontSize(isMain ? 11.5 : 9.5);
+    const rgb = isMain ? [15, 23, 42] : [51, 65, 85];
+    doc.setTextColor(rgb[0], rgb[1], rgb[2]);
+    const wrapped = doc.splitTextToSize(line, maxTextWidth);
+    doc.text(wrapped, marginX, cursorY);
+    cursorY += wrapped.length * (isMain ? 5.5 : 4.8) + (isMain ? 1.5 : 0);
+  });
+  return cursorY;
+}
+
+function drawPdfHeaderAndTitle(doc, { title, tenantName, marginX, pageWidth, maxTextWidth }) {
+  const brandMeta = drawPdfBrandHeaderLogo(doc, { marginX, topY: 7, maxWidthMm: 28, maxHeightMm: 18 });
+  const hasLogo = Boolean(brandMeta.logoRendered);
+  const officialTitle = String((hasLogo && brandMeta.validationLabel) || tenantName || 'Laporan Operasional');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(hasLogo ? 15 : 13);
+  doc.setTextColor(15, 23, 42);
+  doc.text(officialTitle, brandMeta.textOffsetX, hasLogo ? 14.5 : 13.5);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(100, 116, 139);
+  doc.text(`Dicetak: ${new Date().toLocaleString('id-ID')}`, pageWidth - marginX, 12.5, { align: 'right' });
+  doc.text('Internal Report', pageWidth - marginX, 17, { align: 'right' });
+  doc.setDrawColor(203, 213, 225);
+  doc.setLineWidth(0.35);
+  doc.line(marginX, brandMeta.headerBottomY, pageWidth - marginX, brandMeta.headerBottomY);
+  const cursorY = drawPdfTitleLines(doc, title, marginX, brandMeta.headerBottomY + 6.5, maxTextWidth);
+  return Math.max(brandMeta.headerBottomY + 12, cursorY + 3);
+}
 
 export async function exportToPDF({ filename, title, tenantName, columns, rows, orientation = 'landscape' }) {
   const { default: jsPDF } = await import('jspdf');
   const { default: autoTable } = await import('jspdf-autotable');
   const doc = new jsPDF({ orientation, unit: 'mm', format: 'a4' });
-
   const pageWidth = doc.internal.pageSize.getWidth();
   const marginX = 14;
   const maxTextWidth = pageWidth - marginX * 2;
-
-  // Official Enlarged Umatis Letterhead Logo (Top-Left) — zero overlap
-  const brandMeta = drawPdfBrandHeaderLogo(doc, {
-    marginX,
-    topY: 7,
-    maxWidthMm: 28,
-    maxHeightMm: 18
-  });
-
-  const brandTextX = brandMeta.textOffsetX;
-  const headerBottomY = brandMeta.headerBottomY;
-
-  // Official Company Letterhead Title (Left) & Print Metadata (Right)
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(brandMeta.logoRendered ? 15 : 13);
-  doc.setTextColor(15, 23, 42);
-  const officialTitle = brandMeta.logoRendered
-    ? String(brandMeta.validationLabel || 'Dokumen Resmi Perusahaan')
-    : String(tenantName || 'Dokumen Resmi Perusahaan');
-  doc.text(officialTitle, brandTextX, brandMeta.logoRendered ? 14.5 : 13.5);
-
-  if (brandMeta.logoRendered) {
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.5);
-    doc.setTextColor(71, 85, 105);
-    doc.text('Dokumen Resmi Purchase Order & Inventaris', brandTextX, 20);
-  }
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
-  doc.setTextColor(100, 116, 139);
-  doc.text(`Dicetak: ${new Date().toLocaleString('id-ID')}`, pageWidth - marginX, 12.5, { align: 'right' });
-  doc.text('CONFIDENTIAL - Internal Use Only', pageWidth - marginX, 17, { align: 'right' });
-
-  // Subtle divider line
-  doc.setDrawColor(203, 213, 225);
-  doc.setLineWidth(0.35);
-  doc.line(marginX, headerBottomY, pageWidth - marginX, headerBottomY);
-
-  // Dynamic multi-line title & metadata block
-  const rawLines = String(title || '')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
-
-  let cursorY = headerBottomY + 6.5;
-  if (rawLines.length > 0) {
-    // First line as bold document heading
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(11.5);
-    doc.setTextColor(15, 23, 42);
-    const wrappedHeading = doc.splitTextToSize(rawLines[0], maxTextWidth);
-    doc.text(wrappedHeading, marginX, cursorY);
-    cursorY += wrappedHeading.length * 5.5 + 1.5;
-
-    // Subsequent lines as structured metadata (Tanggal, Tanggal Kirim, Supplier, Lokasi, Status, Catatan)
-    if (rawLines.length > 1) {
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(9.5);
-      doc.setTextColor(51, 65, 85);
-      for (let i = 1; i < rawLines.length; i++) {
-        const wrappedMeta = doc.splitTextToSize(rawLines[i], maxTextWidth);
-        doc.text(wrappedMeta, marginX, cursorY);
-        cursorY += wrappedMeta.length * 4.8;
-      }
-    }
-  }
-
-  const startY = Math.max(headerBottomY + 12, cursorY + 4);
-
+  let tableStartY = drawPdfHeaderAndTitle(doc, { title, tenantName, marginX, pageWidth, maxTextWidth });
+  const { dataRows, totalsByKey, summaryItems, hasAnyTotals } = computeExportColumnTotals(columns, rows);
+  if (hasAnyTotals) tableStartY = drawTopSumSummaryBox(doc, summaryItems, marginX, tableStartY, maxTextWidth);
+  const tableFoot = hasAnyTotals && dataRows.length > 0 ? [buildPdfFooterRow(columns, totalsByKey)] : undefined;
   autoTable(doc, {
-    startY,
+    startY: tableStartY,
     margin: { left: marginX, right: marginX, bottom: 18 },
-    head: [columns.map((c) => c.label)],
-    body: rows.map((r) => columns.map((c) => r[c.key] ?? '')),
-    styles: {
-      font: 'helvetica',
-      fontSize: 9,
-      cellPadding: 3,
-      textColor: [30, 41, 59],
-      lineColor: [226, 232, 240],
-      lineWidth: 0.2
-    },
-    headStyles: {
-      fillColor: [15, 23, 42],
-      textColor: [255, 255, 255],
-      fontStyle: 'bold',
-      fontSize: 9
-    },
-    alternateRowStyles: {
-      fillColor: [248, 250, 252]
-    },
-    didParseCell: (hookData) => {
-      if (hookData.section === 'body') {
-        const rowText = (hookData.row.raw || []).join(' ').toUpperCase();
-        if (rowText.includes('TOTAL PEMBELIAN') || rowText.includes('TOTAL HARGA')) {
-          hookData.cell.styles.fontStyle = 'bold';
-          hookData.cell.styles.fillColor = [241, 245, 249];
-          hookData.cell.styles.textColor = [15, 23, 42];
-        }
-      }
-    },
-    didDrawPage: (data) => {
-      drawPdfValidationFooter(doc, data.settings.margin.left);
-    }
+    head: [columns.map(col => col.label)],
+    body: dataRows.map(r => columns.map(col => r[col.key] ?? '')),
+    foot: tableFoot,
+    showFoot: 'lastPage',
+    styles: { font: 'helvetica', fontSize: 9, cellPadding: 3, textColor: [30, 41, 59], lineColor: [226, 232, 240], lineWidth: 0.2 },
+    headStyles: { fillColor: [15, 23, 42], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 9 },
+    footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold', fontSize: 9 },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    didDrawPage: (data) => { drawPdfValidationFooter(doc, data.settings.margin.left); }
   });
-
-
   doc.save(`${filename}_${new Date().toISOString().split('T')[0]}.pdf`);
 }
