@@ -149,6 +149,7 @@ export default function InterBranchTransfer() {
   const [shipments, setShipments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [busyTxId, setBusyTxId] = useState(null);
   const [error, setError] = useState('');
   const [showModal, setShowModal] = useState(false);
 
@@ -461,7 +462,9 @@ export default function InterBranchTransfer() {
   };
 
   const handleApproveRequest = async (txId) => {
+    if (busyTxId === txId) return;
     if (!(await confirmAction('Setujui permintaan transfer ini? Stok akan otomatis berpindah.'))) return;
+    setBusyTxId(txId);
     setLoading(true);
     try {
       await api.approveTransferRequest(txId);
@@ -471,12 +474,15 @@ export default function InterBranchTransfer() {
     } catch (err) {
       if (showToast) showToast(err.message, 'error');
     } finally {
+      setBusyTxId(null);
       setLoading(false);
     }
   };
 
   const handleRejectRequest = async (txId) => {
+    if (busyTxId === txId) return;
     if (!(await confirmAction('Tolak dan hapus permintaan transfer ini?'))) return;
+    setBusyTxId(txId);
     setLoading(true);
     try {
       await api.rejectTransferRequest(txId);

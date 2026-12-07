@@ -288,6 +288,63 @@ const deductStockSmart = async (materialId, deductQty, location = 'RESTO') => {
 };
 
 // Helper for encoding/decoding extended PO workflow metadata safely inside notes if DB columns are not yet migrated
+const PO_SENT_WF = new Set(['SENT', 'IN_ORDER', 'APPROVED']);
+const PO_RECV_WF = new Set(['RECEIVED', 'COMPLETED']);
+const PO_CANCEL_WF = new Set(['CANCELLED', 'CANCELED', 'REJECTED']);
+
+function mapPoWorkflowToDbStatus(wfUpper) {
+  if (PO_SENT_WF.has(wfUpper)) return 'SENT';
+  if (PO_RECV_WF.has(wfUpper)) return 'RECEIVED';
+  if (PO_CANCEL_WF.has(wfUpper)) return 'CANCELLED';
+  return 'DRAFT';
+}
+
+async function replacePoInvoiceItems(id, tenantId, branchId, items, fallbackTotal) {
+  if (!Array.isArray(items) || items.length === 0) {
+    return parseFloat(fallbackTotal || 0);
+  }
+  const newTotal = items.reduce((acc, it) => acc + ((parseFloat(it.qty) || 0) * (parseFloat(it.unit_price) || 0)), 0);
+  await supabase.from('invoice_items').delete().eq('invoice_id', id).eq('tenant_id', tenantId);
+  const itemsPayload = items.map(it => ({
+    invoice_id: id,
+    tenant_id: tenantId,
+    ...(branchId ? { branch_id: branchId } : {}),
+    material_id: it.material_id,
+    qty: parseFloat(it.qty) || 0,
+    unit_price: parseFloat(it.unit_price) || 0
+  }));
+  await supabase.from('invoice_items').insert(itemsPayload);
+  return newTotal;
+}
+
+function resolvePoUpdateFields(oldInv, prevMeta, opts) {
+  const wfRaw = opts.workflow_status || prevMeta.workflow_status || 'REQUESTED';
+  const wfUpper = String(wfRaw).toUpperCase();
+  const nextSupplier = opts.supplier || oldInv.supplier;
+  const origSup = opts.original_supplier || prevMeta.original_supplier || oldInv.supplier;
+  return { wfUpper, nextSupplier, origSup };
+}
+
+function buildUpdatedPoMetaNotes(prevMeta, opts, origSup) {
+  const baseNotes = opts.notes !== undefined ? opts.notes : prevMeta.clean_notes;
+  const changeNote = opts.supplier_change_note !== undefined ? opts.supplier_change_note : prevMeta.supplier_change_note;
+  const rejReason = opts.rejection_reason !== undefined ? opts.rejection_reason : prevMeta.rejection_reason;
+  const approvedAt = opts.nextWorkflow === 'APPROVED' ? new Date().toISOString() : prevMeta.approved_at;
+  return packPoNotes(baseNotes, {
+    approval_status: opts.nextWorkflow,
+    division: prevMeta.division || 'BAR',
+    original_supplier: origSup,
+    supplier_change_note: changeNote,
+    requested_by_role: prevMeta.requested_by_role,
+    requested_by_name: prevMeta.requested_by_name,
+    approved_by_name: opts.approved_by_name || prevMeta.approved_by_name,
+    approved_at: approvedAt,
+    rejection_reason: rejReason,
+    delivery_note_photo_url: prevMeta.delivery_note_photo_url,
+    delivery_note_no: prevMeta.delivery_note_no
+  });
+}
+
 function parsePoMeta(inv) {
   const rawNotes = String(inv?.notes || '');
   let meta = {};
@@ -302,10 +359,10 @@ function parsePoMeta(inv) {
     cleanNotes = rawNotes.replace(match[0], '').trim();
   }
   const dbStatus = String(inv?.status || 'DRAFT').toUpperCase();
-  let workflowStatus = inv?.approval_status || meta.approval_status || dbStatus;
+  let workflowStatus = String(inv?.workflow_status || inv?.approval_status || meta.approval_status || dbStatus).toUpperCase();
   if (dbStatus === 'RECEIVED' || dbStatus === 'GOODS_RECEIVED') workflowStatus = 'RECEIVED';
-  else if (dbStatus === 'SENT') workflowStatus = 'SENT';
-  else if (dbStatus === 'CANCELLED') workflowStatus = 'CANCELLED';
+  else if (dbStatus === 'SENT' && !['IN_ORDER', 'APPROVED', 'SENT'].includes(workflowStatus)) workflowStatus = 'IN_ORDER';
+  else if (dbStatus === 'CANCELLED' && workflowStatus !== 'REJECTED') workflowStatus = 'CANCELLED';
 
   return {
     workflow_status: workflowStatus,
@@ -3623,75 +3680,33 @@ export const api = {
     return data;
   },
 
-  updatePoWorkflowAndSupplier: async (id, {
-    workflow_status,
-    supplier,
-    original_supplier,
-    supplier_change_note,
-    notes,
-    items,
-    approved_by_name,
-    rejection_reason,
-    branch_id = null
-  } = {}) => {
+  updatePoWorkflowAndSupplier: async (id, opts = {}) => {
     const tenantId = await requireTenantId();
-    const branchId = await requireBranchId(branch_id);
+    const branchId = await requireBranchId(opts.branch_id ?? null);
     let oldQ = supabase.from('invoices').select('*, invoice_items(*)').eq('id', id).eq('tenant_id', tenantId);
     if (branchId) oldQ = oldQ.eq('branch_id', branchId);
     const { data: oldInv, error: fetchErr } = await oldQ.single();
-    if (fetchErr || !oldInv) throw new Error('PO tidak ditemukan: ' + (fetchErr?.message || ''));
+    if (fetchErr || !oldInv) throw new Error('PO tidak ditemukan: ' + (fetchErr?.message ?? ''));
 
     const prevMeta = parsePoMeta(oldInv);
-    const nextWorkflow = workflow_status || prevMeta.workflow_status || 'REQUESTED';
-    const nextSupplier = supplier || oldInv.supplier;
-    const origSup = original_supplier || prevMeta.original_supplier || oldInv.supplier;
-    const nextChangeNote = supplier_change_note !== undefined ? supplier_change_note : prevMeta.supplier_change_note;
+    const { wfUpper, nextSupplier, origSup } = resolvePoUpdateFields(oldInv, prevMeta, opts);
+    const newTotal = await replacePoInvoiceItems(id, tenantId, branchId, opts.items, oldInv.total);
+    const packedNotes = buildUpdatedPoMetaNotes(prevMeta, { ...opts, nextWorkflow: wfUpper }, origSup);
 
-    let newTotal = parseFloat(oldInv.total || 0);
-    if (Array.isArray(items) && items.length > 0) {
-      newTotal = items.reduce((acc, it) => acc + ((parseFloat(it.qty) || 0) * (parseFloat(it.unit_price) || 0)), 0);
-      await supabase.from('invoice_items').delete().eq('invoice_id', id).eq('tenant_id', tenantId);
-      const itemsPayload = items.map(it => ({
-        invoice_id: id,
-        tenant_id: tenantId,
-        ...(branchId ? { branch_id: branchId } : {}),
-        material_id: it.material_id,
-        qty: parseFloat(it.qty) || 0,
-        unit_price: parseFloat(it.unit_price) || 0
-      }));
-      await supabase.from('invoice_items').insert(itemsPayload);
-    }
-
-    const dbStatus = ['SENT', 'RECEIVED', 'CANCELLED'].includes(nextWorkflow) ? nextWorkflow : 'DRAFT';
-    const packedNotes = packPoNotes(notes !== undefined ? notes : prevMeta.clean_notes, {
-      approval_status: nextWorkflow,
-      division: prevMeta.division || 'BAR',
-      original_supplier: origSup,
-      supplier_change_note: nextChangeNote,
-      requested_by_role: prevMeta.requested_by_role,
-      requested_by_name: prevMeta.requested_by_name,
-      approved_by_name: approved_by_name || prevMeta.approved_by_name,
-      approved_at: nextWorkflow === 'APPROVED' ? new Date().toISOString() : prevMeta.approved_at,
-      rejection_reason: rejection_reason !== undefined ? rejection_reason : prevMeta.rejection_reason,
-      delivery_note_photo_url: prevMeta.delivery_note_photo_url,
-      delivery_note_no: prevMeta.delivery_note_no
-    });
-
-    let updQ = supabase
-      .from('invoices')
-      .update({
-        supplier: nextSupplier,
-        total: parseFloat(newTotal.toFixed(2)),
-        status: dbStatus,
-        notes: packedNotes
-      })
-      .eq('id', id)
-      .eq('tenant_id', tenantId);
+    let updQ = supabase.from('invoices').update({
+      supplier: nextSupplier,
+      total: parseFloat(newTotal.toFixed(2)),
+      status: mapPoWorkflowToDbStatus(wfUpper),
+      workflow_status: wfUpper,
+      approval_status: wfUpper,
+      notes: packedNotes,
+      updated_at: new Date().toISOString()
+    }).eq('id', id).eq('tenant_id', tenantId);
     if (branchId) updQ = updQ.eq('branch_id', branchId);
     const { data: updated, error: updErr } = await updQ.select('*').single();
     if (updErr) throw new Error('Gagal memperbarui PO: ' + updErr.message);
 
-    await logAudit('UPDATE_PO_WORKFLOW', `Memperbarui PO ${updated.invoice_no}: Status=${nextWorkflow}, Supplier=${nextSupplier}${origSup !== nextSupplier ? ` (Diganti dari ${origSup}: ${nextChangeNote})` : ''}.`);
+    await logAudit('UPDATE_PO_WORKFLOW', `Memperbarui PO ${updated.invoice_no}: Status=${wfUpper}, Supplier=${nextSupplier}.`);
     return updated;
   },
 
@@ -3781,7 +3796,10 @@ export const api = {
         receipt_photo_url: photoUrl,
         receipt_signature_url: signatureUrl,
         receipt_gps: gps,
-        notes: updatedNotes
+        workflow_status: 'COMPLETED',
+        approval_status: 'COMPLETED',
+        notes: updatedNotes,
+        updated_at: new Date().toISOString()
       }).eq('id', id).eq('tenant_id', tenantId);
       if (branchId) proofQ = proofQ.eq('branch_id', branchId);
       await proofQ;

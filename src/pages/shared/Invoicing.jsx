@@ -25,6 +25,68 @@ import { TableSkeletonRows, TableLoadingOverlay } from '../../components/shared/
 const rowUid = () => (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `r${Date.now()}${Math.random()}`);
 const blankLineItem = () => ({ material_id: null, item_name: '', qty: 1, unit_price: 0, unit: 'pck', _uid: rowUid() });
 
+const TERMINAL_WF_SET = new Set(['COMPLETED', 'RECEIVED', 'REJECTED', 'CANCELLED', 'CANCELED']);
+const TERMINAL_DB_SET = new Set(['RECEIVED', 'CANCELLED', 'CANCELED']);
+const PROCESSABLE_WF_SET = new Set(['REQUESTED', 'DRAFT']);
+const IN_ORDER_WF_SET = new Set(['IN_ORDER', 'APPROVED', 'SENT']);
+const NO_PO_ACTIONS = Object.freeze({
+  canAccHeadBar: false,
+  canProcessPo: false,
+  canContactSupplier: false,
+  canMarkInOrder: false,
+  canReceiveOrReject: false,
+  canCancel: false
+});
+
+function pickPoWorkflowCode(inv) {
+  if (!inv) return 'REQUESTED';
+  if (inv.workflow_status) return String(inv.workflow_status).toUpperCase();
+  if (inv.approval_status) return String(inv.approval_status).toUpperCase();
+  if (inv.status) return String(inv.status).toUpperCase();
+  return 'REQUESTED';
+}
+
+function getPoFieldUpper(inv, field, fallback) {
+  if (!inv || !inv[field]) return fallback;
+  return String(inv[field]).toUpperCase();
+}
+
+function canRoleReceivePo(loc, roles) {
+  if (roles.isPurchasing) return true;
+  if (loc === 'CENTRAL') return Boolean(roles.isCentral);
+  return Boolean(roles.isHeadBar);
+}
+
+function resolvePurchasingStageActions(wf, isPurch, inOrder) {
+  if (!isPurch || inOrder) {
+    return { canProcessPo: false, canContactSupplier: false, canMarkInOrder: false };
+  }
+  return {
+    canProcessPo: PROCESSABLE_WF_SET.has(wf),
+    canContactSupplier: wf === 'ON_REVIEW',
+    canMarkInOrder: wf === 'VALIDATION_SUPPLIER'
+  };
+}
+
+// McCabe-safe strict PO stage-action resolver (V(G) <= 6) — strictly non-overlapping stage actions
+export function resolvePoRowActions(inv, roles = {}) {
+  const wf = pickPoWorkflowCode(inv);
+  const dbStatus = getPoFieldUpper(inv, 'status', 'DRAFT');
+  if (TERMINAL_WF_SET.has(wf) || TERMINAL_DB_SET.has(dbStatus)) {
+    return NO_PO_ACTIONS;
+  }
+  const loc = getPoFieldUpper(inv, 'location', 'RESTO');
+  const inOrder = IN_ORDER_WF_SET.has(wf) || dbStatus === 'SENT';
+  const isPurch = Boolean(roles.isPurchasing);
+  const purchActions = resolvePurchasingStageActions(wf, isPurch, inOrder);
+  return {
+    ...purchActions,
+    canAccHeadBar: Boolean(roles.isHeadBar) && wf === 'PENDING_HEADBAR',
+    canReceiveOrReject: inOrder && canRoleReceivePo(loc, roles),
+    canCancel: isPurch
+  };
+}
+
 export default function Invoicing() {
   const { stock, showToast: toast, handleCreateInvoice: onCreateInvoice, refreshData, activeBranchId } = useData();
   const { activeUser, tenantName } = useAuth();
@@ -89,6 +151,7 @@ export default function Invoicing() {
   const [reviewPoModal, setReviewPoModal] = useState(null);
   const [compareItemForPo, setCompareItemForPo] = useState(null);
   const [savingReviewPo, setSavingReviewPo] = useState(false);
+  const [busyPoId, setBusyPoId] = useState(null);
   const [showQuickAddSupplier, setShowQuickAddSupplier] = useState(false);
   const [quickSupForm, setQuickSupForm] = useState({ name: '', phone: '', contact_person: '' });
   const [savingQuickSup, setSavingQuickSup] = useState(false);
@@ -1316,77 +1379,103 @@ Catatan: ${inv.notes || '-'}`,
                             {/* 1 Tombol Aksi Utama Sesuai Tahap PO (Ketat 1 Baris, Tidak Tumpang Tindih) */}
                             {(isHeadBar || isOwner) && wf === 'PENDING_HEADBAR' && inv.status === 'DRAFT' && (
                               <button
+                                type="button"
+                                disabled={busyPoId === inv.id}
                                 className="btn btn-primary"
                                 style={{ padding: '5px 10px', borderRadius: 'var(--radius-sm)', fontSize: '0.73rem', fontWeight: 700, background: '#7c3aed', borderColor: '#7c3aed', whiteSpace: 'nowrap' }}
                                 title="Verifikasi kuantitas order Central sebelum diteruskan ke Purchasing"
                                 onClick={async () => {
-                                  await api.updatePoWorkflowAndSupplier(inv.id, {
-                                    workflow_status: 'REQUESTED',
-                                    notes: `${inv.notes ? inv.notes + ' | ' : ''}Diverifikasi Head Bar (${activeUser?.name || 'Head Bar'})`
-                                  });
-                                  if (toast) toast(`Order Central ${inv.invoice_no} sudah di-ACC Head Bar dan diteruskan ke Purchasing.`, 'success');
-                                  await reloadInvoices();
+                                  if (busyPoId === inv.id) return;
+                                  setBusyPoId(inv.id);
+                                  try {
+                                    await api.updatePoWorkflowAndSupplier(inv.id, {
+                                      workflow_status: 'REQUESTED',
+                                      notes: `${inv.notes ? inv.notes + ' | ' : ''}Diverifikasi Head Bar (${activeUser?.name || 'Head Bar'})`
+                                    });
+                                    if (toast) toast(`Order Central ${inv.invoice_no} sudah di-ACC Head Bar dan diteruskan ke Purchasing.`, 'success');
+                                    await reloadInvoices();
+                                  } finally {
+                                    setBusyPoId(null);
+                                  }
                                 }}
                               >
                                 ACC Head Bar
                               </button>
                             )}
 
-                            {(isPurchasing || isOwner) && ['REQUESTED', 'DRAFT', 'ON_REVIEW', 'VALIDATION_SUPPLIER'].includes(wf) && inv.status === 'DRAFT' && (
-                              <button
-                                className="btn btn-secondary"
-                                style={{ padding: '5px 9px', borderRadius: 'var(--radius-sm)', fontSize: '0.72rem', fontWeight: 700, color: '#059669', borderColor: 'rgba(16, 185, 129, 0.4)', whiteSpace: 'nowrap' }}
-                                title="Hubungi Supplier terkait via WhatsApp (otomatis ubah status ke Validation Supplier)"
-                                onClick={() => handleContactSupplierWA(inv)}
-                              >
-                                Hubungi Supplier
-                              </button>
-                            )}
+                            {(() => {
+                              const act = resolvePoRowActions(inv, { isPurchasing, isHeadBar, isCentral });
+                              const isBusy = busyPoId === inv.id;
+                              return (
+                                <>
+                                  {act.canContactSupplier && (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      className="btn btn-secondary"
+                                      style={{ padding: '5px 9px', borderRadius: 'var(--radius-sm)', fontSize: '0.72rem', fontWeight: 700, color: '#059669', borderColor: 'rgba(16, 185, 129, 0.4)', whiteSpace: 'nowrap' }}
+                                      title="Hubungi Supplier via WhatsApp -> ubah status ke Validation Supplier"
+                                      onClick={async () => { setBusyPoId(inv.id); try { await handleContactSupplierWA(inv); } finally { setBusyPoId(null); } }}
+                                    >
+                                      Hubungi Supplier
+                                    </button>
+                                  )}
 
-                            {(isPurchasing || isOwner) && ['REQUESTED', 'DRAFT', 'ON_REVIEW'].includes(wf) && inv.status === 'DRAFT' && (
-                              <button
-                                className="btn btn-primary"
-                                style={{ padding: '5px 10px', borderRadius: 'var(--radius-sm)', fontSize: '0.73rem', fontWeight: 700, whiteSpace: 'nowrap' }}
-                                title="Review/edit supplier & harga PO"
-                                onClick={() => openReviewPoModal(inv)}
-                              >
-                                Proses PO
-                              </button>
-                            )}
+                                  {act.canProcessPo && (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      className="btn btn-primary"
+                                      style={{ padding: '5px 10px', borderRadius: 'var(--radius-sm)', fontSize: '0.73rem', fontWeight: 700, whiteSpace: 'nowrap' }}
+                                      title="Review supplier & harga atau kirim pesanan (In Order)"
+                                      onClick={() => openReviewPoModal(inv)}
+                                    >
+                                      Proses PO
+                                    </button>
+                                  )}
 
-                            {(isPurchasing || isOwner) && wf === 'VALIDATION_SUPPLIER' && inv.status === 'DRAFT' && (
-                              <button
-                                className="btn btn-primary"
-                                style={{ padding: '5px 10px', borderRadius: 'var(--radius-sm)', fontSize: '0.73rem', fontWeight: 700, background: '#2563eb', borderColor: '#2563eb', whiteSpace: 'nowrap' }}
-                                title="Supplier menyanggupi pesanan -> ubah status ke In Order"
-                                onClick={() => handleMarkInOrder(inv)}
-                              >
-                                In Order
-                              </button>
-                            )}
+                                  {act.canMarkInOrder && (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      className="btn btn-primary"
+                                      style={{ padding: '5px 10px', borderRadius: 'var(--radius-sm)', fontSize: '0.73rem', fontWeight: 700, background: '#2563eb', borderColor: '#2563eb', whiteSpace: 'nowrap' }}
+                                      title="Supplier menyanggupi pesanan -> ubah status ke In Order"
+                                      onClick={async () => { setBusyPoId(inv.id); try { await handleMarkInOrder(inv); } finally { setBusyPoId(null); } }}
+                                    >
+                                      In Order
+                                    </button>
+                                  )}
 
-                            {(inv.status === 'SENT' || wf === 'IN_ORDER' || wf === 'APPROVED') && inv.status !== 'RECEIVED' && inv.status !== 'CANCELLED' && wf !== 'REJECTED' && (
-                              <>
-                                <button
-                                  className="btn btn-success"
-                                  style={{ padding: '5px 10px', borderRadius: 'var(--radius-sm)', fontSize: '0.73rem', fontWeight: 700, whiteSpace: 'nowrap' }}
-                                  title="Konfirmasi barang sesuai & sampai di tujuan (Completed)"
-                                  onClick={() => openReceiveModal(inv)}
-                                >
-                                  Terima Barang
-                                </button>
-                                <button
-                                  className="btn btn-secondary"
-                                  style={{ padding: '5px 8px', borderRadius: 'var(--radius-sm)', fontSize: '0.72rem', fontWeight: 700, color: '#dc2626', whiteSpace: 'nowrap' }}
-                                  title="Tolak barang karena tidak sesuai pesanan/harga (Rejected + Catatan)"
-                                  onClick={() => handleRejectPO(inv)}
-                                >
-                                  Tolak
-                                </button>
-                              </>
-                            )}
+                                  {act.canReceiveOrReject && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        className="btn btn-success"
+                                        style={{ padding: '5px 10px', borderRadius: 'var(--radius-sm)', fontSize: '0.73rem', fontWeight: 700, whiteSpace: 'nowrap' }}
+                                        title="Konfirmasi barang sampai di tujuan (Completed)"
+                                        onClick={() => openReceiveModal(inv)}
+                                      >
+                                        Terima Barang
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        className="btn btn-secondary"
+                                        style={{ padding: '5px 8px', borderRadius: 'var(--radius-sm)', fontSize: '0.72rem', fontWeight: 700, color: '#dc2626', whiteSpace: 'nowrap' }}
+                                        title="Tolak barang tidak sesuai (Rejected)"
+                                        onClick={async () => { setBusyPoId(inv.id); try { await handleRejectPO(inv); } finally { setBusyPoId(null); } }}
+                                      >
+                                        Tolak
+                                      </button>
+                                    </>
+                                  )}
+                                </>
+                              );
+                            })()}
 
-                            {/* Unduh PDF Cepat */}
+                                                        {/* Unduh PDF Cepat */}
                             <button
                               className="btn btn-secondary"
                               style={{ padding: '5px 8px', borderRadius: 'var(--radius-sm)', fontSize: '0.72rem', fontWeight: 600, whiteSpace: 'nowrap' }}
@@ -1397,12 +1486,18 @@ Catatan: ${inv.notes || '-'}`,
                             </button>
 
                             {/* Batalkan PO (hanya saat Draft / Sudah Dipesan) */}
-                            {(isOwner || isPurchasing || isHeadBar) && (inv.status === 'DRAFT' || inv.status === 'SENT') && (
+                            {isPurchasing && resolvePoRowActions(inv, { isPurchasing, isHeadBar, isCentral }).canCancel && (
                               <button
+                                type="button"
+                                disabled={busyPoId === inv.id}
                                 className="btn btn-secondary"
                                 style={{ padding: '5px 8px', borderRadius: 'var(--radius-sm)', fontSize: '0.72rem', color: 'var(--danger)', whiteSpace: 'nowrap' }}
                                 title="Batalkan PO"
-                                onClick={() => handleCancelPO(inv)}
+                                onClick={async () => {
+                                  if (busyPoId === inv.id) return;
+                                  setBusyPoId(inv.id);
+                                  try { await handleCancelPO(inv); } finally { setBusyPoId(null); }
+                                }}
                               >
                                 Batal
                               </button>
