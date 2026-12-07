@@ -2982,7 +2982,14 @@ export const api = {
       const tx = group.find(row => Number(row.qty) > 0) || group[0];
       const sourceTx = group.find(row => Number(row.qty) < 0) || tx;
       const targetTx = group.find(row => Number(row.qty) > 0) || tx;
-      const pairMatch = (sourceTx.notes || targetTx.notes || '').match(/Transfer \[([^\]]+) ➔ ([^\]]+)\](?: - (.*))?/);
+      const rawNotes = String(sourceTx.notes || targetTx.notes || tx.notes || '');
+      const pairMatch = rawNotes.match(/Transfer \[([^\]]+) ➔ ([^\]]+)\](?:\s*(?:-|—|:)?\s*(.*))?/);
+      const isRej = rawNotes.includes('[TRANSFER_REJECTED]');
+      const isCan = rawNotes.includes('[TRANSFER_CANCELED]');
+      const cleanNotes = String(pairMatch?.[3] || rawNotes)
+        .replace(/\[TRANSFER_(?:REJECTED|CANCELED)\]\s*/g, '')
+        .replace(/\[REQ_ID:[^\]]+\]\s*/g, '')
+        .trim();
       return {
         id: 'TRF-' + (tx.transfer_group_id || tx.id),
         raw_id: tx.id,
@@ -2995,10 +3002,10 @@ export const api = {
         price: tx.materials?.price || 0,
         qty: Math.abs(parseFloat(sourceTx.qty) || parseFloat(targetTx.qty) || 0),
         amount: Math.abs(parseFloat(sourceTx.amount) || parseFloat(targetTx.amount) || 0),
-        source_branch: pairMatch ? pairMatch[1] : (sourceTx.location === 'CENTRAL' ? 'Central Warehouse' : 'Resto Bar'),
-        target_branch: pairMatch ? pairMatch[2] : (targetTx.location === 'CENTRAL' ? 'Central Warehouse' : 'Resto Bar'),
-        notes: pairMatch?.[3] || (tx.notes || ''),
-        status: 'COMPLETED'
+        source_branch: pairMatch ? pairMatch[1] : (sourceTx.location === 'CENTRAL' ? 'Central' : 'Resto'),
+        target_branch: pairMatch ? pairMatch[2] : (targetTx.location === 'CENTRAL' ? 'Central' : 'Resto'),
+        notes: cleanNotes || '-',
+        status: isRej ? 'REJECTED' : isCan ? 'CANCELED' : 'TRANSFERRED'
       };
     });
   },

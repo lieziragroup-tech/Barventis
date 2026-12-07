@@ -192,7 +192,7 @@ export default function Dashboard() {
     periodTransfers.forEach(trf => {
       const src = String(trf.source_branch || 'Central Warehouse');
       const tgt = String(trf.target_branch || 'Resto Bar');
-      if (String(trf.status || '').toUpperCase() === 'REJECTED') return;
+      if (['REJECTED', 'CANCELED', 'CANCELLED'].includes(String(trf.status || '').toUpperCase())) return;
       if (!isCentralTransfer({ from_location: src, to_location: tgt })) return;
       const isFromCentral = src.toLowerCase().includes('central');
       const val = Number(trf.amount) || (Number(trf.qty || 0) * Number(trf.price || 0));

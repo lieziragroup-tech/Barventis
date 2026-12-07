@@ -492,7 +492,7 @@ export default function InterBranchTransfer() {
 
   const handleRejectRequest = async (txId) => {
     if (busyTxId === txId) return;
-    if (!(await confirmAction('Tolak dan hapus permintaan transfer ini?'))) return;
+    if (!(await confirmAction('Tolak permintaan transfer ini?'))) return;
     setBusyTxId(txId);
     setLoading(true);
     try {
@@ -503,6 +503,25 @@ export default function InterBranchTransfer() {
       if (showToast) showToast(err.message, 'error');
     } finally {
       setLoading(false);
+      setBusyTxId(null);
+    }
+  };
+
+  const handleCancelRequest = async (txId) => {
+    if (busyTxId === txId) return;
+    if (!(await confirmAction('Batalkan pesanan mutasi ke Central ini?'))) return;
+    setBusyTxId(txId);
+    setLoading(true);
+    try {
+      const actor = activeUser?.name || activeUser?.role || 'Cabang';
+      await api.cancelTransferRequest(txId, `Dibatalkan oleh ${actor}`);
+      if (showToast) showToast('Pesanan mutasi ke Central dibatalkan.', 'info');
+      await fetchTransfers();
+    } catch (err) {
+      if (showToast) showToast(err.message || 'Gagal membatalkan pesanan', 'error');
+    } finally {
+      setLoading(false);
+      setBusyTxId(null);
     }
   };
 
@@ -1251,10 +1270,22 @@ export default function InterBranchTransfer() {
                       <span>{new Date(r.date).toLocaleDateString('id-ID')}</span>
                     </div>
                     {notes && <div className="text-xs italic text-[var(--text-secondary)]">"{notes}"</div>}
-                    {!['Bar', 'Barista', 'Head Bar', 'Barista'].includes(activeUser?.role) && (
+{!['Bar', 'Barista', 'Head Bar'].includes(activeUser?.role) ? (
                       <div className="flex items-center gap-2 pt-1">
-                        <button onClick={() => handleApproveRequest(r.id)} disabled={loading} className="btn btn-primary py-1.5 px-3 text-xs flex-1 justify-center"><Check size={14}/> Setujui</button>
-                        <button onClick={() => handleRejectRequest(r.id)} disabled={loading} className="btn btn-secondary py-1.5 px-3 text-xs flex-1 justify-center text-rose-500"><X size={14}/> Tolak</button>
+                        <button onClick={() => handleApproveRequest(r.id)} disabled={loading || busyTxId === r.id} className="btn btn-primary py-1.5 px-3 text-xs flex-1 justify-center"><Check size={14}/> Setujui</button>
+                        <button onClick={() => handleRejectRequest(r.id)} disabled={loading || busyTxId === r.id} className="btn btn-secondary py-1.5 px-3 text-xs flex-1 justify-center text-rose-500"><X size={14}/> Tolak</button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <span className="text-xs font-bold text-amber-600 px-2 py-1 rounded bg-amber-100">Menunggu</span>
+                        <button
+                          type="button"
+                          onClick={() => handleCancelRequest(r.id)}
+                          disabled={loading || busyTxId === r.id}
+                          className="btn btn-secondary py-1.5 px-3 text-xs text-rose-600 border-rose-200"
+                        >
+                          <X size={13}/> Batalkan
+                        </button>
                       </div>
                     )}
                   </div>
@@ -1297,7 +1328,18 @@ export default function InterBranchTransfer() {
                               <button onClick={() => handleRejectRequest(r.id)} disabled={loading} className="btn btn-secondary py-1 px-2 text-xs text-rose-500 hover:bg-rose-50 border-rose-200"><X size={14}/> Tolak</button>
                             </div>
                           ) : (
-                            <span className="text-xs font-bold text-amber-500 px-2 py-1 rounded bg-amber-100">Menunggu</span>
+                            <div className="inline-flex items-center justify-center gap-2">
+                              <span className="text-xs font-bold text-amber-600 px-2 py-1 rounded bg-amber-100">Menunggu</span>
+                              <button
+                                type="button"
+                                onClick={() => handleCancelRequest(r.id)}
+                                disabled={loading || busyTxId === r.id}
+                                className="btn btn-secondary py-1 px-2 text-xs text-rose-600 hover:bg-rose-50 border-rose-200"
+                                title="Batalkan pesanan mutasi ke Central"
+                              >
+                                <X size={13}/> Batalkan
+                              </button>
+                            </div>
                           )}
                         </td>
                       </tr>
@@ -1408,13 +1450,17 @@ export default function InterBranchTransfer() {
                       {t.notes || '-'}
                     </td>
                     <td className="py-3 px-4 text-center">
-                      {t.status === 'REJECTED' ? (
+                      {t.status === 'CANCELED' ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-500/15 text-slate-700 dark:text-slate-300 border border-slate-500/20">
+                          <XCircle size={12} /> Canceled
+                        </span>
+                      ) : t.status === 'REJECTED' ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-500/15 text-rose-700 dark:text-rose-400 border border-rose-500/20">
-                          <XCircle size={12} /> Ditolak
+                          <XCircle size={12} /> Rejected
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20">
-                          <CheckCircle2 size={12} /> Completed
+                          <CheckCircle2 size={12} /> Transferred
                         </span>
                       )}
                     </td>
