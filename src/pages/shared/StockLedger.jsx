@@ -89,9 +89,10 @@ function KonversiSatuanFields({ packUnit, fullPack, price, onChangeFullPack, ins
 // ponytail: parseFullPack sekarang di-import sebagai resolvePackInfo dari costUtils (single source)
 const parseFullPack = resolvePackInfo;
 
-function StockLedgerInner() {
+function StockLedgerInner({ readOnly = false }) {
   const { profile } = useAuth();
-  const { currentTenant, stock, loadingData, handleAdjustStock, handleUpdateItem, handleAddItem, handleDeleteItem, refreshData, activeBranchId } = useData();
+  const { currentTenant, stock, loadingData, handleAdjustStock, handleUpdateItem, handleAddItem, handleDeleteItem, refreshData, activeBranchId, branches, canSwitchBranch, switchBranch } = useData();
+  const isReadOnlyStock = Boolean(readOnly || String(profile?.role || '').trim().toLowerCase() === 'purchasing');
   const onAdjustStock = handleAdjustStock;
   const onUpdateItem = handleUpdateItem;
   const onAddItem = handleAddItem;
@@ -617,24 +618,43 @@ function StockLedgerInner() {
                   <option value="WARNING">Stok Menipis</option>
                   <option value="CRITICAL">Habis</option>
                 </select>
+                {canSwitchBranch && Array.isArray(branches) && branches.length > 0 && (
+                  <select
+                    className="form-control"
+                    style={{ width: '175px', fontWeight: 600 }}
+                    value={activeBranchId || ''}
+                    onChange={e => { switchBranch(e.target.value); setCurrentPage(1); }}
+                    title="Pilih Cabang untuk memantau stok"
+                  >
+                    {branches.map(b => (
+                      <option key={b.id} value={b.id}>
+                        Cabang {b.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <select 
                   className="form-control" 
-                  style={{ width: '170px' }} 
+                  style={{ width: '190px' }} 
                   value={safeActiveLoc} 
                   onChange={e => { setActiveLoc(e.target.value); setCurrentPage(1); }}
                 >
                   {locations.map(loc => (
                     <option key={loc.code} value={loc.code}>
-                      {loc.code === 'ALL' ? 'Semua Lokasi' : loc.name}
+                      {loc.code === 'ALL' ? 'Semua Lokasi (Resto + Central)' : loc.name}
                     </option>
                   ))}
                 </select>
-                <button className="btn btn-primary" style={{ padding: '8px 14px', fontSize: '0.8rem' }} onClick={() => setShowAddModal(true)}>
-                  <Plus size={14} style={{ marginRight: '4px' }}/> Tambah Bahan
-                </button>
-                <button className="btn btn-secondary" style={{ padding: '8px 14px', fontSize: '0.8rem' }} onClick={() => setShowBulkImport(true)}>
-                  <UploadCloud size={14} style={{ marginRight: '4px' }}/> Import
-                </button>
+                {!isReadOnlyStock && (
+                  <>
+                    <button className="btn btn-primary" style={{ padding: '8px 14px', fontSize: '0.8rem' }} onClick={() => setShowAddModal(true)}>
+                      <Plus size={14} style={{ marginRight: '4px' }}/> Tambah Bahan
+                    </button>
+                    <button className="btn btn-secondary" style={{ padding: '8px 14px', fontSize: '0.8rem' }} onClick={() => setShowBulkImport(true)}>
+                      <UploadCloud size={14} style={{ marginRight: '4px' }}/> Import
+                    </button>
+                  </>
+                )}
                 <ExportButton 
                   onExportExcel={handleExportExcel} 
                   onExportPDF={handleExportPDF} 
@@ -770,34 +790,40 @@ function StockLedgerInner() {
                       </td>
                       <td style={{ textAlign: 'center' }} className="no-print">
                         <div style={{ display: 'inline-flex', gap: '4px' }}>
-                          <button className="btn btn-secondary" style={{ padding: '5px', borderRadius: 'var(--radius-sm)' }} title="Edit Item" onClick={() => setEditItem({ ...item, originalName: item.name })}>
-                            <Edit size={13} />
-                          </button>
-                          <button className="btn btn-secondary" style={{ padding: '5px', borderRadius: 'var(--radius-sm)' }} title="Sesuaikan / Ganti Stok" onClick={() => {
-                            const targetLoc = (activeLoc !== 'ALL' && (activeLoc === 'CENTRAL' || activeLoc === 'RESTO')) ? activeLoc : 'RESTO';
-                            const currentVal = targetLoc === 'CENTRAL' ? (item.qty_central || 0) : (item.qty_resto || 0);
-                            setAdjustItem(item);
-                            setAdjustLoc(targetLoc);
-                            setAdjustType('OPNAME_ADJ');
-                            setAdjustQty(String(currentVal));
-                            setAdjustNotes('Koreksi stok awal / penyesuaian stok fisik aktual');
-                          }}>
-                            <Package size={13} />
-                          </button>
-                          <button
-                            className="btn btn-secondary"
-                            style={{ padding: '4px 7px', borderRadius: 'var(--radius-sm)', fontSize: '0.68rem', fontWeight: 700, color: total <= min ? 'var(--warning)' : 'var(--accent)' }}
-                            title="Lapor Stok Habis / Ajukan Permintaan PO Cabang ke Owner & Purchasing"
-                            onClick={() => navigate(`/dashboard/procurement?tab=invoicing&prefillMaterial=${encodeURIComponent(item.name)}`)}
-                          >
-                            Ajukan PO
-                          </button>
-                          <button className="btn btn-secondary" style={{ padding: '5px', borderRadius: 'var(--radius-sm)' }} title="History" onClick={() => { setSelectedItem(item); setLedgerLocationFilter(safeActiveLoc); }}>
+                          {!isReadOnlyStock && (
+                            <>
+                              <button className="btn btn-secondary" style={{ padding: '5px', borderRadius: 'var(--radius-sm)' }} title="Edit Item" onClick={() => setEditItem({ ...item, originalName: item.name })}>
+                                <Edit size={13} />
+                              </button>
+                              <button className="btn btn-secondary" style={{ padding: '5px', borderRadius: 'var(--radius-sm)' }} title="Sesuaikan / Ganti Stok" onClick={() => {
+                                const targetLoc = (activeLoc !== 'ALL' && (activeLoc === 'CENTRAL' || activeLoc === 'RESTO')) ? activeLoc : 'RESTO';
+                                const currentVal = targetLoc === 'CENTRAL' ? (item.qty_central || 0) : (item.qty_resto || 0);
+                                setAdjustItem(item);
+                                setAdjustLoc(targetLoc);
+                                setAdjustType('OPNAME_ADJ');
+                                setAdjustQty(String(currentVal));
+                                setAdjustNotes('Koreksi stok awal / penyesuaian stok fisik aktual');
+                              }}>
+                                <Package size={13} />
+                              </button>
+                              <button
+                                className="btn btn-secondary"
+                                style={{ padding: '4px 7px', borderRadius: 'var(--radius-sm)', fontSize: '0.68rem', fontWeight: 700, color: total <= min ? 'var(--warning)' : 'var(--accent)' }}
+                                title="Lapor Stok Habis / Ajukan Permintaan PO Cabang ke Purchasing"
+                                onClick={() => navigate(`/dashboard/procurement?tab=invoicing&prefillMaterial=${encodeURIComponent(item.name)}`)}
+                              >
+                                Ajukan PO
+                              </button>
+                            </>
+                          )}
+                          <button className="btn btn-secondary" style={{ padding: '5px', borderRadius: 'var(--radius-sm)' }} title="Riwayat Mutasi Stok" onClick={() => { setSelectedItem(item); setLedgerLocationFilter(safeActiveLoc); }}>
                             <History size={13} />
                           </button>
-                          <button className="btn btn-secondary" style={{ padding: '5px', borderRadius: 'var(--radius-sm)', color: 'var(--danger)' }} title="Delete" onClick={() => handleAttemptDelete(item.name)}>
-                            <Trash2 size={13} />
-                          </button>
+                          {!isReadOnlyStock && (
+                            <button className="btn btn-secondary" style={{ padding: '5px', borderRadius: 'var(--radius-sm)', color: 'var(--danger)' }} title="Delete" onClick={() => handleAttemptDelete(item.name)}>
+                              <Trash2 size={13} />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

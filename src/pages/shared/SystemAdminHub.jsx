@@ -81,7 +81,7 @@ export default function SystemAdminHub() {
     <TabContainer tabs={visibleTabs}>
       {(activeTab) => (
         <Suspense fallback={<Loading />}>
-          {activeTab === 'stock-ledger' && <StockLedger />}
+          {activeTab === 'stock-ledger' && <StockLedger readOnly={String(activeUser?.role || '').trim().toLowerCase() === 'purchasing'} />}
           {activeTab === 'config' && <TenantAdminPanel />}
           {activeTab === 'audit-backup' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>

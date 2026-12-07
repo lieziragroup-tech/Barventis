@@ -23,7 +23,7 @@ export const DataProvider = ({ children }) => {
   const [activeBranchId, setActiveBranchId] = useState(() => api.getActiveBranchId());
 
   const roleNorm = String(activeUser?.role || '').trim();
-  const canSwitchBranch = roleNorm === 'Admin / Owner' || roleNorm === 'Admin  Owner' || roleNorm === 'Owner';
+  const canSwitchBranch = roleNorm === 'Admin / Owner' || roleNorm === 'Admin  Owner' || roleNorm === 'Owner' || roleNorm === 'Purchasing';
 
   const refreshBranches = useCallback(async () => {
     if (!isAuthenticated || !activeUser || roleNorm === 'Super Admin' || roleNorm === 'SuperAdmin') {

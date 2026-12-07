@@ -288,9 +288,9 @@ const deductStockSmart = async (materialId, deductQty, location = 'RESTO') => {
 };
 
 // Helper for encoding/decoding extended PO workflow metadata safely inside notes if DB columns are not yet migrated
-const PO_SENT_WF = new Set(['SENT', 'IN_ORDER', 'APPROVED']);
+const PO_SENT_WF = new Set(['SENT', 'IN_ORDER', 'APPROVED', 'ON_CHECKED', 'ACCEPTED', 'REJECTED']);
 const PO_RECV_WF = new Set(['RECEIVED', 'COMPLETED']);
-const PO_CANCEL_WF = new Set(['CANCELLED', 'CANCELED', 'REJECTED']);
+const PO_CANCEL_WF = new Set(['CANCELLED', 'CANCELED', 'CLOSED_REJECTED']);
 
 function mapPoWorkflowToDbStatus(wfUpper) {
   if (PO_SENT_WF.has(wfUpper)) return 'SENT';
@@ -325,23 +325,30 @@ function resolvePoUpdateFields(oldInv, prevMeta, opts) {
   return { wfUpper, nextSupplier, origSup };
 }
 
+function pickDefined(nextVal, prevVal) {
+  return nextVal !== undefined ? nextVal : prevVal;
+}
+
 function buildUpdatedPoMetaNotes(prevMeta, opts, origSup) {
-  const baseNotes = opts.notes !== undefined ? opts.notes : prevMeta.clean_notes;
-  const changeNote = opts.supplier_change_note !== undefined ? opts.supplier_change_note : prevMeta.supplier_change_note;
-  const rejReason = opts.rejection_reason !== undefined ? opts.rejection_reason : prevMeta.rejection_reason;
+  const baseNotes = pickDefined(opts.notes, prevMeta.clean_notes);
   const approvedAt = opts.nextWorkflow === 'APPROVED' ? new Date().toISOString() : prevMeta.approved_at;
   return packPoNotes(baseNotes, {
     approval_status: opts.nextWorkflow,
     division: prevMeta.division || 'BAR',
     original_supplier: origSup,
-    supplier_change_note: changeNote,
+    supplier_change_note: pickDefined(opts.supplier_change_note, prevMeta.supplier_change_note),
     requested_by_role: prevMeta.requested_by_role,
     requested_by_name: prevMeta.requested_by_name,
     approved_by_name: opts.approved_by_name || prevMeta.approved_by_name,
     approved_at: approvedAt,
-    rejection_reason: rejReason,
-    delivery_note_photo_url: prevMeta.delivery_note_photo_url,
-    delivery_note_no: prevMeta.delivery_note_no
+    rejection_reason: pickDefined(opts.rejection_reason, prevMeta.rejection_reason),
+    delivery_note_photo_url: pickDefined(opts.delivery_note_photo_url, prevMeta.delivery_note_photo_url),
+    delivery_note_no: pickDefined(opts.delivery_note_no, prevMeta.delivery_note_no),
+    receipt_check_items: pickDefined(opts.receipt_check_items, prevMeta.receipt_check_items),
+    receipt_check_note: pickDefined(opts.receipt_check_note, prevMeta.receipt_check_note),
+    receipt_waste_summary: pickDefined(opts.receipt_waste_summary, prevMeta.receipt_waste_summary),
+    checked_by_name: opts.checked_by_name || prevMeta.checked_by_name,
+    checked_at: opts.checked_at || prevMeta.checked_at
   });
 }
 
@@ -360,9 +367,9 @@ function parsePoMeta(inv) {
   }
   const dbStatus = String(inv?.status || 'DRAFT').toUpperCase();
   let workflowStatus = String(inv?.workflow_status || inv?.approval_status || meta.approval_status || dbStatus).toUpperCase();
-  if (dbStatus === 'RECEIVED' || dbStatus === 'GOODS_RECEIVED') workflowStatus = 'RECEIVED';
-  else if (dbStatus === 'SENT' && !['IN_ORDER', 'APPROVED', 'SENT'].includes(workflowStatus)) workflowStatus = 'IN_ORDER';
-  else if (dbStatus === 'CANCELLED' && workflowStatus !== 'REJECTED') workflowStatus = 'CANCELLED';
+  if ((dbStatus === 'RECEIVED' || dbStatus === 'GOODS_RECEIVED') && !['ACCEPTED', 'COMPLETED'].includes(workflowStatus)) workflowStatus = 'COMPLETED';
+  else if (dbStatus === 'SENT' && !['IN_ORDER', 'APPROVED', 'SENT', 'ON_CHECKED', 'ACCEPTED', 'REJECTED'].includes(workflowStatus)) workflowStatus = 'IN_ORDER';
+  else if (dbStatus === 'CANCELLED' && !['REJECTED', 'CLOSED_REJECTED', 'CANCELED'].includes(workflowStatus)) workflowStatus = 'CANCELLED';
 
   return {
     workflow_status: workflowStatus,
@@ -376,6 +383,11 @@ function parsePoMeta(inv) {
     rejection_reason: inv?.rejection_reason || meta.rejection_reason || '',
     delivery_note_photo_url: inv?.delivery_note_photo_url || meta.delivery_note_photo_url || null,
     delivery_note_no: inv?.delivery_note_no || meta.delivery_note_no || '',
+    receipt_check_items: meta.receipt_check_items || null,
+    receipt_check_note: meta.receipt_check_note || '',
+    receipt_waste_summary: meta.receipt_waste_summary || '',
+    checked_by_name: meta.checked_by_name || '',
+    checked_at: meta.checked_at || null,
     clean_notes: cleanNotes
   };
 }
@@ -3699,6 +3711,7 @@ export const api = {
       status: mapPoWorkflowToDbStatus(wfUpper),
       workflow_status: wfUpper,
       approval_status: wfUpper,
+      ...(opts.receipt_photo_url ? { receipt_photo_url: opts.receipt_photo_url } : {}),
       notes: packedNotes,
       updated_at: new Date().toISOString()
     }).eq('id', id).eq('tenant_id', tenantId);
@@ -3780,24 +3793,25 @@ export const api = {
     }
 
     const { deliveryNotePhotoUrl = null, deliveryNoteNo = '' } = payload;
-    if (photoUrl || signatureUrl || gps || deliveryNotePhotoUrl || deliveryNoteNo) {
+    if (photoUrl || signatureUrl || gps || deliveryNotePhotoUrl || deliveryNoteNo || payload.nextWorkflowStatus) {
       let curQ = supabase.from('invoices').select('notes').eq('id', id).eq('tenant_id', tenantId);
       if (branchId) curQ = curQ.eq('branch_id', branchId);
       const { data: curInv } = await curQ.maybeSingle();
       const curMeta = parsePoMeta(curInv || {});
       const updatedNotes = packPoNotes(curMeta.clean_notes, {
         ...curMeta,
-        approval_status: 'RECEIVED',
+        approval_status: payload.nextWorkflowStatus || 'ACCEPTED',
         delivery_note_photo_url: deliveryNotePhotoUrl || curMeta.delivery_note_photo_url,
         delivery_note_no: deliveryNoteNo || curMeta.delivery_note_no
       });
 
+      const targetWf = String(payload.nextWorkflowStatus || 'ACCEPTED').toUpperCase();
       let proofQ = supabase.from('invoices').update({
-        receipt_photo_url: photoUrl,
-        receipt_signature_url: signatureUrl,
-        receipt_gps: gps,
-        workflow_status: 'COMPLETED',
-        approval_status: 'COMPLETED',
+        ...(photoUrl ? { receipt_photo_url: photoUrl } : {}),
+        ...(signatureUrl ? { receipt_signature_url: signatureUrl } : {}),
+        ...(gps ? { receipt_gps: gps } : {}),
+        workflow_status: targetWf,
+        approval_status: targetWf,
         notes: updatedNotes,
         updated_at: new Date().toISOString()
       }).eq('id', id).eq('tenant_id', tenantId);

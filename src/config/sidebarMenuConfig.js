@@ -135,7 +135,8 @@ export function getSidebarGroupsForRole({
         { to: `${basePath}/procurement?tab=invoicing`, label: 'Daftar & Buat PO', subtitle: 'Buat PO baru, proses dan terima barang', icon: ShoppingBag },
         { to: basePath, exact: true, label: 'Ringkasan PO', subtitle: 'Total belanja dan status PO bulan ini', icon: LayoutDashboard },
         { to: `${basePath}/procurement?tab=supplier`, label: 'Bandingkan Harga', subtitle: 'Perbandingan harga antar supplier', icon: Tag },
-        { to: `${basePath}/procurement?tab=rekap`, label: 'Supplier & Rekap', subtitle: 'Daftar supplier, rekap Tgl 1-31 dan Petty Cash', icon: Building2 }
+        { to: `${basePath}/procurement?tab=rekap`, label: 'Supplier & Rekap', subtitle: 'Daftar supplier, rekap Tgl 1-31 dan Petty Cash', icon: Building2 },
+        { to: `${basePath}/sistem?tab=stock-ledger`, label: 'Pantau Stok Cabang', subtitle: 'Lihat stok BSD, Kasuna dan Central (Baca Saja)', icon: PackageCheck }
       ]
     },
     Kasir: {

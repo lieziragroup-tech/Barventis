@@ -9,6 +9,13 @@ import { useData } from '../../contexts/DataContext';
 import { getUserDivisionScope, getMaterialDivision } from '../../services/locationService';
 import ComparePriceModal from '../../components/modals/ComparePriceModal';
 import CreatePoSlideOver from '../../components/modals/CreatePoSlideOver';
+import PoReceiptCheckModal from '../../components/procurement/PoReceiptCheckModal';
+import {
+  resolvePoRowActions,
+  PO_STATUS_BADGE_META,
+  buildSupplierWaUrl,
+  findSupportingSuppliersForPo
+} from '../../components/procurement/poWorkflowHelpers';
 import { useAuth } from '../../contexts/AuthContext';
 import { supabase } from '../../lib/supabase';
 import BulkImport from '../../components/BulkImport';
@@ -24,68 +31,6 @@ import { TableSkeletonRows, TableLoadingOverlay } from '../../components/shared/
 
 const rowUid = () => (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `r${Date.now()}${Math.random()}`);
 const blankLineItem = () => ({ material_id: null, item_name: '', qty: 1, unit_price: 0, unit: 'pck', _uid: rowUid() });
-
-const TERMINAL_WF_SET = new Set(['COMPLETED', 'RECEIVED', 'REJECTED', 'CANCELLED', 'CANCELED']);
-const TERMINAL_DB_SET = new Set(['RECEIVED', 'CANCELLED', 'CANCELED']);
-const PROCESSABLE_WF_SET = new Set(['REQUESTED', 'DRAFT']);
-const IN_ORDER_WF_SET = new Set(['IN_ORDER', 'APPROVED', 'SENT']);
-const NO_PO_ACTIONS = Object.freeze({
-  canAccHeadBar: false,
-  canProcessPo: false,
-  canContactSupplier: false,
-  canMarkInOrder: false,
-  canReceiveOrReject: false,
-  canCancel: false
-});
-
-function pickPoWorkflowCode(inv) {
-  if (!inv) return 'REQUESTED';
-  if (inv.workflow_status) return String(inv.workflow_status).toUpperCase();
-  if (inv.approval_status) return String(inv.approval_status).toUpperCase();
-  if (inv.status) return String(inv.status).toUpperCase();
-  return 'REQUESTED';
-}
-
-function getPoFieldUpper(inv, field, fallback) {
-  if (!inv || !inv[field]) return fallback;
-  return String(inv[field]).toUpperCase();
-}
-
-function canRoleReceivePo(loc, roles) {
-  if (roles.isPurchasing) return true;
-  if (loc === 'CENTRAL') return Boolean(roles.isCentral);
-  return Boolean(roles.isHeadBar);
-}
-
-function resolvePurchasingStageActions(wf, isPurch, inOrder) {
-  if (!isPurch || inOrder) {
-    return { canProcessPo: false, canContactSupplier: false, canMarkInOrder: false };
-  }
-  return {
-    canProcessPo: PROCESSABLE_WF_SET.has(wf),
-    canContactSupplier: wf === 'ON_REVIEW',
-    canMarkInOrder: wf === 'VALIDATION_SUPPLIER'
-  };
-}
-
-// McCabe-safe strict PO stage-action resolver (V(G) <= 6) — strictly non-overlapping stage actions
-export function resolvePoRowActions(inv, roles = {}) {
-  const wf = pickPoWorkflowCode(inv);
-  const dbStatus = getPoFieldUpper(inv, 'status', 'DRAFT');
-  if (TERMINAL_WF_SET.has(wf) || TERMINAL_DB_SET.has(dbStatus)) {
-    return NO_PO_ACTIONS;
-  }
-  const loc = getPoFieldUpper(inv, 'location', 'RESTO');
-  const inOrder = IN_ORDER_WF_SET.has(wf) || dbStatus === 'SENT';
-  const isPurch = Boolean(roles.isPurchasing);
-  const purchActions = resolvePurchasingStageActions(wf, isPurch, inOrder);
-  return {
-    ...purchActions,
-    canAccHeadBar: Boolean(roles.isHeadBar) && wf === 'PENDING_HEADBAR',
-    canReceiveOrReject: inOrder && canRoleReceivePo(loc, roles),
-    canCancel: isPurch
-  };
-}
 
 export default function Invoicing() {
   const { stock, showToast: toast, handleCreateInvoice: onCreateInvoice, refreshData, activeBranchId } = useData();
@@ -129,7 +74,7 @@ export default function Invoicing() {
   const isCentral = rawRole === 'central';
   const isHeadBar = rawRole === 'head bar' || rawRole === 'supervisor';
   const isRekanBar = rawRole === 'rekan bar' || rawRole === 'bar' || rawRole === 'barista';
-  const canSeePoPrices = isOwner || isPurchasing || isHeadBar;
+  const canSeePoPrices = isOwner || isPurchasing || isHeadBar || isCentral;
   const userDivisionScope = getUserDivisionScope(activeUser?.role);
 
   // Goods Receipt Modal States (Dual Photo: Physical Goods + Delivery Note / Surat Jalan / Resi)
@@ -152,6 +97,8 @@ export default function Invoicing() {
   const [compareItemForPo, setCompareItemForPo] = useState(null);
   const [savingReviewPo, setSavingReviewPo] = useState(false);
   const [busyPoId, setBusyPoId] = useState(null);
+  const [checkReceiptModalInv, setCheckReceiptModalInv] = useState(null);
+  const [savingCheckModal, setSavingCheckModal] = useState(false);
   const [showQuickAddSupplier, setShowQuickAddSupplier] = useState(false);
   const [quickSupForm, setQuickSupForm] = useState({ name: '', phone: '', contact_person: '' });
   const [savingQuickSup, setSavingQuickSup] = useState(false);
@@ -552,7 +499,7 @@ export default function Invoicing() {
         supplier_change_note: invoiceToSubmit.supplier_change_note || '',
         requested_by_role: activeUser?.role || 'Staff',
         requested_by_name: activeUser?.name || 'Staf Cabang',
-        workflow_status: isCentral ? 'PENDING_HEADBAR' : 'REQUESTED'
+        workflow_status: 'REQUESTED'
       };
       await onCreateInvoice(enrichedInvoice);
       setShowConfirmModal(false);
@@ -655,7 +602,7 @@ export default function Invoicing() {
 
   // Status Actions: Reject PO oleh pihak tujuan (barang/harga tidak sesuai + catatan wajib)
   const handleRejectPO = (inv) => {
-    setPoActionNote('');
+    setPoActionNote(inv.receipt_waste_summary || inv.receipt_check_note || '');
     setPoActionDialog({
       type: 'REJECT_PO',
       title: 'Tolak Penerimaan PO (Rejected)',
@@ -682,6 +629,93 @@ export default function Invoicing() {
       await refreshData();
     } catch (err) {
       if (toast) toast(err.message || 'Gagal menolak PO', 'error');
+    }
+  };
+
+  // v7.5 Stage 3: Head Bar / Central klik Barang Diterima -> langsung ON_CHECKED + buka Modal Checklist
+  const handleMarkArrivedAndCheck = async (inv) => {
+    try {
+      await api.updatePoWorkflowAndSupplier(inv.id, {
+        workflow_status: 'ON_CHECKED',
+        checked_by_name: activeUser?.name || activeUser?.role || 'Penerima',
+        checked_at: new Date().toISOString()
+      });
+      const updatedInv = { ...inv, workflow_status: 'ON_CHECKED' };
+      setCheckReceiptModalInv(updatedInv);
+      if (toast) toast(`PO ${inv.invoice_no} berstatus On Checked. Silakan isi checklist barang, harga, foto, dan waste.`, 'info');
+      await reloadInvoices();
+    } catch (err) {
+      if (toast) toast(err.message || 'Gagal mengubah status ke On Checked', 'error');
+    }
+  };
+
+  const uploadOptionalCheckPhoto = async (file, folder, fallbackUrl) => {
+    if (!file || !api.uploadReceiptFile) return fallbackUrl || null;
+    return api.uploadReceiptFile(file, folder).catch(() => fallbackUrl || null);
+  };
+
+  // v7.5 Stage 3b: Simpan hasil checklist & foto tanpa mengubah status (tetap ON_CHECKED)
+  const handleSaveReceiptCheck = async (payload) => {
+    setSavingCheckModal(true);
+    try {
+      const goodsUrl = await uploadOptionalCheckPhoto(payload.goodsPhotoFile, 'goods', payload.invoice.receipt_photo_url);
+      const noteUrl = await uploadOptionalCheckPhoto(payload.notePhotoFile, 'delivery_note', payload.invoice.delivery_note_photo_url);
+      await api.updatePoWorkflowAndSupplier(payload.invoice.id, {
+        workflow_status: 'ON_CHECKED',
+        items: payload.items,
+        delivery_note_no: payload.delivery_note_no,
+        receipt_photo_url: goodsUrl,
+        delivery_note_photo_url: noteUrl,
+        receipt_check_items: payload.receipt_check_items,
+        receipt_check_note: payload.receipt_check_note,
+        receipt_waste_summary: payload.receipt_waste_summary,
+        checked_by_name: activeUser?.name || activeUser?.role || 'Penerima',
+        checked_at: new Date().toISOString()
+      });
+      setCheckReceiptModalInv(null);
+      if (toast) toast(`Checklist PO ${payload.invoice.invoice_no} tersimpan. Silakan pilih Terima Barang (Accept) atau Reject.`, 'success');
+      await reloadInvoices();
+    } catch (err) {
+      if (toast) toast(err.message || 'Gagal menyimpan checklist penerimaan', 'error');
+    } finally {
+      setSavingCheckModal(false);
+    }
+  };
+
+  // v7.5 Stage 4a: Head Bar / Central klik Terima Barang (Accept) -> Stok langsung masuk + status ACCEPTED untuk Purchasing
+  const handleAcceptCheckedPo = async (inv) => {
+    try {
+      await api.receiveInvoice(inv.id, {
+        items: inv.items || [],
+        priceAdjustedOnReceipt: true,
+        deliveryNoteNo: inv.delivery_note_no || '',
+        photoUrl: inv.receipt_photo_url || null,
+        deliveryNotePhotoUrl: inv.delivery_note_photo_url || null,
+        nextWorkflowStatus: 'ACCEPTED',
+        branch_id: activeBranchId
+      });
+      if (toast) toast(`PO ${inv.invoice_no} diterima (Accepted) dan stok langsung masuk gudang ${inv.location || 'RESTO'}. Menunggu Purchasing menyelesaikan PO.`, 'success');
+      await reloadInvoices();
+      await refreshData();
+    } catch (err) {
+      if (toast) toast(err.message || 'Gagal menerima barang PO', 'error');
+    }
+  };
+
+  // v7.5 Stage 5: Purchasing menyelesaikan PO setelah status ACCEPTED atau REJECTED
+  const handleFinalizePoByPurchasing = async (inv) => {
+    const wf = String(inv.workflow_status || inv.approval_status || '').toUpperCase();
+    const finalWf = wf === 'REJECTED' ? 'CLOSED_REJECTED' : 'COMPLETED';
+    try {
+      await api.updatePoWorkflowAndSupplier(inv.id, { workflow_status: finalWf });
+      const msg = finalWf === 'COMPLETED'
+        ? `PO ${inv.invoice_no} telah diselesaikan (Completed).`
+        : `PO ${inv.invoice_no} yang ditolak telah ditutup (Selesai - Rejected).`;
+      if (toast) toast(msg, 'success');
+      await reloadInvoices();
+      await refreshData();
+    } catch (err) {
+      if (toast) toast(err.message || 'Gagal menyelesaikan PO', 'error');
     }
   };
 
@@ -956,42 +990,25 @@ export default function Invoicing() {
     }
   };
 
-  // Status badge supporting 4-stage PO workflow
+  // Status badge supporting full v7.5 PO workflow (Requested -> In Order -> On Checked -> Accepted/Rejected -> Completed)
   const statusBadge = (status, workflowStatus) => {
-    const wf = workflowStatus || status;
-    const map = {
-      PENDING_HEADBAR: { label: 'ACC Head Bar', bg: 'rgba(139, 92, 246, 0.14)', color: '#7c3aed', border: 'rgba(139, 92, 246, 0.35)' },
-      REQUESTED: { label: 'Requested', bg: 'rgba(100, 116, 139, 0.12)', color: '#475569', border: 'rgba(100, 116, 139, 0.3)' },
-      DRAFT: { label: 'Requested', bg: 'rgba(100, 116, 139, 0.12)', color: '#475569', border: 'rgba(100, 116, 139, 0.3)' },
-      ON_REVIEW: { label: 'On Review', bg: 'rgba(245, 158, 11, 0.14)', color: '#d97706', border: 'rgba(245, 158, 11, 0.35)' },
-      PENDING_APPROVAL: { label: 'On Review', bg: 'rgba(245, 158, 11, 0.14)', color: '#d97706', border: 'rgba(245, 158, 11, 0.35)' },
-      VALIDATION_SUPPLIER: { label: 'Validation Supplier', bg: 'rgba(99, 102, 241, 0.14)', color: '#4f46e5', border: 'rgba(99, 102, 241, 0.35)' },
-      IN_ORDER: { label: 'In Order', bg: 'rgba(59, 130, 246, 0.14)', color: '#2563eb', border: 'rgba(59, 130, 246, 0.35)' },
-      SENT: { label: 'In Order', bg: 'rgba(59, 130, 246, 0.14)', color: '#2563eb', border: 'rgba(59, 130, 246, 0.35)' },
-      APPROVED: { label: 'In Order', bg: 'rgba(59, 130, 246, 0.14)', color: '#2563eb', border: 'rgba(59, 130, 246, 0.35)' },
-      COMPLETED: { label: 'Completed', bg: 'rgba(16, 185, 129, 0.14)', color: '#059669', border: 'rgba(16, 185, 129, 0.35)' },
-      RECEIVED: { label: 'Completed', bg: 'rgba(16, 185, 129, 0.14)', color: '#059669', border: 'rgba(16, 185, 129, 0.35)' },
-      GOODS_RECEIVED: { label: 'Completed', bg: 'rgba(16, 185, 129, 0.14)', color: '#059669', border: 'rgba(16, 185, 129, 0.35)' },
-      REJECTED: { label: 'Rejected', bg: 'rgba(239, 68, 68, 0.14)', color: '#dc2626', border: 'rgba(239, 68, 68, 0.35)' },
-      CANCELED: { label: 'Canceled', bg: 'rgba(225, 29, 72, 0.12)', color: '#be123c', border: 'rgba(225, 29, 72, 0.3)' },
-      CANCELLED: { label: 'Canceled', bg: 'rgba(225, 29, 72, 0.12)', color: '#be123c', border: 'rgba(225, 29, 72, 0.3)' }
-    };
-    const s = map[wf] || map[status] || { label: wf, bg: 'rgba(100, 116, 139, 0.12)', color: '#475569', border: 'rgba(100, 116, 139, 0.3)' };
-    
+    const wf = String(workflowStatus || status || 'REQUESTED').toUpperCase();
+    const cfg = PO_STATUS_BADGE_META[wf] || PO_STATUS_BADGE_META.REQUESTED;
     return (
-      <span style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        padding: '3px 10px',
-        borderRadius: '12px',
-        fontSize: '0.72rem',
-        fontWeight: 700,
-        letterSpacing: '0.03em',
-        background: s.bg,
-        color: s.color,
-        border: `1px solid ${s.border}`
-      }}>
-        {s.label}
+      <span
+        style={{
+          display: 'inline-block',
+          padding: '3px 10px',
+          borderRadius: '999px',
+          fontSize: '0.73rem',
+          fontWeight: 700,
+          background: cfg.bg,
+          color: cfg.color,
+          border: `1px solid ${cfg.border}`,
+          whiteSpace: 'nowrap'
+        }}
+      >
+        {cfg.label}
       </span>
     );
   };
@@ -1408,54 +1425,54 @@ Catatan: ${inv.notes || '-'}`,
                               const isBusy = busyPoId === inv.id;
                               return (
                                 <>
-                                  {act.canContactSupplier && (
-                                    <button
-                                      type="button"
-                                      disabled={isBusy}
-                                      className="btn btn-secondary"
-                                      style={{ padding: '5px 9px', borderRadius: 'var(--radius-sm)', fontSize: '0.72rem', fontWeight: 700, color: '#059669', borderColor: 'rgba(16, 185, 129, 0.4)', whiteSpace: 'nowrap' }}
-                                      title="Hubungi Supplier via WhatsApp -> ubah status ke Validation Supplier"
-                                      onClick={async () => { setBusyPoId(inv.id); try { await handleContactSupplierWA(inv); } finally { setBusyPoId(null); } }}
-                                    >
-                                      Hubungi Supplier
-                                    </button>
-                                  )}
-
                                   {act.canProcessPo && (
                                     <button
                                       type="button"
                                       disabled={isBusy}
                                       className="btn btn-primary"
                                       style={{ padding: '5px 10px', borderRadius: 'var(--radius-sm)', fontSize: '0.73rem', fontWeight: 700, whiteSpace: 'nowrap' }}
-                                      title="Review supplier & harga atau kirim pesanan (In Order)"
+                                      title="Analisis PO, hubungi WA supplier, isi hasil deal & ubah ke In Order"
                                       onClick={() => openReviewPoModal(inv)}
                                     >
                                       Proses PO
                                     </button>
                                   )}
 
-                                  {act.canMarkInOrder && (
+                                  {act.canMarkArrived && (
                                     <button
                                       type="button"
                                       disabled={isBusy}
                                       className="btn btn-primary"
-                                      style={{ padding: '5px 10px', borderRadius: 'var(--radius-sm)', fontSize: '0.73rem', fontWeight: 700, background: '#2563eb', borderColor: '#2563eb', whiteSpace: 'nowrap' }}
-                                      title="Supplier menyanggupi pesanan -> ubah status ke In Order"
-                                      onClick={async () => { setBusyPoId(inv.id); try { await handleMarkInOrder(inv); } finally { setBusyPoId(null); } }}
+                                      style={{ padding: '5px 10px', borderRadius: 'var(--radius-sm)', fontSize: '0.73rem', fontWeight: 700, background: '#0284c7', borderColor: '#0284c7', whiteSpace: 'nowrap' }}
+                                      title="Konfirmasi barang tiba -> status jadi On Checked dan buka modal checklist"
+                                      onClick={async () => { setBusyPoId(inv.id); try { await handleMarkArrivedAndCheck(inv); } finally { setBusyPoId(null); } }}
                                     >
-                                      In Order
+                                      Barang Diterima
                                     </button>
                                   )}
 
-                                  {act.canReceiveOrReject && (
+                                  {act.canOpenCheckModal && (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      className="btn btn-secondary"
+                                      style={{ padding: '5px 8px', borderRadius: 'var(--radius-sm)', fontSize: '0.72rem', fontWeight: 700, color: '#a16207', borderColor: '#fde047', whiteSpace: 'nowrap' }}
+                                      title="Buka kembali modal checklist barang, harga, foto & waste"
+                                      onClick={() => setCheckReceiptModalInv(inv)}
+                                    >
+                                      Checklist
+                                    </button>
+                                  )}
+
+                                  {act.canAcceptOrReject && (
                                     <>
                                       <button
                                         type="button"
                                         disabled={isBusy}
                                         className="btn btn-success"
                                         style={{ padding: '5px 10px', borderRadius: 'var(--radius-sm)', fontSize: '0.73rem', fontWeight: 700, whiteSpace: 'nowrap' }}
-                                        title="Konfirmasi barang sampai di tujuan (Completed)"
-                                        onClick={() => openReceiveModal(inv)}
+                                        title="Accept: Terima barang dan masukkan stok ke gudang"
+                                        onClick={async () => { setBusyPoId(inv.id); try { await handleAcceptCheckedPo(inv); } finally { setBusyPoId(null); } }}
                                       >
                                         Terima Barang
                                       </button>
@@ -1464,12 +1481,25 @@ Catatan: ${inv.notes || '-'}`,
                                         disabled={isBusy}
                                         className="btn btn-secondary"
                                         style={{ padding: '5px 8px', borderRadius: 'var(--radius-sm)', fontSize: '0.72rem', fontWeight: 700, color: '#dc2626', whiteSpace: 'nowrap' }}
-                                        title="Tolak barang tidak sesuai (Rejected)"
-                                        onClick={async () => { setBusyPoId(inv.id); try { await handleRejectPO(inv); } finally { setBusyPoId(null); } }}
+                                        title="Reject: Tolak barang tidak sesuai"
+                                        onClick={() => handleRejectPO(inv)}
                                       >
-                                        Tolak
+                                        Reject
                                       </button>
                                     </>
+                                  )}
+
+                                  {act.canFinalizePo && (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      className="btn btn-primary"
+                                      style={{ padding: '5px 10px', borderRadius: 'var(--radius-sm)', fontSize: '0.73rem', fontWeight: 700, background: '#059669', borderColor: '#059669', whiteSpace: 'nowrap' }}
+                                      title="Selesaikan PO setelah keputusan Accept / Reject dari area penerima"
+                                      onClick={async () => { setBusyPoId(inv.id); try { await handleFinalizePoByPurchasing(inv); } finally { setBusyPoId(null); } }}
+                                    >
+                                      Selesaikan PO
+                                    </button>
                                   )}
                                 </>
                               );
@@ -2230,6 +2260,40 @@ Catatan: ${inv.notes || '-'}`,
               </div>
             )}
 
+            {(() => {
+              const supTargets = findSupportingSuppliersForPo(reviewPoModal, suppliersList, stock);
+              if (supTargets.length === 0) return null;
+              return (
+                <div style={{ padding: '12px 14px', borderRadius: '10px', background: 'rgba(16, 185, 129, 0.06)', border: '1px solid rgba(16, 185, 129, 0.25)', marginBottom: '14px' }}>
+                  <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#065f46', marginBottom: '8px' }}>
+                    Komunikasi Supplier via WhatsApp (Supplier yang mendukung item PO ini):
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                    {supTargets.map(sup => (
+                      <a
+                        key={sup.name}
+                        href={buildSupplierWaUrl(sup.name, sup.phone, reviewPoModal, tenantName || 'Tim Purchasing')}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn btn-secondary"
+                        style={{
+                          padding: '5px 10px',
+                          fontSize: '0.75rem',
+                          fontWeight: 700,
+                          color: '#047857',
+                          borderColor: sup.isCurrent ? '#10b981' : 'var(--border)',
+                          background: sup.isCurrent ? '#ecfdf5' : 'var(--bg-primary)',
+                          textDecoration: 'none'
+                        }}
+                      >
+                        Chat WA: {sup.name}{sup.phone ? ` (${sup.phone})` : ''}
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+
             <div className="table-container" style={{ marginBottom: '16px', maxHeight: '320px', overflowY: 'auto' }}>
               <table className="custom-table" style={{ fontSize: '0.82rem' }}>
                 <thead>
@@ -2331,7 +2395,7 @@ Catatan: ${inv.notes || '-'}`,
                   onClick={(e) => handleSavePurchasingReview(e, true)}
                   disabled={savingReviewPo}
                 >
-                  {savingReviewPo ? 'Memproses...' : 'Simpan & Pesan'}
+                  {savingReviewPo ? 'Memproses...' : 'Proses PO (In Order)'}
                 </button>
               </div>
             </div>
@@ -2438,7 +2502,18 @@ Catatan: ${inv.notes || '-'}`,
         ]}
       />
 
-      {/* Custom In-App Double-Check Dialog for PO Actions */}
+      {/* v7.5 On Checked Receipt Checklist Modal */}
+      {checkReceiptModalInv && (
+        <PoReceiptCheckModal
+          invoice={checkReceiptModalInv}
+          canSeePoPrices={canSeePoPrices}
+          saving={savingCheckModal}
+          onSaveAndClose={handleSaveReceiptCheck}
+          onClose={() => setCheckReceiptModalInv(null)}
+        />
+      )}
+
+            {/* Custom In-App Double-Check Dialog for PO Actions */}
       {poActionDialog && (
         <div
           className="modal-overlay"
@@ -2467,6 +2542,21 @@ Catatan: ${inv.notes || '-'}`,
               {poActionDialog.message}
               {(poActionDialog.type === 'CANCEL_PO' || poActionDialog.type === 'REJECT_PO') && (
                 <div style={{ marginTop: '12px' }}>
+                  {poActionDialog.type === 'CANCEL_PO' && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '8px' }}>
+                      {['Stok cabang/Central masih tersedia', 'Order ganda / duplikat', 'Supplier kosong / tunda order'].map(preset => (
+                        <button
+                          key={preset}
+                          type="button"
+                          className="btn btn-secondary"
+                          style={{ padding: '3px 8px', fontSize: '0.72rem', fontWeight: 600 }}
+                          onClick={() => setPoActionNote(preset)}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <label className="form-label" style={{ fontSize: '0.76rem', fontWeight: 700, display: 'block', marginBottom: '4px' }}>
                     Catatan Alasan (Wajib diisi) *
                   </label>
@@ -2507,10 +2597,12 @@ Catatan: ${inv.notes || '-'}`,
                     executeKirimPO(poActionDialog.invoice);
                   } else if (poActionDialog.type === 'CANCEL_PO') {
                     executeCancelPO(poActionDialog.invoice);
+                  } else if (poActionDialog.type === 'REJECT_PO') {
+                    executeRejectPO(poActionDialog.invoice);
                   }
                 }}
               >
-                {poActionDialog.type === 'CANCEL_PO' ? 'Batalkan PO' : 'Lanjutkan'}
+                {poActionDialog.type === 'CANCEL_PO' ? 'Batalkan PO' : poActionDialog.type === 'REJECT_PO' ? 'Reject PO' : 'Lanjutkan'}
               </button>
             </div>
           </div>
