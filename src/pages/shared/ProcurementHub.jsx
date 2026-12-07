@@ -12,7 +12,7 @@ const Marketlist = lazyWithRetry(() => import('./Marketlist'));
 const ALL_TABS = [
   { key: 'invoicing', label: 'PO & Penerimaan', icon: FileText },
   { key: 'rekap', label: 'Rekap Belanja & Tempo', icon: Receipt },
-  { key: 'supplier', label: 'Supplier & Harga Bahan', icon: Building2 },
+  { key: 'supplier', label: 'Marketlist & Supplier', icon: Building2 },
 ];
 
 const CENTRAL_TABS = [
