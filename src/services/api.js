@@ -2840,7 +2840,22 @@ export const api = {
         console.warn('Transfer requests not available in DB transaction_type enum:', error.message);
         return [];
       }
-      return data || [];
+      const rows = data || [];
+      if (rows.length === 0) return [];
+      // Filter out requests already resolved via [REQ_ID:<id>] (RLS blocks DELETE/UPDATE on transactions for non-SuperAdmin)
+      let resQ = supabase.from('transactions')
+        .select('notes')
+        .eq('tenant_id', tenantId)
+        .eq('type', 'TRANSFER')
+        .ilike('notes', '%[REQ_ID:%');
+      if (branchId) resQ = resQ.eq('branch_id', branchId);
+      const { data: resolvedRows } = await resQ;
+      const resolvedIds = new Set();
+      for (const r of (resolvedRows || [])) {
+        const m = String(r.notes || '').match(/\[REQ_ID:([^\]]+)\]/);
+        if (m) resolvedIds.add(String(m[1]));
+      }
+      return rows.filter(r => !resolvedIds.has(String(r.id)));
     } catch (err) {
       if (String(err?.message || '').includes('branch_id')) throw err;
       console.warn('Error in getTransferRequests:', err);
@@ -2851,37 +2866,61 @@ export const api = {
   approveTransferRequest: async (txId, branchIdArg = null) => {
     const tenantId = await requireTenantId();
     const branchId = await requireBranchId(branchIdArg);
-    let txQ = supabase.from('transactions').select('*').eq('id', txId).eq('tenant_id', tenantId);
-    if (branchId) txQ = txQ.eq('branch_id', branchId);
-    const { data: tx, error: fetchErr } = await txQ.single();
+    const { data: tx, error: fetchErr } = await supabase
+      .from('transactions')
+      .select('*')
+      .eq('id', txId)
+      .eq('tenant_id', tenantId)
+      .single();
     if (fetchErr || !tx) throw new Error('Request tidak ditemukan.');
 
     const match = tx.notes ? tx.notes.match(/Request Transfer \[([^\]]+) ➔ ([^\]]+)\]/) : null;
-    const source = match ? match[1] : 'Central Warehouse';
-    const target = match ? match[2] : 'Resto Bar';
+    const source = match ? match[1] : 'Central';
+    const target = match ? match[2] : 'Resto';
 
-    // Execute real transfer
     await api.createTransfer({
       material_id: tx.material_id,
       quantity: tx.qty,
       source_branch: source,
       target_branch: target,
-      notes: 'Disetujui dari Request',
+      notes: `[REQ_ID:${txId}] Disetujui dari Request`,
       branch_id: tx.branch_id || branchId
     });
 
-    // Delete the request
-    let delQ = supabase.from('transactions').delete().eq('id', txId).eq('tenant_id', tenantId);
-    if (branchId) delQ = delQ.eq('branch_id', branchId);
-    await delQ;
+    await supabase.from('transactions').delete().eq('id', txId).eq('tenant_id', tenantId).then(() => {}).catch(() => {});
   },
 
-  rejectTransferRequest: async (txId, branchIdArg = null) => {
+  rejectTransferRequest: async (txId, reason = '', branchIdArg = null) => {
     const tenantId = await requireTenantId();
     const branchId = await requireBranchId(branchIdArg);
-    let delQ = supabase.from('transactions').delete().eq('id', txId).eq('tenant_id', tenantId);
-    if (branchId) delQ = delQ.eq('branch_id', branchId);
-    await delQ;
+    const { data: tx, error: fetchErr } = await supabase
+      .from('transactions')
+      .select('*')
+      .eq('id', txId)
+      .eq('tenant_id', tenantId)
+      .single();
+    if (fetchErr || !tx) throw new Error('Permintaan transfer tidak ditemukan.');
+
+    const match = tx.notes ? tx.notes.match(/Request Transfer \[([^\]]+) ➔ ([^\]]+)\]/) : null;
+    const source = match ? match[1] : 'Central';
+    const target = match ? match[2] : 'Resto';
+    const cleanReason = String(reason || '').trim();
+    const rejNotes = `[TRANSFER_REJECTED] [REQ_ID:${txId}] Transfer [${source} ➔ ${target}] Ditolak${cleanReason ? ': ' + cleanReason : ''}`;
+
+    const { error: insErr } = await supabase.from('transactions').insert({
+      tenant_id: tenantId,
+      ...(tx.branch_id || branchId ? { branch_id: tx.branch_id || branchId } : {}),
+      date: todayWIB(),
+      material_id: tx.material_id,
+      type: 'TRANSFER',
+      location: tx.location || 'RESTO',
+      qty: Number(tx.qty || 0),
+      amount: 0,
+      notes: rejNotes
+    });
+    if (insErr) throw new Error('Gagal mencatat penolakan transfer: ' + insErr.message);
+
+    await supabase.from('transactions').delete().eq('id', txId).eq('tenant_id', tenantId).then(() => {}).catch(() => {});
   },
 
   getTransfers: async (branchIdArg = null) => {

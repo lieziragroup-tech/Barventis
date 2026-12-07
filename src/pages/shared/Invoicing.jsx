@@ -34,7 +34,7 @@ const blankLineItem = () => ({ material_id: null, item_name: '', qty: 1, unit_pr
 
 export default function Invoicing() {
   const { stock, showToast: toast, handleCreateInvoice: onCreateInvoice, refreshData, activeBranchId } = useData();
-  const { activeUser, tenantName } = useAuth();
+  const { activeUser, profile, tenantName } = useAuth();
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showBulkImport, setShowBulkImport] = useState(false);
   const [viewInvoice, setViewInvoice] = useState(null);
@@ -69,11 +69,12 @@ export default function Invoicing() {
 
   const [searchParams, setSearchParams] = useSearchParams();
   const rawRole = String(activeUser?.role || '').trim().toLowerCase();
-  const subRole = String(activeUser?.sub_role || '').trim().toLowerCase();
+  const subRole = String(activeUser?.sub_role || profile?.sub_role || '').trim().toLowerCase();
+  const displayNameLower = String(activeUser?.name || profile?.name || '').toLowerCase();
   const isOwner = ['admin / owner', 'admin  owner', 'owner', 'super admin', 'superadmin'].includes(rawRole);
   const isPurchasing = rawRole === 'purchasing';
   const isCentral = rawRole === 'central';
-  const isHeadBar = rawRole === 'head bar' || rawRole === 'supervisor' || subRole === 'head bar' || subRole === 'head_bar';
+  const isHeadBar = rawRole === 'head bar' || rawRole === 'supervisor' || subRole === 'head bar' || subRole === 'head_bar' || displayNameLower.includes('head bar');
   const isRekanBar = !isHeadBar && (rawRole === 'rekan bar' || rawRole === 'bar' || rawRole === 'barista');
   const canSeePoPrices = isOwner || isPurchasing || isHeadBar || isCentral;
   const userDivisionScope = getUserDivisionScope(activeUser?.role);
@@ -1408,7 +1409,7 @@ Catatan: ${inv.notes || '-'}`,
                           )}
                         </td>
                         <td style={{ textAlign: 'center' }} className="no-print">
-                          <div style={{ display: 'inline-flex', gap: '6px', alignItems: 'center', flexWrap: 'nowrap', whiteSpace: 'nowrap', justifyContent: 'center' }}>
+                          <div style={{ display: 'inline-flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center' }}>
                             {/* Detail Modal */}
                             <button
                               className="btn btn-secondary"
@@ -1635,6 +1636,20 @@ Catatan: ${inv.notes || '-'}`,
                       Chat WA
                     </button>
                   </>
+                )}
+                {resolvePoRowActions(viewInvoice, { isPurchasing, isHeadBar, isCentral }).canCancel && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ padding: '6px 12px', fontSize: '0.8rem', fontWeight: 700, color: 'var(--danger)', borderColor: 'rgba(220,38,38,0.35)' }}
+                    onClick={() => {
+                      const targetPo = viewInvoice;
+                      setViewInvoice(null);
+                      handleCancelPO(targetPo);
+                    }}
+                  >
+                    Batalkan PO
+                  </button>
                 )}
                 <button className="btn btn-secondary" style={{ padding: '6px 12px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '6px' }} onClick={() => handlePrintInvoice(viewInvoice)}>
                   <Download size={14} /> Cetak / PDF

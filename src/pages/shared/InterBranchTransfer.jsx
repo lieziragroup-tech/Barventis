@@ -496,8 +496,8 @@ export default function InterBranchTransfer() {
     setBusyTxId(txId);
     setLoading(true);
     try {
-      await api.rejectTransferRequest(txId);
-      if (showToast) showToast('Permintaan ditolak.', 'success');
+      await api.rejectTransferRequest(txId, 'Ditolak oleh Central');
+      if (showToast) showToast('Permintaan transfer ditolak dan masuk riwayat dengan status Ditolak.', 'info');
       await fetchTransfers();
     } catch (err) {
       if (showToast) showToast(err.message, 'error');

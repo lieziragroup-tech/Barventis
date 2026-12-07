@@ -66,6 +66,7 @@ export default function Dashboard() {
   const [transfersList, setTransfersList] = useState([]);
   const [shipmentsList, setShipmentsList] = useState([]);
   const [suppliersList, setSuppliersList] = useState([]);
+  const [transferRequestsList, setTransferRequestsList] = useState([]);
   const [loadingRoleData, setLoadingRoleData] = useState(false);
 
   // Filters for Central & Purchasing tables
@@ -126,14 +127,16 @@ export default function Dashboard() {
       isRekanBarRole ? Promise.resolve([]) : api.getInvoices().catch(() => []),
       isCentralRole ? api.getTransfers().catch(() => []) : Promise.resolve([]),
       (isCentralRole || isHeadBarRole || isRekanBarRole) && typeof api.getInterBranchShipments === 'function' ? api.getInterBranchShipments().catch(() => []) : Promise.resolve([]),
-      isPurchasingRole && typeof api.getSuppliers === 'function' ? api.getSuppliers().catch(() => []) : Promise.resolve([])
+      isPurchasingRole && typeof api.getSuppliers === 'function' ? api.getSuppliers().catch(() => []) : Promise.resolve([]),
+      isCentralRole && typeof api.getTransferRequests === 'function' ? api.getTransferRequests().catch(() => []) : Promise.resolve([])
     ])
-      .then(([invs, trfs, ships, sups]) => {
+      .then(([invs, trfs, ships, sups, trfReqs]) => {
         if (!active) return;
         setInvoicesList(invs || []);
         setTransfersList(trfs || []);
         setShipmentsList(ships || []);
         setSuppliersList(sups || []);
+        setTransferRequestsList(trfReqs || []);
       })
       .finally(() => {
         if (active) setLoadingRoleData(false);
@@ -189,6 +192,7 @@ export default function Dashboard() {
     periodTransfers.forEach(trf => {
       const src = String(trf.source_branch || 'Central Warehouse');
       const tgt = String(trf.target_branch || 'Resto Bar');
+      if (String(trf.status || '').toUpperCase() === 'REJECTED') return;
       if (!isCentralTransfer({ from_location: src, to_location: tgt })) return;
       const isFromCentral = src.toLowerCase().includes('central');
       const val = Number(trf.amount) || (Number(trf.qty || 0) * Number(trf.price || 0));
@@ -354,6 +358,7 @@ export default function Dashboard() {
     const totalOutboundQty = destinations.reduce((s, x) => s + x.totalQty, 0);
 
     return {
+      pendingRequests: transferRequestsList || [],
       destinations,
       inboundSources,
       unifiedMovements,
@@ -367,7 +372,7 @@ export default function Dashboard() {
       centralPos: periodInvoices,
       periodInvoices
     };
-  }, [isCentralRole, transfersList, shipmentsList, invoicesList, transactions, period, branchNameById]);
+  }, [isCentralRole, transfersList, shipmentsList, invoicesList, transactions, period, branchNameById, transferRequestsList]);
 
   // ============================================================================
   // COMPUTED METRICS FOR ROLE: PURCHASING (Pembuatan PO & Total PO Bulan Ini)

@@ -142,6 +142,48 @@ export function CentralDashboardView({
         />
       </div>
 
+      {Array.isArray(centralMetrics.pendingRequests) && centralMetrics.pendingRequests.length > 0 && (
+        <div className="glass-card p-5" style={{ borderColor: '#fde68a', background: 'rgba(255, 251, 235, 0.55)' }}>
+          <SectionHeader
+            title={`Permintaan Mutasi Masuk dari Cabang (${centralMetrics.pendingRequests.length})`}
+            subtitle="Permintaan barang dari Head Bar / cabang yang menunggu persetujuan Gudang Central."
+            action={
+              <button
+                type="button"
+                onClick={() => navigate('/dashboard/transfer')}
+                className="btn btn-primary text-xs font-semibold px-3 py-1.5"
+              >
+                Proses di Mutasi Gudang
+              </button>
+            }
+          />
+          <div className="overflow-x-auto">
+            <table className="custom-table w-full text-xs">
+              <thead>
+                <tr>
+                  <th>Tanggal</th>
+                  <th>Bahan Baku</th>
+                  <th>Catatan / Sumber</th>
+                  <th className="text-right">Qty Diminta</th>
+                </tr>
+              </thead>
+              <tbody>
+                {centralMetrics.pendingRequests.slice(0, 6).map(req => (
+                  <tr key={req.id}>
+                    <td>{req.date ? new Date(req.date).toLocaleDateString('id-ID') : '-'}</td>
+                    <td className="font-semibold text-[var(--text-primary)]">{req.materials?.name || '-'}</td>
+                    <td className="text-[var(--text-secondary)]">{req.notes || '-'}</td>
+                    <td className="text-right font-mono tabular-nums font-bold text-amber-700">
+                      {formatCleanQty(req.qty)} {req.materials?.unit || 'unit'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* Gestalt Paired Operational Flow Panels (Outbound vs Inbound, Pure Quantities) */}
       <div data-tour="dash-role-panels" className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <div className="glass-card p-5">
