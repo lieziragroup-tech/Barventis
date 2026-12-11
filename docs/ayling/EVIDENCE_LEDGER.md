@@ -34,3 +34,8 @@ Allowed classifications: `OBSERVED`, `SOURCE-BACKED`, `INFERRED`, `ASSUMPTION`, 
 
 - Build berhasil, Vitest 344 PASS, Chromium 22 PASS untuk penerimaan dan ledger dan 62 PASS untuk regresi route.
 - Fixture PostgreSQL lokal 14 PASS dan 8 PARTIAL. Staging sudah membuktikan retry berurutan pada kandidat sebelumnya. Dua koneksi simultan dan UI kandidat baru menunggu retest staging.
+
+## 11 Desember 2026 — Retest tujuan PO dan inventaris
+
+- PASS build, 344 Vitest, 88 pemeriksaan Chromium, serta fixture TC-INV-029. Uji beban lokal memverifikasi 10–500 bahan.
+- Enam tes E2E lama berhenti di langkah login. Bukti staging menunjukkan ketidaksesuaian form PO lama. Kandidat perbaikan belum dideploy.

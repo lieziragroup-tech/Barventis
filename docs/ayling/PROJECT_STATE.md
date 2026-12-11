@@ -27,3 +27,8 @@
 
 - Toast penerimaan membedakan kiriman baru dan kiriman yang sudah tercatat. Riwayat bahan memakai ID bahan dan enum lokasi yang tepat.
 - Kandidat lulus build dan regresi lokal. Deployment serta percobaan dua koneksi pada staging masih terbuka.
+
+## Kandidat koreksi tujuan PO — 11 Desember 2026
+
+- Staging menerima PO uji Head Bar tetapi menyimpan tujuan RESTO walau form lama mengizinkan pemilihan Central.
+- Kandidat menyelaraskan tujuan form dan review dengan kontrak per role. Deployment dan retest staging masih terbuka.

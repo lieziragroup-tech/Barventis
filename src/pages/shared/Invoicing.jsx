@@ -75,6 +75,7 @@ export default function Invoicing() {
   const isCentral = rawRole === 'central';
   const isHeadBar = resolveInternalRole(activeUser) === 'Head Bar';
   const isRekanBar = resolveInternalRole(activeUser) === 'Bar';
+  const poCreationLocation = isPurchasing ? 'CENTRAL' : 'RESTO';
   const canSeePoPrices = isOwner || isPurchasing || isHeadBar || isCentral;
   const userDivisionScope = getUserDivisionScope(activeUser?.role);
 
@@ -495,7 +496,7 @@ export default function Invoicing() {
       const savedSupplierName = invoiceToSubmit.supplier;
       const enrichedInvoice = {
         ...invoiceToSubmit,
-        location: isPurchasing ? 'CENTRAL' : 'RESTO',
+        location: poCreationLocation,
         division: userDivisionScope !== 'ALL' ? userDivisionScope : 'BAR',
         original_supplier: invoiceToSubmit.original_supplier || invoiceToSubmit.supplier,
         supplier_change_note: invoiceToSubmit.supplier_change_note || '',
@@ -1806,8 +1807,8 @@ Catatan: ${inv.notes || '-'}`,
         onClose={() => setShowCreateModal(false)}
         stock={stock}
         suppliersList={suppliersList}
-        isCentral={isCentral}
-        isRekanBar={isRekanBar}
+        destination={poCreationLocation}
+        canRequestTransfer={isHeadBar}
         activeUser={activeUser}
         onSuppliersUpdated={loadSuppliers}
         onMaterialPriceUpdated={refreshData}
@@ -1826,6 +1827,7 @@ Catatan: ${inv.notes || '-'}`,
             <h3 style={{ fontSize: '1.2rem', fontWeight: 700, marginBottom: '6px' }}>Review Purchase Order</h3>
             <p style={{ color: 'var(--text-secondary)', fontSize: '0.875rem', marginBottom: '16px' }}>
               Tinjau rincian pesanan ke supplier <strong>{invoiceToSubmit.supplier}</strong>.
+              {' '}Gudang tujuan <strong>{poCreationLocation === 'CENTRAL' ? 'Central' : 'Resto (Cabang)'}</strong>.
             </p>
 
             <div data-tour="po-table" className="table-container" style={{ flex: 1, overflowY: 'auto', marginBottom: '16px' }}>
@@ -2279,7 +2281,7 @@ Catatan: ${inv.notes || '-'}`,
               await api.createInvoice({
                 supplier: po.supplier,
                 notes: po.notes,
-                location: isPurchasing ? 'CENTRAL' : 'RESTO',
+                location: poCreationLocation,
                 workflow_status: isPurchasing ? 'ON_REVIEW' : 'REQUESTED',
                 items: po.items
               });

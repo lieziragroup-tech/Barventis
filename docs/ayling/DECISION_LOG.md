@@ -193,3 +193,8 @@ Append one section per meaningful decision. Keep proposed and approved decisions
 
 - Penerimaan membaca status sebelum unggah. Bila ada permintaan lain yang lebih dulu selesai, bukti penerimaan dari RPC membedakan hasil pertama dari pengulangan.
 - Riwayat transaksi memakai ID bahan dan pembandingan enum lokasi. Kesalahan query tampil terpisah dari tampilan riwayat kosong.
+
+## 11 Desember 2026 — Tujuan PO menurut role
+
+- Pembuatan PO Head Bar menampilkan dan mengirim RESTO. Pembuatan PO Purchasing menampilkan dan mengirim CENTRAL. Tujuan ditampilkan kembali saat review.
+- Tawaran memecah pemenuhan melalui mutasi Central hanya muncul saat Head Bar dapat mengajukan mutasi.

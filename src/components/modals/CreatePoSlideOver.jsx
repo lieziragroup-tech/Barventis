@@ -46,8 +46,8 @@ export default function CreatePoSlideOver({
   onClose,
   stock = [],
   suppliersList = [],
-  isCentral = false,
-  isRekanBar = false,
+  destination,
+  canRequestTransfer = false,
   activeUser = null,
   initialPrefill = null,
   onSubmitPo,
@@ -60,7 +60,6 @@ export default function CreatePoSlideOver({
   const [items, setItems] = useState([]);
   const [focusedItemIdx, setFocusedItemIdx] = useState(0);
   const [selectedSupplier, setSelectedSupplier] = useState('');
-  const [location, setLocation] = useState(isCentral ? 'CENTRAL' : 'RESTO');
   const [deliveryDate, setDeliveryDate] = useState(getTomorrowISO());
   const [notes, setNotes] = useState('');
 
@@ -82,13 +81,13 @@ export default function CreatePoSlideOver({
   };
 
   useEffect(() => {
-    if (!open || isCentral) return;
+    if (!open || !canRequestTransfer) return;
     let active = true;
     api.getTransferRequests(activeBranchId)
       .then(list => { if (active) setPendingCentralMap(buildPendingCentralMap(list)); })
       .catch(() => { if (active) setPendingCentralMap({}); });
     return () => { active = false; };
-  }, [open, isCentral, activeBranchId]);
+  }, [open, canRequestTransfer, activeBranchId]);
 
   useEffect(() => {
     if (open && initialPrefill?.material) {
@@ -134,9 +133,9 @@ export default function CreatePoSlideOver({
 
   const leadMeta = useMemo(() => computeLeadTimeMeta(deliveryDate), [deliveryDate]);
   const centralAnalysis = useMemo(() => {
-    if (isCentral) return { rows: [], transferItems: [], remainingPoItems: [], hasCentralCoverage: false, allCoveredByCentral: false };
+    if (!canRequestTransfer) return { rows: [], transferItems: [], remainingPoItems: [], hasCentralCoverage: false, allCoveredByCentral: false };
     return analyzePoItemsAgainstCentral(items, stock, pendingCentralMap);
-  }, [isCentral, items, stock, pendingCentralMap]);
+  }, [canRequestTransfer, items, stock, pendingCentralMap]);
 
   const totalOrder = useMemo(
     () => items.reduce((acc, it) => acc + (Number(it.qty || 0) * Number(it.unit_price || 0)), 0),
@@ -238,7 +237,7 @@ export default function CreatePoSlideOver({
   };
 
   const handleExecuteCentralAction = async () => {
-    if (!centralAnalysis.hasCentralCoverage) return;
+    if (!canRequestTransfer || !centralAnalysis.hasCentralCoverage) return;
     setProcessingSplit(true);
     try {
       const targetLabel = activeUser?.branch_name || 'Resto';
@@ -273,7 +272,7 @@ export default function CreatePoSlideOver({
         date: new Date().toISOString().split('T')[0],
         delivery_date: deliveryDate,
         due_date: deliveryDate,
-        location: isRekanBar ? 'RESTO' : location,
+        location: destination,
         items: centralAnalysis.remainingPoItems.map(it => ({
           material_id: it.material_id,
           item_name: it.item_name,
@@ -306,14 +305,14 @@ export default function CreatePoSlideOver({
     }
     const finalSupplier = selectedSupplier.trim() || items[0]?.supplier_default || 'Pasar Umum';
     const deliveryNoteTag = `Jadwal Kirim: ${deliveryDate} (${leadMeta.hLabel})`;
-    if (!isCentral && centralAnalysis.hasCentralCoverage) {
+    if (canRequestTransfer && centralAnalysis.hasCentralCoverage) {
       if (!allowCentralOverride || !centralOverrideReason.trim()) {
         setAllowCentralOverride(true);
         if (toast) toast('Stok masih tersedia di Central. Gunakan Mutasi/Auto-Split Central atau isi alasan wajib untuk tetap mengajukan PO ke Purchasing.', 'warning');
         return;
       }
     }
-    const overrideTag = (!isCentral && centralAnalysis.hasCentralCoverage && centralOverrideReason.trim())
+    const overrideTag = (canRequestTransfer && centralAnalysis.hasCentralCoverage && centralOverrideReason.trim())
       ? `[Override Central: ${centralOverrideReason.trim()}]`
       : '';
     const cleanNotes = [deliveryNoteTag, overrideTag, notes.trim()].filter(Boolean).join(' | ');
@@ -346,7 +345,7 @@ export default function CreatePoSlideOver({
       date: new Date().toISOString().split('T')[0],
       delivery_date: deliveryDate,
       due_date: deliveryDate,
-      location: isCentral ? 'CENTRAL' : (isRekanBar ? 'RESTO' : location),
+      location: destination,
       items: items.map((it) => ({
         material_id: it.material_id,
         item_name: it.item_name,
@@ -657,16 +656,10 @@ export default function CreatePoSlideOver({
           {/* LANGKAH 3: GUDANG TUJUAN & TANGGAL KIRIM (KALENDER + H+N) */}
           <div style={{ border: '1px solid var(--border)', padding: '14px 16px', borderRadius: '12px', background: 'var(--bg-secondary)', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
             <div>
-              <label className="form-label" style={{ fontSize: '0.78rem', fontWeight: 700 }}>Gudang Tujuan</label>
-              <select
-                className="form-control"
-                value={isCentral ? 'CENTRAL' : (isRekanBar ? 'RESTO' : location)}
-                disabled={isCentral || isRekanBar}
-                onChange={(e) => setLocation(e.target.value)}
-              >
-                <option value="RESTO">Resto (Cabang)</option>
-                <option value="CENTRAL">Central</option>
-              </select>
+              <div className="form-label" style={{ fontSize: '0.78rem', fontWeight: 700 }}>Gudang Tujuan</div>
+              <p className="m-0 py-2 font-semibold">
+                {destination === 'CENTRAL' ? 'Central' : 'Resto (Cabang)'}
+              </p>
             </div>
             <div>
               <label className="form-label" style={{ fontSize: '0.78rem', fontWeight: 700, display: 'flex', justifyContent: 'space-between' }}>
@@ -694,7 +687,7 @@ export default function CreatePoSlideOver({
             />
           </div>
 
-          {!isCentral && centralAnalysis.hasCentralCoverage && (
+          {canRequestTransfer && centralAnalysis.hasCentralCoverage && (
             <CentralPriorityBanner
               analysis={centralAnalysis}
               processingSplit={processingSplit}
