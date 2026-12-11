@@ -684,7 +684,7 @@ export default function InterBranchTransfer() {
 
   const handleConfirmReceiveShipment = async (e) => {
     e?.preventDefault();
-    if (!canReceiveBranchShipment(activeUser, receiveModalShipment)) return;
+    if (receivingSaving || !canReceiveBranchShipment(activeUser, receiveModalShipment)) return;
     if (!receiptProofFile) {
       if (showToast) showToast('Unggah foto bukti penerimaan.', 'error');
       return;
@@ -700,13 +700,12 @@ export default function InterBranchTransfer() {
         receivedItems,
         proofFile: receiptProofFile
       });
-      if (showToast) {
-        showToast(
-          completed?.status === 'VARIANCE_FLAGGED'
-            ? 'Barang diterima dengan catatan selisih kuantitas.'
-            : 'Barang diterima & stok cabang diperbarui.',
-          'success'
-        );
+      if (completed.alreadyReceived) {
+        showToast?.('Kiriman sudah diterima sebelumnya. Stok tidak berubah.', 'info');
+      } else if (completed.status === 'VARIANCE_FLAGGED') {
+        showToast?.('Barang diterima dengan catatan selisih kuantitas.', 'success');
+      } else {
+        showToast?.('Penerimaan barang tercatat.', 'success');
       }
       setReceiveModalShipment(null);
       await fetchTransfers();

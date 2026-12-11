@@ -29,3 +29,8 @@ Allowed classifications: `OBSERVED`, `SOURCE-BACKED`, `INFERRED`, `ASSUMPTION`, 
 
 - PASS lokal untuk 344 Vitest, build produksi, 12 pemeriksaan Mutasi Gudang di Chromium, dan 62 pemeriksaan regresi route.
 - Fixture PostgreSQL mencatat 14 PASS dan 8 PARTIAL. Retest transaksi staging belum dilakukan.
+
+## 11 Desember 2026 — Retest toast dan riwayat penerimaan
+
+- Build berhasil, Vitest 344 PASS, Chromium 22 PASS untuk penerimaan dan ledger dan 62 PASS untuk regresi route.
+- Fixture PostgreSQL lokal 14 PASS dan 8 PARTIAL. Staging sudah membuktikan retry berurutan pada kandidat sebelumnya. Dua koneksi simultan dan UI kandidat baru menunggu retest staging.

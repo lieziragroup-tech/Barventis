@@ -1957,17 +1957,7 @@ export const api = {
       throw new Error('Gagal menginisialisasi sesi akun trial. Jalankan Barventis_v4.3_Trial_Accounts_RPC.sql terlebih dahulu.');
     }
 
-    // 3. Pastikan profil di public.users terikat ke Resto Umatis dan cabang yang tepat (BSD / Kasuna)
-    try {
-      await supabase.rpc('bind_beta_user_profile_v13', {
-        p_user_id: authData.user.id,
-        p_preset_key: rpcPresetKey
-      });
-    } catch {
-      // ignore if already bound
-    }
-
-    // 4. Sinkronkan role & nama spesifik preset (membedakan Central vs Purchasing di public.users)
+    // Sinkronkan role dan nama akun demo tanpa mengganti tenant atau cabang profil.
     try {
       await supabase
         .from('users')
@@ -2058,7 +2048,7 @@ export const api = {
   // Paginated version for Stock Ledger's transaction history panel.
   // Uses server-side LIMIT/OFFSET (.range) + optional search so we don't
   // pull hundreds of rows just to show one page.
-  getTransactionsPaged: async ({ page = 1, pageSize = 20, search = '', materialName = null, location = null, branchId: branchIdArg = null } = {}) => {
+  getTransactionsPaged: async ({ page = 1, pageSize = 20, search = '', materialId = null, materialName = null, location = null, branchId: branchIdArg = null } = {}) => {
     const tenantId = await getActiveTenantId();
     if (!tenantId) return { data: [], totalCount: 0 };
     const branchId = await requireBranchId(branchIdArg);
@@ -2071,15 +2061,21 @@ export const api = {
       .eq('tenant_id', tenantId);
     if (branchId) query = query.eq('branch_id', branchId);
 
-    if (materialName) {
+    if (materialId != null) {
+      query = query.eq('material_id', materialId);
+    } else if (materialName) {
       let matQ = supabase.from('materials').select('id').eq('tenant_id', tenantId).eq('name', materialName);
       if (branchId) matQ = matQ.eq('branch_id', branchId);
-      const { data: mat } = await matQ.maybeSingle();
+      const { data: mat, error } = await matQ.maybeSingle();
+      if (error) throw new Error('Gagal mencari bahan: ' + error.message);
       query = query.eq('material_id', mat ? mat.id : -1);
     }
-    if (location && location !== 'ALL') {
-      const l = sanitizePostgrest(location);
-      query = query.ilike('location', `%${l}%`);
+    const stockLocation = String(location ?? 'ALL').trim().toUpperCase();
+    if (stockLocation !== 'ALL') {
+      if (!['RESTO', 'CENTRAL'].includes(stockLocation)) {
+        throw new Error('Lokasi riwayat stok tidak valid.');
+      }
+      query = query.eq('location', stockLocation);
     }
     if (search && search.trim()) {
       const s = sanitizePostgrest(search);
@@ -2088,6 +2084,7 @@ export const api = {
 
     const { data, error, count } = await query
       .order('date', { ascending: false })
+      .order('id', { ascending: false })
       .range(from, to);
 
     if (error) throw new Error("Gagal mengambil transaksi: " + error.message);
@@ -7876,6 +7873,19 @@ export const api = {
       throw new Error('Unggah foto bukti penerimaan.');
     }
 
+    const { data: shipment, error: lookupError } = await supabase.from('inter_branch_transfers')
+      .select('id, status')
+      .eq('id', transferId)
+      .eq('tenant_id', tenantId)
+      .eq('to_branch_id', branchId)
+      .maybeSingle();
+    if (lookupError) throw new Error('Gagal memeriksa status kiriman: ' + lookupError.message);
+    if (!shipment) throw new Error('Kiriman tidak ditemukan untuk cabang ini.');
+    if (['RECEIVED', 'VARIANCE_FLAGGED'].includes(shipment.status)) {
+      return { ...shipment, alreadyReceived: true };
+    }
+    if (shipment.status !== 'DISPATCHED') throw new Error('Kiriman belum dikirim.');
+
     const userId = await getActiveUserId();
     const proofPath = `${tenantId}/${branchId}/${transferId}/${userId}/${crypto.randomUUID()}`;
     const { error: uploadError } = await supabase.storage.from('branch-receipts').upload(proofPath, proofFile);
@@ -7887,7 +7897,10 @@ export const api = {
       p_proof: proofPath,
     });
     if (error) throw new Error('Gagal menyelesaikan penerimaan: ' + error.message);
-    return data;
+    const receipt = Array.isArray(data) && data.length === 1 ? data[0] : data;
+    if (!receipt?.receipt_photo_url) throw new Error('Respons penerimaan tidak lengkap. Muat ulang status kiriman.');
+    // A concurrent receipt can win after the initial read. The RPC returns the original proof in that case.
+    return { ...receipt, alreadyReceived: receipt.receipt_photo_url !== proofPath };
   },
 
   getBranchReceiptProof: async (path) => {

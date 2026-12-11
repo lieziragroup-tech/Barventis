@@ -188,3 +188,8 @@ Append one section per meaningful decision. Keep proposed and approved decisions
 
 - Guard route memakai role internal yang sama dengan resolver aplikasi. Head Bar dapat membuka route dan hanya dapat mengajukan dari Central untuk cabang akun.
 - Bar memperoleh tindakan penerimaan. Tombol kosong untuk pengajuan mengikuti izin yang sama pada desktop dan mobile. Riwayat cabang menampilkan identitas pengesah dan tautan bukti.
+
+## 11 Desember 2026 — Status penerimaan ulang dan riwayat ledger
+
+- Penerimaan membaca status sebelum unggah. Bila ada permintaan lain yang lebih dulu selesai, bukti penerimaan dari RPC membedakan hasil pertama dari pengulangan.
+- Riwayat transaksi memakai ID bahan dan pembandingan enum lokasi. Kesalahan query tampil terpisah dari tampilan riwayat kosong.

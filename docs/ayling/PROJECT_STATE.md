@@ -22,3 +22,8 @@
 
 - Scope mencakup akses Head Bar, pemisahan tindakan Bar dan Central, serta riwayat penerimaan cabang.
 - Temuan web REQ-01 tetap berstatus FAIL pada deployment yang diamati sampai kandidat dipasang dan lulus retest staging.
+
+## Kandidat penerimaan ulang dan riwayat stok — 11 Desember 2026
+
+- Toast penerimaan membedakan kiriman baru dan kiriman yang sudah tercatat. Riwayat bahan memakai ID bahan dan enum lokasi yang tepat.
+- Kandidat lulus build dan regresi lokal. Deployment serta percobaan dua koneksi pada staging masih terbuka.

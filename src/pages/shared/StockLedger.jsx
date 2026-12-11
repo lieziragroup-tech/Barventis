@@ -593,16 +593,31 @@ function StockLedgerInner({ readOnly = false }) {
 
   const [itemHistory, setItemHistory] = useState([]);
   const [ledgerLocationFilter, setLedgerLocationFilter] = useState('ALL');
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState('');
+  const selectedMaterialId = selectedItem?.id;
 
   useEffect(() => {
-    if (selectedItem && historyTab === 'LEDGER') {
-      api.getTransactionsPaged({ 
-        materialName: selectedItem.name, 
-        pageSize: 50,
-        location: ledgerLocationFilter !== 'ALL' ? ledgerLocationFilter : null
-      }).then(res => setItemHistory(res.data)).catch(console.error);
-    }
-  }, [selectedItem, historyTab, ledgerLocationFilter]);
+    if (selectedMaterialId == null || historyTab !== 'LEDGER') return;
+    let disposed = false;
+    setItemHistory([]);
+    setHistoryError('');
+    setHistoryLoading(true);
+
+    api.getTransactionsPaged({
+      materialId: selectedMaterialId,
+      pageSize: 50,
+      location: ledgerLocationFilter !== 'ALL' ? ledgerLocationFilter : null,
+    }).then(res => {
+      if (!disposed) setItemHistory(res.data);
+    }).catch(err => {
+      if (!disposed) setHistoryError(err.message || 'Gagal memuat riwayat stok.');
+    }).finally(() => {
+      if (!disposed) setHistoryLoading(false);
+    });
+
+    return () => { disposed = true; };
+  }, [selectedMaterialId, historyTab, ledgerLocationFilter]);
 
   return (
     <div className="stock-ledger-layout fade-in" style={{ display: 'flex', gap: '24px', position: 'relative' }}>
@@ -924,7 +939,7 @@ function StockLedgerInner({ readOnly = false }) {
                 value={ledgerLocationFilter}
                 onChange={e => setLedgerLocationFilter(e.target.value)}
               >
-                {locations.map(l => (
+                {locations.filter(l => ['ALL', 'RESTO', 'CENTRAL'].includes(l.code)).map(l => (
                   <option key={l.code} value={l.code}>{l.shortName || l.name}</option>
                 ))}
               </select>
@@ -946,7 +961,9 @@ function StockLedgerInner({ readOnly = false }) {
                 {tx.notes && <div style={{ fontSize: '0.65rem', marginTop: '4px', color: 'var(--text-secondary)', fontStyle: 'italic' }}>"{tx.notes}"</div>}
               </div>
             ))}
-            {historyTab === 'LEDGER' && itemHistory.length === 0 && <div style={{ textAlign: 'center', padding: '16px', color: 'var(--text-muted)', fontSize: '0.75rem' }}>Belum ada riwayat.</div>}
+            {historyTab === 'LEDGER' && historyLoading && <div role="status">Memuat riwayat stok…</div>}
+            {historyTab === 'LEDGER' && historyError && <div role="alert">{historyError}</div>}
+            {historyTab === 'LEDGER' && !historyLoading && !historyError && itemHistory.length === 0 && <div style={{ textAlign: 'center', padding: '16px', color: 'var(--text-muted)', fontSize: '0.75rem' }}>Belum ada riwayat.</div>}
             
             {historyTab === 'PURCHASES' && purchaseHistory.map(p => (
               <div key={p.id} style={{ background: 'var(--bg-tertiary)', border: '1px solid var(--border)', padding: '8px 10px', borderRadius: 'var(--radius-md)', fontSize: '0.75rem' }}>
