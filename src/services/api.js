@@ -1827,7 +1827,7 @@ export const api = {
     {
       key: 'BAR_BSD',
       label: 'Bar BSD (Ayat)',
-      sublabel: 'Daily Inventory Bahan & Beer, Produksi, PO Bar & Minta Central (Rp 0)',
+      sublabel: 'Daily Inventory, olah bahan, dan penerimaan barang BSD',
       email: 'bar.bsd@umatis.id',
       password: 'UmatisTrial2026!',
       name: 'Ayat (Bar BSD)',
@@ -7857,10 +7857,7 @@ export const api = {
       .eq('tenant_id', tenantId)
       .order('created_at', { ascending: false })
       .limit(100);
-    if (error) {
-      console.warn('getInterBranchShipments warning:', error.message);
-      return [];
-    }
+    if (error) throw new Error('Gagal memuat kiriman cabang: ' + error.message);
     return data || [];
   },
 

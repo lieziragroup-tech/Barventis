@@ -183,3 +183,8 @@ Append one section per meaningful decision. Keep proposed and approved decisions
 
 - Dialog konfirmasi global memakai elemen native `dialog` dan menempatkan fokus awal pada Batal.
 - Pemeriksaan Purchasing memakai nilai tujuan RESTO/CENTRAL. Pemeriksaan transfer memakai key lokasi, jenis endpoint, dan UUID. Pemeriksaan HTML mengacu pada konfigurasi text scaling dan preconnect seperti dokumentasi v5.3.
+
+## 11 Desember 2026 — Akses Mutasi Gudang
+
+- Guard route memakai role internal yang sama dengan resolver aplikasi. Head Bar dapat membuka route dan hanya dapat mengajukan dari Central untuk cabang akun.
+- Bar memperoleh tindakan penerimaan. Tombol kosong untuk pengajuan mengikuti izin yang sama pada desktop dan mobile. Riwayat cabang menampilkan identitas pengesah dan tautan bukti.

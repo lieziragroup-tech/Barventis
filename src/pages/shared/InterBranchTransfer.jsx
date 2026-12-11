@@ -59,6 +59,9 @@ export default function InterBranchTransfer() {
   const internalRole = resolveInternalRole(activeUser);
   const canRequestShipment = internalRole === 'Head Bar';
   const canDispatchShipment = internalRole === 'Central';
+  const isBranchReceiver = internalRole === 'Head Bar' || internalRole === 'Bar';
+  const canCreateTransfer = canRequestShipment || canDispatchShipment;
+  const transferActionLabel = canRequestShipment ? 'Minta Barang' : 'Buat Mutasi';
   const [receiptProofFile, setReceiptProofFile] = useState(null);
   const canSeeValuation = canViewFinancialMetrics(resolveDashboardRole(activeUser));
   const isMobile = useIsMobile(768);
@@ -138,6 +141,10 @@ export default function InterBranchTransfer() {
       return { ...prev, source_branch: nextSource, target_branch: nextTarget };
     });
   }, [unifiedEndpoints, userRoleLower]);
+  const requestSource = unifiedEndpoints.find(ep => ep.endpointType === 'CENTRAL');
+  const requestTarget = unifiedEndpoints.find(ep => ep.code === 'RESTO' && ep.branchId === activeUser?.branch_id);
+  const canRequestForActiveBranch = Boolean(requestSource && requestTarget && activeBranchId === activeUser?.branch_id);
+
   const targetEndpointMeta = useMemo(
     () => unifiedEndpoints.find(ep => ep.name === routeHeader.target_branch) || null,
     [unifiedEndpoints, routeHeader.target_branch]
@@ -158,6 +165,7 @@ export default function InterBranchTransfer() {
   const [submitting, setSubmitting] = useState(false);
   const [busyTxId, setBusyTxId] = useState(null);
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [showModal, setShowModal] = useState(false);
 
 
@@ -187,27 +195,23 @@ export default function InterBranchTransfer() {
 
   const fetchTransfers = useCallback(async () => {
     setLoading(true);
-    setError('');
-    try {
-      const [data, reqData, shipmentData] = await Promise.all([
-        api.getTransfers(),
-        api.getTransferRequests(),
-        api.getInterBranchShipments().catch(() => [])
-      ]);
-      setTransfers(data || []);
-      setRequests(reqData || []);
-      setShipments(shipmentData || []);
-    } catch (err) {
-      console.error('Error fetching transfers:', err);
-      setError(err.message || 'Gagal memuat data transfer.');
-    } finally {
-      setLoading(false);
-    }
-  }, [activeBranchId]);
+    setLoadError('');
+    const [history, pending, shipmentList] = await Promise.allSettled([
+      api.getTransfers(),
+      api.getTransferRequests(),
+      api.getInterBranchShipments(),
+    ]);
+    setTransfers(history.value || []);
+    setRequests(pending.value || []);
+    setShipments(shipmentList.value || []);
+    const failed = [history, pending, shipmentList].filter(result => result.status === 'rejected');
+    setLoadError(failed.map(result => result.reason?.message || 'Gagal memuat data mutasi.').join(' '));
+    setLoading(false);
+  }, []);
 
   useEffect(() => {
     fetchTransfers();
-  }, [fetchTransfers]);
+  }, [fetchTransfers, activeBranchId, activeUser?.id]);
 
   // Close modal on Escape key
   useEffect(() => {
@@ -377,8 +381,24 @@ export default function InterBranchTransfer() {
     };
   }, [transfers]);
 
+  const openTransferForm = () => {
+    if (!canCreateTransfer) return;
+    if (canRequestShipment && !canRequestForActiveBranch) return;
+    setError('');
+    if (canRequestShipment) {
+      setRouteHeader({ source_branch: requestSource.name, target_branch: requestTarget.name, notes: '' });
+    }
+    setShowModal(true);
+  };
+
   const handleTransferSubmit = async (e) => {
     e?.preventDefault();
+    if (!canCreateTransfer || submitting) return;
+    if (canRequestShipment && (!canRequestForActiveBranch ||
+      routeHeader.source_branch !== requestSource.name || routeHeader.target_branch !== requestTarget.name)) {
+      setError('Permintaan hanya dapat diajukan dari Central untuk cabang akun Head Bar.');
+      return;
+    }
     if (transferCart.length === 0) {
       setError('Keranjang mutasi masih kosong. Cari dan pilih minimal 1 bahan baku.');
       return;
@@ -479,13 +499,13 @@ export default function InterBranchTransfer() {
   };
 
   const handleApproveRequest = async (txId) => {
-    if (busyTxId === txId) return;
-    if (!(await confirmAction('Setujui permintaan transfer ini? Stok akan otomatis berpindah.'))) return;
+    if (!canDispatchShipment || busyTxId) return;
+    if (!(await confirmAction('Kirim barang dari Central? Stok cabang bertambah setelah barang diterima.'))) return;
     setBusyTxId(txId);
     setLoading(true);
     try {
       await api.approveTransferRequest(txId);
-      if (showToast) showToast('Permintaan disetujui dan ditransfer.', 'success');
+      if (showToast) showToast('Kiriman tercatat. Cabang tujuan dapat mengonfirmasi penerimaan.', 'success');
       await fetchTransfers();
       if (refreshData) refreshData();
     } catch (err) {
@@ -497,7 +517,7 @@ export default function InterBranchTransfer() {
   };
 
   const handleRejectRequest = async (txId) => {
-    if (busyTxId === txId) return;
+    if (!canDispatchShipment || busyTxId) return;
     if (!(await confirmAction('Tolak permintaan transfer ini?'))) return;
     setBusyTxId(txId);
     setLoading(true);
@@ -514,7 +534,7 @@ export default function InterBranchTransfer() {
   };
 
   const handleCancelRequest = async (txId) => {
-    if (busyTxId === txId) return;
+    if (!canRequestShipment || busyTxId) return;
     if (!(await confirmAction('Batalkan pesanan mutasi ke Central ini?'))) return;
     setBusyTxId(txId);
     setLoading(true);
@@ -533,7 +553,7 @@ export default function InterBranchTransfer() {
 
   const incomingPendingShipments = useMemo(
     () => (shipments || []).filter(s => canReceiveBranchShipment(activeUser, s)),
-    [shipments, activeBranchId]
+    [shipments, activeUser]
   );
 
   const branchShipments = useMemo(() => {
@@ -751,20 +771,23 @@ export default function InterBranchTransfer() {
               <Truck size={16} />
               <span>Kirim ke Cabang</span>
             </button>
-          ) : (canRequestShipment || canDispatchShipment) && (
+          ) : canCreateTransfer && (
             <button
               className="btn btn-primary text-xs md:text-sm flex items-center gap-2 shadow font-bold whitespace-nowrap shrink-0"
-              onClick={() => {
-                setError('');
-                if (canRequestShipment || canDispatchShipment) setShowModal(true);
-              }}
+              onClick={openTransferForm}
+              disabled={canRequestShipment && !canRequestForActiveBranch}
             >
               <Plus size={17} />
-              <span>{canRequestShipment ? 'Minta Barang' : 'Buat Mutasi'}</span>
+              <span>{transferActionLabel}</span>
             </button>
           )}
         </div>
       </div>
+
+      {loadError && <p role="alert" className="text-sm text-red-600">{loadError}</p>}
+      {canRequestShipment && !loading && !canRequestForActiveBranch && (
+        <p role="status" className="text-sm">Cabang akun belum tersedia. Pilih cabang yang terdaftar pada akun Head Bar.</p>
+      )}
 
       {/* Notifikasi Barang Masuk Antar-Cabang pada Layar Mutasi Terpadu (FT-05.1 & FT-05.2) */}
       {incomingPendingShipments.length > 0 && (
@@ -808,6 +831,28 @@ export default function InterBranchTransfer() {
         </div>
       )}
 
+      {isBranchReceiver && shipments.some(s => s.to_branch_id === activeUser?.branch_id && s.received_at) && (
+        <section className="glass-card p-4 space-y-3" aria-labelledby="branch-receipt-history">
+          <h2 id="branch-receipt-history" className="text-sm font-bold">Riwayat Penerimaan Central</h2>
+          <ul className="space-y-2 m-0 p-0 list-none">
+            {shipments.filter(s => s.to_branch_id === activeUser?.branch_id && s.received_at).map(s => (
+              <li key={s.id} className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-xs">
+                <div>
+                  <strong>{s.transfer_number}</strong>
+                  <p className="m-0">{s.status === 'VARIANCE_FLAGGED' ? 'Diterima dengan selisih' : 'Diterima'}
+                    {s.receiver_name && <> · Pengesah: {s.receiver_name}</>}
+                  </p>
+                </div>
+                {s.receipt_photo_url && (
+                  <button type="button" className="btn btn-secondary text-xs"
+                    onClick={() => handleViewReceiptProof(s)}>Lihat bukti</button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {showTransferGuide && (
         <div
           className="rounded-xl border p-3.5 text-xs transition-all animate-fadeIn"
@@ -830,7 +875,11 @@ export default function InterBranchTransfer() {
                   Panduan Mutasi
                 </h4>
                 <p className="text-xs leading-relaxed m-0" style={{ color: 'var(--text-secondary)' }}>
-                  Pilih rute asal/tujuan, cari bahan, isi jumlah, lalu simpan.
+                  {canRequestShipment
+                    ? 'Pilih bahan dan jumlah yang akan diminta dari Central untuk cabangmu.'
+                    : canDispatchShipment
+                      ? 'Periksa permintaan cabang, lalu pilih Kirim untuk menyiapkan penerimaan.'
+                      : 'Buka kiriman masuk, hitung barang, lalu lampirkan bukti penerimaan.'}
                 </p>
               </div>
             </div>
@@ -1417,18 +1466,16 @@ export default function InterBranchTransfer() {
                       <p className="font-semibold text-base text-[var(--text-primary)] mb-1">
                         Belum Ada Catatan Transfer
                       </p>
-                      <p className="text-xs text-[var(--text-secondary)] mb-4">
-                        Klik tombol di bawah untuk memindahkan banyak bahan baku sekaligus dari Central ke Resto.
-                      </p>
-                      <button
-                        className="btn btn-primary text-xs flex items-center gap-1.5"
-                        onClick={() => {
-                          setError('');
-                          if (canRequestShipment || canDispatchShipment) setShowModal(true);
-                        }}
-                      >
-                        <Plus size={16} /> Buat Mutasi Pertama
-                      </button>
+                      {canCreateTransfer && (
+                        <button
+                          type="button"
+                          className="btn btn-primary text-xs mt-2"
+                          onClick={openTransferForm}
+                          disabled={canRequestShipment && !canRequestForActiveBranch}
+                        >
+                          <Plus size={16} /> {transferActionLabel}
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -1515,15 +1562,16 @@ export default function InterBranchTransfer() {
             <div className="text-center py-8 text-[var(--text-secondary)] border rounded-xl p-4">
               <ArrowRightLeft size={28} className="mx-auto mb-2 text-indigo-500" />
               <p className="font-semibold text-sm">Belum Ada Catatan Transfer</p>
-              <button
-                className="btn btn-primary text-xs mt-2"
-                onClick={() => {
-                  setError('');
-                  if (canRequestShipment || canDispatchShipment) setShowModal(true);
-                }}
-              >
-                Buat Mutasi Pertama
-              </button>
+              {canCreateTransfer && (
+                <button
+                  type="button"
+                  className="btn btn-primary text-xs mt-2"
+                  onClick={openTransferForm}
+                  disabled={canRequestShipment && !canRequestForActiveBranch}
+                >
+                  {transferActionLabel}
+                </button>
+              )}
             </div>
           ) : (
             paginatedTransfers.map((t) => (
@@ -1572,7 +1620,7 @@ export default function InterBranchTransfer() {
       </div>
 
       {/* MODAL KERANJANG MUTASI MULTI-ITEM (DEBOUNCED SEARCH) */}
-      {showModal && (
+      {showModal && canCreateTransfer && (
         <div
           className="modal-overlay"
           style={{
@@ -1615,7 +1663,7 @@ export default function InterBranchTransfer() {
                 </div>
                 <div>
                   <h3 className="text-base md:text-lg font-bold m-0 text-[var(--text-primary)]">
-                    {['Bar', 'Barista', 'Head Bar', 'Barista'].includes(activeUser?.role) ? 'Permintaan Barang' : 'Buat Mutasi Gudang'}
+                    {canRequestShipment ? 'Permintaan Barang' : 'Buat Mutasi Gudang'}
                   </h3>
                   <p className="text-xs text-[var(--text-secondary)] m-0">
                     Pilih rute dan daftar bahan transfer.
@@ -1625,7 +1673,7 @@ export default function InterBranchTransfer() {
               <button
                 type="button"
                 className="btn-icon text-[var(--text-secondary)] hover:text-[var(--text-primary)] p-1.5 rounded-lg"
-                onClick={() => !submitting && setShowModal(false)}
+                onClick={() => !submitting && requestCloseTransferModal()}
                 title="Tutup (Esc)"
               >
                 <X size={20} />
@@ -1667,80 +1715,87 @@ export default function InterBranchTransfer() {
                     )}
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 items-center">
-                    <div className="sm:col-span-2">
-                      <label className="text-[11px] text-[var(--text-secondary)] font-medium mb-1 block">
-                        Dari Lokasi / Cabang (Asal)
-                      </label>
-                      <select
-                        className="form-control text-xs font-semibold py-2 w-full"
-                        value={routeHeader.source_branch}
-                        onChange={(e) => {
-                          const nextSource = e.target.value;
-                          setRouteHeader((prev) => {
-                            let nextTarget = prev.target_branch;
-                            if (nextTarget === nextSource) {
-                              const fallback = unifiedEndpoints.find((ep) => ep.name !== nextSource);
-                              nextTarget = fallback ? fallback.name : prev.target_branch;
-                            }
-                            return { ...prev, source_branch: nextSource, target_branch: nextTarget };
-                          });
-                        }}
-                      >
-                        {['Gudang Pusat (Central)', `Area Internal (${activeBranch?.name || 'Cabang Aktif'})`, 'Antar Cabang'].map(grp => {
-                          const grpItems = unifiedEndpoints.filter(ep => ep.group === grp);
-                          if (grpItems.length === 0) return null;
-                          return (
-                            <optgroup key={grp} label={grp}>
-                              {grpItems.map(ep => (
-                                <option key={ep.key} value={ep.name}>
-                                  {ep.displayLabel}
-                                </option>
-                              ))}
-                            </optgroup>
-                          );
-                        })}
-                      </select>
-                    </div>
+                  {canRequestShipment ? (
+                    <dl className="grid grid-cols-2 gap-3 text-xs">
+                      <div><dt>Asal</dt><dd className="font-semibold m-0">Gudang Central</dd></div>
+                      <div><dt>Tujuan</dt><dd className="font-semibold m-0">{activeBranch?.name || requestTarget?.displayLabel}</dd></div>
+                    </dl>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 items-center">
+                      <div className="sm:col-span-2">
+                        <label className="text-[11px] text-[var(--text-secondary)] font-medium mb-1 block">
+                          Dari Lokasi / Cabang (Asal)
+                        </label>
+                        <select
+                          className="form-control text-xs font-semibold py-2 w-full"
+                          value={routeHeader.source_branch}
+                          onChange={(e) => {
+                            const nextSource = e.target.value;
+                            setRouteHeader((prev) => {
+                              let nextTarget = prev.target_branch;
+                              if (nextTarget === nextSource) {
+                                const fallback = unifiedEndpoints.find((ep) => ep.name !== nextSource);
+                                nextTarget = fallback ? fallback.name : prev.target_branch;
+                              }
+                              return { ...prev, source_branch: nextSource, target_branch: nextTarget };
+                            });
+                          }}
+                        >
+                          {['Gudang Pusat (Central)', `Area Internal (${activeBranch?.name || 'Cabang Aktif'})`, 'Antar Cabang'].map(grp => {
+                            const grpItems = unifiedEndpoints.filter(ep => ep.group === grp);
+                            if (grpItems.length === 0) return null;
+                            return (
+                              <optgroup key={grp} label={grp}>
+                                {grpItems.map(ep => (
+                                  <option key={ep.key} value={ep.name}>
+                                    {ep.displayLabel}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            );
+                          })}
+                        </select>
+                      </div>
 
-                    <div className="flex justify-center pt-1 sm:pt-4">
-                      <button
-                        type="button"
-                        className="p-2 rounded-full border border-[var(--border)] hover:bg-[var(--bg-secondary)] text-indigo-600 transition-all"
-                        onClick={handleSwapBranches}
-                        title="Tukar Arah Rute"
-                      >
-                        <ArrowRightLeft size={15} />
-                      </button>
-                    </div>
+                      <div className="flex justify-center pt-1 sm:pt-4">
+                        <button
+                          type="button"
+                          className="p-2 rounded-full border border-[var(--border)] hover:bg-[var(--bg-secondary)] text-indigo-600 transition-all"
+                          onClick={handleSwapBranches}
+                          title="Tukar Arah Rute"
+                        >
+                          <ArrowRightLeft size={15} />
+                        </button>
+                      </div>
 
-                    <div className="sm:col-span-2">
-                      <label className="text-[11px] text-[var(--text-secondary)] font-medium mb-1 block">
-                        Ke Lokasi / Cabang (Tujuan)
-                      </label>
-                      <select
-                        className="form-control text-xs font-semibold py-2 w-full"
-                        value={routeHeader.target_branch}
-                        onChange={(e) => setRouteHeader({ ...routeHeader, target_branch: e.target.value })}
-                      >
-                        {['Gudang Pusat (Central)', `Area Internal (${activeBranch?.name || 'Cabang Aktif'})`, 'Antar Cabang'].map(grp => {
-                          const grpItems = unifiedEndpoints.filter(
-                            ep => ep.group === grp && ep.name !== routeHeader.source_branch
-                          );
-                          if (grpItems.length === 0) return null;
-                          return (
-                            <optgroup key={grp} label={grp}>
-                              {grpItems.map(ep => (
-                                <option key={ep.key} value={ep.name}>
-                                  {ep.displayLabel}
-                                </option>
-                              ))}
-                            </optgroup>
-                          );
-                        })}
-                      </select>
+                      <div className="sm:col-span-2">
+                        <label className="text-[11px] text-[var(--text-secondary)] font-medium mb-1 block">
+                          Ke Lokasi / Cabang (Tujuan)
+                        </label>
+                        <select
+                          className="form-control text-xs font-semibold py-2 w-full"
+                          value={routeHeader.target_branch}
+                          onChange={(e) => setRouteHeader({ ...routeHeader, target_branch: e.target.value })}
+                        >
+                          {['Gudang Pusat (Central)', `Area Internal (${activeBranch?.name || 'Cabang Aktif'})`, 'Antar Cabang'].map(grp => {
+                            const grpItems = unifiedEndpoints.filter(
+                              ep => ep.group === grp && ep.name !== routeHeader.source_branch
+                            );
+                            if (grpItems.length === 0) return null;
+                            return (
+                              <optgroup key={grp} label={grp}>
+                                {grpItems.map(ep => (
+                                  <option key={ep.key} value={ep.name}>
+                                    {ep.displayLabel}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            );
+                          })}
+                        </select>
+                      </div>
                     </div>
-                  </div>
+                  )}
 
                   {targetEndpointMeta && (
                     <div className="flex items-center justify-between flex-wrap gap-2 pt-2 border-t border-[var(--border)]/60 text-[11px]">

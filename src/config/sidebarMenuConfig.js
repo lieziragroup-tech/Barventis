@@ -88,8 +88,8 @@ export function getSidebarGroupsForRole({
         { to: basePath, exact: true, label: 'Dashboard Bar', subtitle: 'Ringkasan aktivitas bar hari ini', icon: LayoutDashboard },
         { to: `${basePath}/daily-inventory`, label: 'Daily Inventory', subtitle: 'Catat stok harian bahan dan beer', icon: ClipboardCheck },
         { to: `${basePath}/olah-bahan`, label: 'Olah Bahan', subtitle: 'Produksi sirup dan urgent cutting portion', icon: Scissors },
-        { to: `${basePath}/procurement?tab=invoicing`, label: 'Permintaan PO', subtitle: 'Ajukan PO bar dan terima barang', icon: ShoppingBag },
-        { to: `${basePath}/transfer`, label: 'Minta ke Central', subtitle: 'Minta kirim barang dari Central (Rp 0)', icon: Truck }
+        { to: `${basePath}/procurement?tab=invoicing`, label: 'Permintaan PO', subtitle: 'Pantau PO cabang dan terima barang', icon: ShoppingBag },
+        { to: `${basePath}/transfer`, label: 'Penerimaan Barang', subtitle: 'Terima dan lihat riwayat kiriman Central', icon: Truck }
       ]
     });
     return groups;

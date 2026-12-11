@@ -24,3 +24,8 @@ Allowed classifications: `OBSERVED`, `SOURCE-BACKED`, `INFERRED`, `ASSUMPTION`, 
 
 - PASS lokal untuk 344 tes Vitest di 22 file, build produksi, dan lint pada tiga file yang diedit.
 - PASS Chromium untuk Escape, klik backdrop, Batal, Lanjutkan, fokus modal, serta penyelesaian permintaan saat dialog tergantikan atau dilepas.
+
+## 11 Desember 2026 — Mutasi Gudang
+
+- PASS lokal untuk 344 Vitest, build produksi, 12 pemeriksaan Mutasi Gudang di Chromium, dan 62 pemeriksaan regresi route.
+- Fixture PostgreSQL mencatat 14 PASS dan 8 PARTIAL. Retest transaksi staging belum dilakukan.

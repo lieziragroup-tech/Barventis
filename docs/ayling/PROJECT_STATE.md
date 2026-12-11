@@ -17,3 +17,8 @@
 
 - Tiga regresi dari laporan sebelumnya sudah selesai. Vitest 344/344, build produksi, dan enam pemeriksaan Chromium untuk dialog lulus lokal.
 - Kandidat menunggu verifikasi staging untuk lima kasus yang masih PARTIAL pada matriks enam role.
+
+## Kandidat perbaikan Mutasi Gudang — 11 Desember 2026
+
+- Scope mencakup akses Head Bar, pemisahan tindakan Bar dan Central, serta riwayat penerimaan cabang.
+- Temuan web REQ-01 tetap berstatus FAIL pada deployment yang diamati sampai kandidat dipasang dan lulus retest staging.

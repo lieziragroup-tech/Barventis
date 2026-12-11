@@ -114,6 +114,7 @@ const PROCUREMENT_ROLES = [...ADMIN_ROLES, 'Head Bar', 'Bar', 'Central', 'Purcha
 const PRICING_COGS_ROLES = [...ADMIN_ROLES, 'Head Bar', 'Bar'];
 const OPNAME_ASSETS_ROLES = [...ADMIN_ROLES, 'Head Bar', 'Bar'];
 const COST_REPORT_ROLES = [...ADMIN_ROLES, 'Head Bar'];
+const TRANSFER_ROLES = [...ADMIN_ROLES, 'Head Bar', 'Bar', 'Central', 'Purchasing'];
 
 export default function App() {
   const { activeUser } = useAuth();
@@ -214,7 +215,7 @@ export default function App() {
           } />
 
           <Route path="transfer" element={
-            <ProtectedRoute allowedRoles={['Admin / Owner', 'Owner', 'Supervisor', 'Central', 'Purchasing', 'Bar', 'Barista', 'Kitchen', 'Service', 'Staff']}>
+            <ProtectedRoute allowedRoles={TRANSFER_ROLES}>
               <RouteErrorBoundary><InterBranchTransfer /></RouteErrorBoundary>
             </ProtectedRoute>
           } />
