@@ -1,3 +1,4 @@
+import { TENANT_ASSIGNABLE_ROLES } from '../../services/modules/internalRoles';
 import { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
 import { api } from '../../services/api';
@@ -735,15 +736,7 @@ export default function TenantAdminPanel() {
                   value={inviteRole}
                   onChange={(e) => setInviteRole(e.target.value)}
                 >
-                  <option value="Admin / Owner">Owner</option>
-                  <option value="Head Bar">Head Bar (Pimpinan Bar Cabang)</option>
-                      <option value="Barista">Barista (Staf Harian Bar)</option>
-                      <option value="Bar">Bar</option>
-                  <option value="Kitchen">Kitchen</option>
-                  <option value="Central">Central</option>
-                  <option value="Service">Service</option>
-                  <option value="Purchasing">Purchasing</option>
-                  <option value="Staff">Staff (General)</option>
+                  {TENANT_ASSIGNABLE_ROLES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                 </select>
                 {inviteRole !== 'Admin / Owner' && branchesList.length > 0 && (
                   <select
@@ -916,13 +909,7 @@ export default function TenantAdminPanel() {
                   value={inviteRole}
                   onChange={(e) => setInviteRole(e.target.value)}
                 >
-                  <option value="Admin / Owner">Owner</option>
-                  <option value="Bar">Bar</option>
-                  <option value="Kitchen">Kitchen</option>
-                  <option value="Central">Central</option>
-                  <option value="Service">Service</option>
-                  <option value="Purchasing">Purchasing</option>
-                  <option value="Staff">Staff (General)</option>
+                  {TENANT_ASSIGNABLE_ROLES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                 </select>
                 {inviteRole !== 'Admin / Owner' && branchesList.length > 0 && (
                   <select

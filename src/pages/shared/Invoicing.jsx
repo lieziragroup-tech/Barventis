@@ -1,3 +1,4 @@
+import { resolveInternalRole } from '../../services/modules/internalRoles';
 /* eslint-disable react-hooks/set-state-in-effect */
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import {
@@ -48,7 +49,7 @@ export default function Invoicing() {
   // Create Form State
   const [search, setSearch] = useState('');
   const [invSupplier, setInvSupplier] = useState('');
-  const [invLocation, setInvLocation] = useState(() => (String(activeUser?.role || '').toLowerCase().includes('central') ? 'CENTRAL' : 'RESTO'));
+  const [invLocation, setInvLocation] = useState(() => (['Central', 'Purchasing'].includes(resolveInternalRole(activeUser)) ? 'CENTRAL' : 'RESTO'));
   const [invNotes, setInvNotes] = useState('');
   const [invItems, setInvItems] = useState([blankLineItem()]);
   const [itemDropdown, setItemDropdown] = useState(null);
@@ -69,13 +70,11 @@ export default function Invoicing() {
 
   const [searchParams, setSearchParams] = useSearchParams();
   const rawRole = String(activeUser?.role || '').trim().toLowerCase();
-  const subRole = String(activeUser?.sub_role || profile?.sub_role || '').trim().toLowerCase();
-  const displayNameLower = String(activeUser?.name || profile?.name || '').toLowerCase();
   const isOwner = ['admin / owner', 'admin  owner', 'owner', 'super admin', 'superadmin'].includes(rawRole);
   const isPurchasing = rawRole === 'purchasing';
   const isCentral = rawRole === 'central';
-  const isHeadBar = rawRole === 'head bar' || rawRole === 'supervisor' || subRole === 'head bar' || subRole === 'head_bar' || displayNameLower.includes('head bar');
-  const isRekanBar = !isHeadBar && (rawRole === 'rekan bar' || rawRole === 'bar' || rawRole === 'barista');
+  const isHeadBar = resolveInternalRole(activeUser) === 'Head Bar';
+  const isRekanBar = resolveInternalRole(activeUser) === 'Bar';
   const canSeePoPrices = isOwner || isPurchasing || isHeadBar || isCentral;
   const userDivisionScope = getUserDivisionScope(activeUser?.role);
 
@@ -491,17 +490,18 @@ export default function Invoicing() {
   };
 
   const handleFinalSubmit = async (continueToNextSupplier = false) => {
-    if (!invoiceToSubmit) return;
+    if (!invoiceToSubmit || (!isHeadBar && !isPurchasing)) return;
     try {
       const savedSupplierName = invoiceToSubmit.supplier;
       const enrichedInvoice = {
         ...invoiceToSubmit,
+        location: isPurchasing ? 'CENTRAL' : 'RESTO',
         division: userDivisionScope !== 'ALL' ? userDivisionScope : 'BAR',
         original_supplier: invoiceToSubmit.original_supplier || invoiceToSubmit.supplier,
         supplier_change_note: invoiceToSubmit.supplier_change_note || '',
         requested_by_role: activeUser?.role || 'Staff',
         requested_by_name: activeUser?.name || 'Staf Cabang',
-        workflow_status: 'REQUESTED'
+        workflow_status: isHeadBar ? 'REQUESTED' : 'ON_REVIEW'
       };
       await onCreateInvoice(enrichedInvoice);
       setShowConfirmModal(false);
@@ -558,7 +558,7 @@ export default function Invoicing() {
   const handleOpenPoDetail = async (inv) => {
     setViewInvoice(inv);
     const curWf = String(inv.workflow_status || inv.status || '').toUpperCase();
-    if ((isPurchasing || isOwner) && (curWf === 'REQUESTED' || curWf === 'DRAFT') && inv.status === 'DRAFT') {
+    if (isPurchasing && (curWf === 'REQUESTED' || curWf === 'DRAFT') && inv.status === 'DRAFT') {
       try {
         await api.updatePoWorkflowAndSupplier(inv.id, { workflow_status: 'ON_REVIEW' });
         setViewInvoice((prev) => (prev && prev.id === inv.id ? { ...prev, workflow_status: 'ON_REVIEW' } : prev));
@@ -808,7 +808,7 @@ export default function Invoicing() {
 
   const handleContactSupplierWA = async (inv) => {
     const curWf = String(inv.workflow_status || inv.status || '').toUpperCase();
-    if ((isPurchasing || isOwner) && ['REQUESTED', 'DRAFT', 'ON_REVIEW'].includes(curWf)) {
+    if (isPurchasing && ['REQUESTED', 'DRAFT', 'ON_REVIEW'].includes(curWf)) {
       try {
         await api.updatePoWorkflowAndSupplier(inv.id, { workflow_status: 'VALIDATION_SUPPLIER' });
         await reloadInvoices();
@@ -822,7 +822,7 @@ export default function Invoicing() {
     const itemsLines = (inv.items || [])
       .map((it, i) => `${i + 1}. ${it.item_name} - ${it.qty} ${it.unit || 'pck'} (@ Rp ${Number(it.unit_price || 0).toLocaleString('id-ID')})`)
       .join('\n');
-    const msg = `Halo *${inv.supplier}*,\nKami dari bagian Purchasing *${currentTenant?.company_name || 'Tim Purchasing'}* ingin memesan Purchase Order yang telah disetujui:\n\n*No. PO:* ${inv.invoice_no}\n*Tanggal:* ${inv.date}\n*Tujuan Kirim:* Gudang ${inv.location || 'RESTO'}\n\n*Rincian Pesanan:*\n${itemsLines}\n\n*Total Nilai PO:* Rp ${Number(inv.total || 0).toLocaleString('id-ID')}\n\nMohon konfirmasi ketersediaan dan jadwal pengiriman beserta Surat Jalan. Terima kasih.`;
+    const msg = `Halo *${inv.supplier}*,\nKami dari bagian Purchasing *${tenantName || 'Tim Purchasing'}* ingin memesan Purchase Order yang telah disetujui:\n\n*No. PO:* ${inv.invoice_no}\n*Tanggal:* ${inv.date}\n*Tujuan Kirim:* Gudang ${inv.location || 'RESTO'}\n\n*Rincian Pesanan:*\n${itemsLines}\n\n*Total Nilai PO:* Rp ${Number(inv.total || 0).toLocaleString('id-ID')}\n\nMohon konfirmasi ketersediaan dan jadwal pengiriman beserta Surat Jalan. Terima kasih.`;
     const waUrl = waPhone
       ? `https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`
       : `https://wa.me/?text=${encodeURIComponent(msg)}`;
@@ -1270,12 +1270,12 @@ Catatan: ${inv.notes || '-'}`,
             currentRole={activeUser?.role}
             title="Cetak daftar Purchase Order"
           />
-          {(isOwner || isPurchasing || isHeadBar) && (
+          {(isPurchasing || isHeadBar) && (
             <button className="btn btn-secondary" style={{ padding: '8px 16px', fontSize: '0.85rem' }} onClick={() => setShowBulkImport(true)}>
               Import PO
             </button>
           )}
-          <button className="btn btn-primary" style={{ padding: '8px 16px', fontSize: '0.85rem', fontWeight: 700 }} data-tour="po-create-btn" onClick={() => setShowCreateModal(true)}>
+          {(isHeadBar || isPurchasing) && (<button className="btn btn-primary" style={{ padding: '8px 16px', fontSize: '0.85rem', fontWeight: 700 }} data-tour="po-create-btn" onClick={() => setShowCreateModal(true)}>
             {isPurchasing
               ? '+ Buat PO Baru'
               : isCentral
@@ -1283,7 +1283,7 @@ Catatan: ${inv.notes || '-'}`,
                 : userDivisionScope !== 'ALL'
                   ? `+ Ajukan Permintaan PO (${userDivisionScope})`
                   : '+ Buat Permintaan PO'}
-          </button>
+          </button>)}
         </div>
       </div>
 
@@ -1448,7 +1448,7 @@ Catatan: ${inv.notes || '-'}`,
                             )}
 
                             {(() => {
-                              const act = resolvePoRowActions(inv, { isPurchasing, isHeadBar, isCentral });
+                              const act = resolvePoRowActions(inv, { isPurchasing, isHeadBar, isCentral, isBar: isRekanBar });
                               const isBusy = busyPoId === inv.id;
                               return (
                                 <>
@@ -1543,7 +1543,7 @@ Catatan: ${inv.notes || '-'}`,
                             </button>
 
                             {/* Batalkan PO (hanya saat Draft / Sudah Dipesan) */}
-                            {resolvePoRowActions(inv, { isPurchasing, isHeadBar, isCentral }).canCancel && (
+                            {resolvePoRowActions(inv, { isPurchasing, isHeadBar, isCentral, isBar: isRekanBar }).canCancel && (
                               <button
                                 type="button"
                                 disabled={busyPoId === inv.id}
@@ -1613,7 +1613,7 @@ Catatan: ${inv.notes || '-'}`,
                 </div>
               </div>
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-                {resolvePoRowActions(viewInvoice, { isPurchasing, isHeadBar, isCentral }).canProcessPo && (
+                {resolvePoRowActions(viewInvoice, { isPurchasing, isHeadBar, isCentral, isBar: isRekanBar }).canProcessPo && (
                   <>
                     <button
                       type="button"
@@ -1637,7 +1637,7 @@ Catatan: ${inv.notes || '-'}`,
                     </button>
                   </>
                 )}
-                {resolvePoRowActions(viewInvoice, { isPurchasing, isHeadBar, isCentral }).canCancel && (
+                {resolvePoRowActions(viewInvoice, { isPurchasing, isHeadBar, isCentral, isBar: isRekanBar }).canCancel && (
                   <button
                     type="button"
                     className="btn btn-secondary"
@@ -1738,6 +1738,7 @@ Catatan: ${inv.notes || '-'}`,
               <div style={{ marginTop: '24px', padding: '16px', background: 'rgba(16, 185, 129, 0.05)', border: '1px solid rgba(16, 185, 129, 0.2)', borderRadius: 'var(--radius-lg)' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--success)', fontWeight: 700, fontSize: '0.95rem', marginBottom: '10px' }}>
                   <CheckCircle size={18} /> Informasi Penerimaan Barang (Goods Receipt)
+                  {viewInvoice.receipt_actor_name && <span> · Pengesah: {viewInvoice.receipt_actor_name}</span>}
                 </div>
                 <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
                   <div>Waktu Penerimaan: <strong style={{ color: 'var(--text-primary)' }}>{viewInvoice.received_date || 'Tercatat'}</strong></div>
@@ -2278,7 +2279,8 @@ Catatan: ${inv.notes || '-'}`,
               await api.createInvoice({
                 supplier: po.supplier,
                 notes: po.notes,
-                location: po.location,
+                location: isPurchasing ? 'CENTRAL' : 'RESTO',
+                workflow_status: isPurchasing ? 'ON_REVIEW' : 'REQUESTED',
                 items: po.items
               });
               success++;

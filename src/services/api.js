@@ -799,10 +799,9 @@ export const api = {
       previousDate: previousHeaders?.[0]?.date || null
     };
   },
-  saveDailyInventory: async (date, items, isClosing, userId, location = 'RESTO', branchIdArg = null) => {
+  saveDailyInventory: async (date, items, isClosing, _userId, location = 'RESTO', branchIdArg = null) => {
     const tenantId = await requireTenantId();
-    const branchId = await requireBranchId(branchIdArg);
-    const user = userId || await getActiveUserId();
+    const branchId = await requireBranchId(branchIdArg, { requiredForAdmin: true });
     const locUpper = String(location || 'RESTO').toUpperCase();
     const itemsToSave = items.map(item => ({
       material_id: Number(item.material_id),
@@ -826,187 +825,23 @@ export const api = {
       is_counted: Boolean(item.is_counted),
       opening_qty_source: item.opening_qty_source || 'CLIENT_OR_LEGACY_FALLBACK'
     }));
-    const { data, error } = await supabase.rpc('save_daily_inventory_manual_in_v6', {
+    const { data, error } = await supabase.rpc('save_daily_inventory_atomic_v14', {
       p_tenant_id: tenantId,
+      p_branch_id: branchId,
       p_date: date,
       p_location: locUpper,
       p_items: itemsToSave,
       p_is_closing: Boolean(isClosing),
-      p_user_id: user
     });
-    if (!error) {
-      return data;
-    }
-
-    const errMsg = String(error.message || '');
-    const isGeneratedColError =
-      errMsg.includes('terpakai_qty') ||
-      errMsg.toLowerCase().includes('cannot insert a non-default value') ||
-      errMsg.toLowerCase().includes('can only be updated to default');
-
-    if (!isGeneratedColError) {
+    if (error) {
       throw new Error('Gagal menyimpan Daily Inventory secara atomik: ' + error.message);
     }
 
-    // Fallback when public.daily_inventory_items.terpakai_qty is a GENERATED ALWAYS column in PostgreSQL:
-    // Perform header & detail upsert strictly omitting terpakai_qty so PostgreSQL computes it automatically.
-    let existingHeaderQ = supabase
-      .from('daily_inventories')
-      .select('id, status')
-      .eq('tenant_id', tenantId)
-      .eq('date', date)
-      .eq('location', locUpper);
-    if (branchId) existingHeaderQ = existingHeaderQ.eq('branch_id', branchId);
-    const { data: existingHeader, error: headerLookupErr } = await existingHeaderQ.maybeSingle();
-    if (headerLookupErr) {
-      throw new Error('Gagal memeriksa sesi Daily Inventory: ' + headerLookupErr.message);
+    const validStatus = isClosing ? ['verified', 'closed'].includes(data?.status) : data?.status === 'draft';
+    if (!data?.inventory_id || !validStatus || data.branch_id !== branchId) {
+      throw new Error('Respons penyimpanan Daily Inventory tidak dapat dikonfirmasi.');
     }
-    if (existingHeader && ['verified', 'closed'].includes(String(existingHeader.status || '').toLowerCase())) {
-      throw new Error(`EOD tanggal ${date} lokasi ${locUpper} sudah terkunci.`);
-    }
-
-    let headerId = existingHeader?.id;
-    if (!headerId) {
-      const { data: createdHeader, error: createHeaderErr } = await supabase
-        .from('daily_inventories')
-        .insert({
-          tenant_id: tenantId,
-          ...(branchId ? { branch_id: branchId } : {}),
-          date,
-          location: locUpper,
-          status: isClosing ? 'closed' : 'draft',
-        })
-        .select('id')
-        .single();
-      if (createHeaderErr) {
-        throw new Error('Gagal membuat sesi Daily Inventory: ' + createHeaderErr.message);
-      }
-      headerId = createdHeader.id;
-    }
-
-    // Fetch today's source IN & WASTE transactions so in_qty and waste_qty stay accurate
-    const autoInByMat = {};
-    const wasteByMat = {};
-    try {
-      let dailyInvTxQ = supabase
-        .from('transactions')
-        .select('material_id, type, qty, is_reversed, source_module')
-        .eq('tenant_id', tenantId)
-        .eq('date', date)
-        .eq('location', locUpper)
-        .eq('is_reversed', false);
-      if (branchId) dailyInvTxQ = dailyInvTxQ.eq('branch_id', branchId);
-      const { data: txRows } = await dailyInvTxQ;
-      (txRows || []).forEach(tx => {
-        if (tx.is_reversed) return;
-        const mId = Number(tx.material_id);
-        const signed = Number(tx.qty) || 0;
-        const absQ = Math.abs(signed);
-        if (['IN', 'PURCHASE_IN', 'TRANSFER'].includes(tx.type) && signed > 0 && tx.source_module !== 'daily_inventory_manual_in') {
-          autoInByMat[mId] = (autoInByMat[mId] || 0) + absQ;
-        } else if (['WASTE', 'BREAKAGE', 'EXPIRED', 'COMP'].includes(tx.type)) {
-          wasteByMat[mId] = (wasteByMat[mId] || 0) + absQ;
-        }
-      });
-    } catch {
-      // Non-fatal if transactions query fails
-    }
-
-    // Notice: terpakai_qty is intentionally omitted so PostgreSQL GENERATED ALWAYS column computes it automatically
-    const detailRowsFull = itemsToSave.map(item => {
-      const mId = Number(item.material_id);
-      const autoIn = Number(autoInByMat[mId]) || 0;
-      const manualIn = Number(item.manual_in_qty) || 0;
-      const outVal = Number(item.out_qty) || 0;
-      const wasteVal = Number(wasteByMat[mId]) || 0;
-      return {
-        inventory_id: headerId,
-        tenant_id: tenantId,
-        ...(branchId ? { branch_id: branchId } : {}),
-        material_id: mId,
-        prev_full_qty: Number(item.opening_qty) || 0,
-        opening_qty_snapshot: Number(item.opening_qty) || 0,
-        opening_full_qty: item.opening_full_qty ?? null,
-        opening_broken_qty: item.opening_broken_qty ?? null,
-        in_qty: Number((autoIn + manualIn).toFixed(4)),
-        manual_in_qty: manualIn,
-        manual_in_lots: Array.isArray(item.manual_in_lots) ? item.manual_in_lots : [],
-        out_qty: outVal,
-        out_qty_input: item.out_qty_input ?? null,
-        out_unit: item.out_unit || null,
-        out_confirmed: Boolean(item.out_confirmed),
-        zero_activity_confirmed: Boolean(item.zero_activity_confirmed),
-        waste_qty: wasteVal,
-        broken_qty: Number(item.broken_qty) || 0,
-        broken_unit: item.broken_unit || null,
-        broken_confirmed: Boolean(item.broken_confirmed),
-        full_qty: item.full_qty == null ? 0 : Number(item.full_qty),
-        closing_qty: Number(item.closing_qty) || 0,
-        is_counted: Boolean(item.is_counted),
-        opening_qty_source: item.opening_qty_source || 'CLIENT_OR_LEGACY_FALLBACK',
-        reconciliation_status: isClosing ? 'CLOSED_BOOK_PLUS_BROKEN' : 'PENDING',
-      };
-    });
-
-    let { error: upsertErr } = await supabase
-      .from('daily_inventory_items')
-      .upsert(detailRowsFull, { onConflict: 'inventory_id,material_id' });
-
-    if (upsertErr) {
-      // Secondary fallback with minimal core columns (still strictly omitting terpakai_qty)
-      const detailRowsCore = detailRowsFull.map(r => ({
-        inventory_id: r.inventory_id,
-        tenant_id: r.tenant_id,
-        material_id: r.material_id,
-        prev_full_qty: r.prev_full_qty,
-        in_qty: r.in_qty,
-        out_qty: r.out_qty,
-        waste_qty: r.waste_qty,
-        broken_qty: r.broken_qty,
-        full_qty: r.full_qty,
-        closing_qty: r.closing_qty,
-        is_counted: r.is_counted,
-      }));
-      const retry = await supabase
-        .from('daily_inventory_items')
-        .upsert(detailRowsCore, { onConflict: 'inventory_id,material_id' });
-      upsertErr = retry.error;
-    }
-
-    if (upsertErr) {
-      throw new Error('Gagal menyimpan item Daily Inventory: ' + upsertErr.message);
-    }
-
-    if (isClosing) {
-      for (const item of itemsToSave) {
-        const mId = Number(item.material_id);
-        const closingQty = Math.max(0, Number(item.closing_qty) || 0);
-        const stockPatch = locUpper === 'CENTRAL'
-          ? { qty_central: closingQty, updated_at: new Date().toISOString() }
-          : { qty_resto: closingQty, stock: closingQty, updated_at: new Date().toISOString() };
-        let matUpdQ = supabase
-          .from('materials')
-          .update(stockPatch)
-          .eq('id', mId)
-          .eq('tenant_id', tenantId);
-        if (branchId) matUpdQ = matUpdQ.eq('branch_id', branchId);
-        await matUpdQ;
-      }
-      let closeHdrQ = supabase
-        .from('daily_inventories')
-        .update({ status: 'closed', updated_at: new Date().toISOString() })
-        .eq('id', headerId)
-        .eq('tenant_id', tenantId);
-      if (branchId) closeHdrQ = closeHdrQ.eq('branch_id', branchId);
-      await closeHdrQ;
-    }
-
-    return {
-      success: true,
-      inventory_id: headerId,
-      status: isClosing ? 'closed' : 'draft',
-      fallback: 'generated_terpakai_qty_safe',
-    };
+    return data;
   },
 
   saveDailyInventoryBrokenCounts: async (date, location = 'RESTO', items = []) => {
@@ -2821,139 +2656,27 @@ export const api = {
     return data;
   },
 
-  getTransferRequests: async (branchIdArg = null) => {
-    try {
-      if (typeof window !== 'undefined' && window.__dbSupportsTransferRequestEnum === false) {
-        return [];
-      }
-      const tenantId = await getActiveTenantId();
-      if (!tenantId) return [];
-      const branchId = await requireBranchId(branchIdArg);
-      let reqQ = supabase.from('transactions')
-        .select('*, materials(id, name, sku, unit, qty_resto, qty_central)')
-        .eq('tenant_id', tenantId)
-        .eq('type', 'TRANSFER_REQUEST');
-      if (branchId) reqQ = reqQ.eq('branch_id', branchId);
-      const { data, error } = await reqQ.order('id', { ascending: false });
-      if (error) {
-        if (typeof window !== 'undefined') window.__dbSupportsTransferRequestEnum = false;
-        console.warn('Transfer requests not available in DB transaction_type enum:', error.message);
-        return [];
-      }
-      const rows = data || [];
-      if (rows.length === 0) return [];
-      // Filter out requests already resolved via [REQ_ID:<id>] (RLS blocks DELETE/UPDATE on transactions for non-SuperAdmin)
-      let resQ = supabase.from('transactions')
-        .select('notes')
-        .eq('tenant_id', tenantId)
-        .eq('type', 'TRANSFER')
-        .ilike('notes', '%[REQ_ID:%');
-      if (branchId) resQ = resQ.eq('branch_id', branchId);
-      const { data: resolvedRows } = await resQ;
-      const resolvedIds = new Set();
-      for (const r of (resolvedRows || [])) {
-        const m = String(r.notes || '').match(/\[REQ_ID:([^\]]+)\]/);
-        if (m) resolvedIds.add(String(m[1]));
-      }
-      return rows.filter(r => !resolvedIds.has(String(r.id)));
-    } catch (err) {
-      if (String(err?.message || '').includes('branch_id')) throw err;
-      console.warn('Error in getTransferRequests:', err);
-      return [];
-    }
+  getTransferRequests: async () => {
+    const { data, error } = await supabase.rpc('list_pending_branch_requests_v15');
+    if (error) throw new Error('Gagal memuat permintaan barang: ' + error.message);
+    return data || [];
   },
 
-  approveTransferRequest: async (txId, branchIdArg = null) => {
-    const tenantId = await requireTenantId();
-    const branchId = await requireBranchId(branchIdArg);
-    const { data: tx, error: fetchErr } = await supabase
-      .from('transactions')
-      .select('*')
-      .eq('id', txId)
-      .eq('tenant_id', tenantId)
-      .single();
-    if (fetchErr || !tx) throw new Error('Request tidak ditemukan.');
-
-    const match = tx.notes ? tx.notes.match(/Request Transfer \[([^\]]+) ➔ ([^\]]+)\]/) : null;
-    const source = match ? match[1] : 'Central';
-    const target = match ? match[2] : 'Resto';
-
-    await api.createTransfer({
-      material_id: tx.material_id,
-      quantity: tx.qty,
-      source_branch: source,
-      target_branch: target,
-      notes: `[REQ_ID:${txId}] Disetujui dari Request`,
-      branch_id: tx.branch_id || branchId
+  approveTransferRequest: async (txId) => {
+    const branchId = await requireBranchId();
+    const { data, error } = await supabase.rpc('dispatch_branch_shipment_v15', {
+      p_from: branchId, p_to: null, p_items: [], p_notes: null, p_request: txId,
     });
-
-    await supabase.from('transactions').delete().eq('id', txId).eq('tenant_id', tenantId).then(() => {}).catch(() => {});
+    if (error) throw new Error('Gagal mengirim permintaan barang: ' + error.message);
+    return data;
   },
 
-  rejectTransferRequest: async (txId, reason = '', branchIdArg = null) => {
-    const tenantId = await requireTenantId();
-    const branchId = await requireBranchId(branchIdArg);
-    const { data: tx, error: fetchErr } = await supabase
-      .from('transactions')
-      .select('*')
-      .eq('id', txId)
-      .eq('tenant_id', tenantId)
-      .single();
-    if (fetchErr || !tx) throw new Error('Permintaan transfer tidak ditemukan.');
-
-    const match = tx.notes ? tx.notes.match(/Request Transfer \[([^\]]+) ➔ ([^\]]+)\]/) : null;
-    const source = match ? match[1] : 'Central';
-    const target = match ? match[2] : 'Resto';
-    const cleanReason = String(reason || '').trim();
-    const rejNotes = `[TRANSFER_REJECTED] [REQ_ID:${txId}] Transfer [${source} ➔ ${target}] Ditolak${cleanReason ? ': ' + cleanReason : ''}`;
-
-    const { error: insErr } = await supabase.from('transactions').insert({
-      tenant_id: tenantId,
-      ...(tx.branch_id || branchId ? { branch_id: tx.branch_id || branchId } : {}),
-      date: todayWIB(),
-      material_id: tx.material_id,
-      type: 'TRANSFER',
-      location: tx.location || 'RESTO',
-      qty: Number(tx.qty || 0),
-      amount: 0,
-      notes: rejNotes
+  cancelTransferRequest: async (txId, reason = 'Dibatalkan oleh pemohon') => {
+    const { error } = await supabase.rpc('cancel_branch_request_v15', {
+      p_request: txId,
+      p_reason: String(reason || '').trim(),
     });
-    if (insErr) throw new Error('Gagal mencatat penolakan transfer: ' + insErr.message);
-
-    await supabase.from('transactions').delete().eq('id', txId).eq('tenant_id', tenantId).then(() => {}).catch(() => {});
-  },
-
-  cancelTransferRequest: async (txId, reason = 'Dibatalkan oleh pemohon', branchIdArg = null) => {
-    const tenantId = await requireTenantId();
-    const branchId = await requireBranchId(branchIdArg);
-    const { data: tx, error: fetchErr } = await supabase
-      .from('transactions')
-      .select('*')
-      .eq('id', txId)
-      .eq('tenant_id', tenantId)
-      .single();
-    if (fetchErr || !tx) throw new Error('Permintaan transfer tidak ditemukan.');
-
-    const match = tx.notes ? tx.notes.match(/Request Transfer \[([^\]]+) ➔ ([^\]]+)\]/) : null;
-    const source = match ? match[1] : 'Central';
-    const target = match ? match[2] : 'Resto';
-    const cleanReason = String(reason || '').trim();
-    const cancelNotes = `[TRANSFER_CANCELED] [REQ_ID:${txId}] Transfer [${source} ➔ ${target}] Dibatalkan${cleanReason ? ': ' + cleanReason : ''}`;
-
-    const { error: insErr } = await supabase.from('transactions').insert({
-      tenant_id: tenantId,
-      ...(tx.branch_id || branchId ? { branch_id: tx.branch_id || branchId } : {}),
-      date: todayWIB(),
-      material_id: tx.material_id,
-      type: 'TRANSFER',
-      location: tx.location || 'RESTO',
-      qty: Number(tx.qty || 0),
-      amount: 0,
-      notes: cancelNotes
-    });
-    if (insErr) throw new Error('Gagal membatalkan permintaan transfer: ' + insErr.message);
-
-    await supabase.from('transactions').delete().eq('id', txId).eq('tenant_id', tenantId).then(() => {}).catch(() => {});
+    if (error) throw new Error('Gagal membatalkan permintaan transfer: ' + error.message);
   },
 
   getTransfers: async (branchIdArg = null) => {
@@ -3569,6 +3292,8 @@ export const api = {
         notes: meta.clean_notes,
         raw_notes: inv.notes,
         received_date: inv.received_date,
+        receipt_actor_name: inv.receipt_actor_name,
+        receipt_actor_at: inv.receipt_actor_at,
         delivery_note_photo_url: meta.delivery_note_photo_url,
         delivery_note_no: meta.delivery_note_no,
         items: (inv.invoice_items || []).map(item => ({
@@ -3641,6 +3366,8 @@ export const api = {
           raw_notes: inv.notes,
           received_date: inv.received_date,
           receipt_photo_url: inv.receipt_photo_url,
+          receipt_actor_name: inv.receipt_actor_name,
+          receipt_actor_at: inv.receipt_actor_at,
           delivery_note_photo_url: meta.delivery_note_photo_url,
           delivery_note_no: meta.delivery_note_no,
           receipt_signature_url: inv.receipt_signature_url,
@@ -3711,6 +3438,8 @@ export const api = {
         tenant_id: tenantId,
         ...(branchId ? { branch_id: branchId } : {}),
         invoice_no: invoiceNo,
+        workflow_status: initialWorkflow,
+        approval_status: initialWorkflow,
         supplier: invoiceData.supplier,
         date: todayWIB(dateToday),
         total: parseFloat(total.toFixed(2)),
@@ -3776,6 +3505,11 @@ export const api = {
   },
 
   updatePoWorkflowAndSupplier: async (id, opts = {}) => {
+    if (['COMPLETED', 'CLOSED_REJECTED'].includes(opts.workflow_status)) {
+      const { data, error } = await supabase.rpc('finish_purchase_order_v15', { p_invoice_id: id });
+      if (error) throw new Error('Gagal menutup PO: ' + error.message);
+      return data;
+    }
     const tenantId = await requireTenantId();
     const branchId = await requireBranchId(opts.branch_id ?? null);
     let oldQ = supabase.from('invoices').select('*, invoice_items(*)').eq('id', id).eq('tenant_id', tenantId);
@@ -3807,125 +3541,31 @@ export const api = {
   },
 
   receiveInvoice: async (id, payload = {}) => {
-    const { photoUrl = null, signatureUrl = null, gps = null } = payload;
     const tenantId = await requireTenantId();
-    const branchId = await requireBranchId(payload?.branch_id || null);
-    const userId = await getActiveUserId();
-
-    // DEF-01 FIX: Jika harga satuan bon fisik diedit saat Goods Receipt, simpan terlebih dahulu ke invoice_items & invoices
-    if (Array.isArray(payload.items) && payload.items.length > 0 && payload.priceAdjustedOnReceipt) {
-      let adjustedTotal = 0;
-      for (const it of payload.items) {
-        const qtyNum = Number(it.qty) || 0;
-        const priceNum = Number(it.unit_price) || 0;
-        adjustedTotal += qtyNum * priceNum;
-        if (it.id) {
-          await supabase.from('invoice_items').update({ unit_price: priceNum }).eq('id', it.id).eq('tenant_id', tenantId);
-        } else if (it.material_id) {
-          await supabase.from('invoice_items').update({ unit_price: priceNum }).eq('invoice_id', id).eq('material_id', it.material_id).eq('tenant_id', tenantId);
-        }
-        // Forward-Only Price Lock: perbarui new_price & catat riwayat ke material_price_history tanpa menyentuh unit_cost_snapshot historis
-        if (it.material_id && priceNum > 0) {
-          const { data: oldMat } = await supabase
-            .from('materials')
-            .select('price, new_price')
-            .eq('id', it.material_id)
-            .eq('tenant_id', tenantId)
-            .maybeSingle();
-          const prevPrice = Number(oldMat?.new_price ?? oldMat?.price ?? 0);
-          await supabase
-            .from('materials')
-            .update({ new_price: priceNum, updated_at: new Date().toISOString() })
-            .eq('id', it.material_id)
-            .eq('tenant_id', tenantId);
-          if (prevPrice !== priceNum) {
-            await supabase.from('material_price_history').insert({
-              tenant_id: tenantId,
-              material_id: it.material_id,
-              old_price: prevPrice,
-              new_price: priceNum,
-              changed_by: userId,
-              changed_at: new Date().toISOString()
-            });
-          }
-        }
-      }
-      await supabase.from('invoices').update({
-        total: adjustedTotal,
-        actual_receipt_total: adjustedTotal,
-        price_adjusted_on_receipt: true
-      }).eq('id', id).eq('tenant_id', tenantId);
-    }
-
-    const receivedDate = payload.received_date || getLocalDateISO();
-    const { data: receiveResult, error: rpcErr } = await supabase.rpc('atomic_receive_invoice_wac_v3', {
+    const branchId = await requireBranchId(payload.branch_id || null);
+    const { data: invoice, error } = await supabase.rpc('receive_purchase_order_v15', {
       p_invoice_id: id,
       p_tenant_id: tenantId,
-      p_user_id: userId,
-      p_received_date: receivedDate
+      p_date: payload.received_date || getLocalDateISO(),
+      p_proof: {
+        photo: payload.photoUrl || null,
+        signature: payload.signatureUrl || null,
+        gps: payload.gps || null,
+        delivery_note_no: payload.deliveryNoteNo || null,
+        delivery_note_photo_url: payload.deliveryNotePhotoUrl || null,
+      },
+      p_prices: payload.priceAdjustedOnReceipt && Array.isArray(payload.items)
+        ? payload.items.map(({ id, material_id, unit_price }) => ({ id, material_id, unit_price }))
+        : [],
     });
-
-    if (rpcErr) throw new Error("Gagal menerima PO secara atomik: " + rpcErr.message);
-    if (receiveResult?.duplicate) {
-      let dupQ = supabase.from('invoices').select('*').eq('id', id).eq('tenant_id', tenantId);
-      if (branchId) dupQ = dupQ.eq('branch_id', branchId);
-      return await dupQ.single().then(({ data, error }) => {
-        if (error) throw error;
-        return data;
-      });
-    }
-
-    const { deliveryNotePhotoUrl = null, deliveryNoteNo = '' } = payload;
-    if (photoUrl || signatureUrl || gps || deliveryNotePhotoUrl || deliveryNoteNo || payload.nextWorkflowStatus) {
-      let curQ = supabase.from('invoices').select('notes').eq('id', id).eq('tenant_id', tenantId);
-      if (branchId) curQ = curQ.eq('branch_id', branchId);
-      const { data: curInv } = await curQ.maybeSingle();
-      const curMeta = parsePoMeta(curInv || {});
-      const updatedNotes = packPoNotes(curMeta.clean_notes, {
-        ...curMeta,
-        approval_status: payload.nextWorkflowStatus || 'ACCEPTED',
-        delivery_note_photo_url: deliveryNotePhotoUrl || curMeta.delivery_note_photo_url,
-        delivery_note_no: deliveryNoteNo || curMeta.delivery_note_no
-      });
-
-      const targetWf = String(payload.nextWorkflowStatus || 'ACCEPTED').toUpperCase();
-      let proofQ = supabase.from('invoices').update({
-        ...(photoUrl ? { receipt_photo_url: photoUrl } : {}),
-        ...(signatureUrl ? { receipt_signature_url: signatureUrl } : {}),
-        ...(gps ? { receipt_gps: gps } : {}),
-        workflow_status: targetWf,
-        approval_status: targetWf,
-        notes: updatedNotes,
-        updated_at: new Date().toISOString()
-      }).eq('id', id).eq('tenant_id', tenantId);
-      if (branchId) proofQ = proofQ.eq('branch_id', branchId);
-      await proofQ;
-    }
-
-    let fetchQ = supabase
-      .from('invoices')
-      .select('*')
-      .eq('id', id)
-      .eq('tenant_id', tenantId);
-    if (branchId) fetchQ = fetchQ.eq('branch_id', branchId);
-    const { data: updatedInvoice, error: fetchErr } = await fetchQ.single();
-
-    if (fetchErr || !updatedInvoice) throw new Error("Gagal memuat invoice yang diperbarui.");
-
-    try {
-      const formattedTotal = new Intl.NumberFormat('id-ID').format(updatedInvoice.total);
-      await logAudit('RECEIVE_PO', `Menerima barang untuk Purchase Order (PO): ${updatedInvoice.invoice_no} dari Supplier "${updatedInvoice.supplier}" senilai Rp${formattedTotal}. Stok gudang ${updatedInvoice.location || 'CENTRAL'} bertambah.`);
-    } catch (e) {
-      console.warn("Failed to log audit for receive PO:", e);
-    }
+    if (error) throw new Error('Gagal menerima PO secara atomik: ' + error.message);
 
     try {
       await api.syncMarketListPricesFromInvoice({ invoiceId: id, branchId });
     } catch (syncErr) {
-      console.warn("Auto-sync market list items warning:", syncErr);
+      console.warn('Auto-sync market list items warning:', syncErr);
     }
-
-    return updatedInvoice;
+    return invoice;
   },
 
   // --- POS SYNCHRONIZATION ---
@@ -8225,198 +7865,38 @@ export const api = {
   },
 
   dispatchInterBranchShipment: async ({ fromBranchId, toBranchId, items, notes = '' }) => {
-    const tenantId = await requireTenantId();
-    const userId = await getActiveUserId();
-    if (!fromBranchId || !toBranchId || fromBranchId === toBranchId) {
-      throw new Error('Cabang pengirim dan penerima tidak valid.');
-    }
-    if (!Array.isArray(items) || items.length === 0) {
-      throw new Error('Tambahkan minimal 1 bahan baku.');
-    }
-
-    const fromFn = supabase.unscopedFrom ? supabase.unscopedFrom : supabase.from;
-    const trfNumber = `IBT-${Date.now().toString(36).toUpperCase()}`;
-
-    const { data: header, error: hdrErr } = await fromFn('inter_branch_transfers')
-      .insert({
-        tenant_id: tenantId,
-        transfer_number: trfNumber,
-        from_branch_id: fromBranchId,
-        to_branch_id: toBranchId,
-        status: 'DRAFT',
-        notes: notes || null
-      })
-      .select()
-      .single();
-    if (hdrErr) throw new Error('Gagal membuat dokumen mutasi: ' + hdrErr.message);
-
-    const itemPayloads = items.map(i => ({
-      tenant_id: tenantId,
-      transfer_id: header.id,
-      material_id: i.material_id,
-      qty_dispatched: parseFloat(i.qty),
-      remarks: i.notes || null
-    }));
-
-    const { error: itemsErr } = await fromFn('inter_branch_transfer_items').insert(itemPayloads);
-    if (itemsErr) {
-      await fromFn('inter_branch_transfers').delete().eq('id', header.id);
-      throw new Error('Gagal menyimpan item mutasi: ' + itemsErr.message);
-    }
-
-    // Deduct stock from sender branch & record OUT transaction
-    const { data: srcBranch } = await fromFn('branches').select('name, is_central').eq('id', fromBranchId).maybeSingle();
-    const senderIsCentral = !!srcBranch?.is_central;
-    const today = getLocalDateISO();
-
-    for (const item of items) {
-      const qty = parseFloat(item.qty);
-      const { data: mat } = await fromFn('materials').select('*').eq('id', item.material_id).single();
-      if (mat) {
-        const curCentral = Number(mat.qty_central || 0);
-        const curResto = Number(mat.qty_resto || 0);
-        const deductFromCentral = senderIsCentral || (curCentral >= qty && curResto < qty);
-        const newCentral = deductFromCentral ? Math.max(0, curCentral - qty) : curCentral;
-        const newResto = deductFromCentral ? curResto : Math.max(0, curResto - qty);
-        await fromFn('materials')
-          .update({
-            qty_central: newCentral,
-            qty_resto: newResto
-          })
-          .eq('id', mat.id);
-
-        const unitPrice = Number(mat.new_price || mat.price || 0);
-        await fromFn('transactions').insert({
-          tenant_id: tenantId,
-          branch_id: fromBranchId,
-          date: today,
-          material_id: mat.id,
-          type: 'OUT',
-          location: deductFromCentral ? 'CENTRAL' : 'RESTO',
-          qty: qty,
-          amount: Math.round(qty * unitPrice),
-          notes: `Kirim Antar Cabang (${trfNumber})${notes ? ' - ' + notes : ''}`
-        });
-      }
-    }
-
-    const { data: dispatched, error: dispErr } = await fromFn('inter_branch_transfers')
-      .update({
-        status: 'DISPATCHED',
-        dispatcher_id: userId
-      })
-      .eq('id', header.id)
-      .select()
-      .single();
-    if (dispErr) throw new Error('Gagal mengirim mutasi: ' + dispErr.message);
-
-    await logAudit('INTER_BRANCH_DISPATCH', `Mengirim ${items.length} item (${trfNumber}) lintas cabang.`);
-    return dispatched;
+    const { data, error } = await supabase.rpc('dispatch_branch_shipment_v15', {
+      p_from: fromBranchId, p_to: toBranchId, p_items: items, p_notes: notes,
+    });
+    if (error) throw new Error('Gagal mengirim stok ke cabang: ' + error.message);
+    return data;
   },
 
-  receiveInterBranchShipment: async ({ transferId, receivedItems }) => {
+  receiveInterBranchShipment: async ({ transferId, receivedItems, proofFile }) => {
     const tenantId = await requireTenantId();
-    const userId = await getActiveUserId();
-    const fromFn = supabase.unscopedFrom ? supabase.unscopedFrom : supabase.from;
-
-    const { data: trf, error: trfErr } = await fromFn('inter_branch_transfers')
-      .select('*, inter_branch_transfer_items(*, materials(*))')
-      .eq('id', transferId)
-      .eq('tenant_id', tenantId)
-      .single();
-    if (trfErr || !trf) throw new Error('Data pengiriman tidak ditemukan.');
-    if (trf.status !== 'DISPATCHED') throw new Error('Mutasi ini sudah diproses sebelumnya.');
-
-    const { data: destBranch } = await fromFn('branches').select('name, is_central').eq('id', trf.to_branch_id).maybeSingle();
-    const destIsCentral = !!destBranch?.is_central;
-
-    const { data: destMaterials } = await fromFn('materials')
-      .select('*')
-      .eq('tenant_id', tenantId)
-      .eq('branch_id', trf.to_branch_id);
-    const destMats = [...(destMaterials || [])];
-    const today = getLocalDateISO();
-
-    for (const trfItem of (trf.inter_branch_transfer_items || [])) {
-      const override = (receivedItems || []).find(r => r.id === trfItem.id);
-      const qtyRec = override ? Math.max(0, parseFloat(override.qty_received) || 0) : Number(trfItem.qty_dispatched);
-
-      await fromFn('inter_branch_transfer_items')
-        .update({ qty_received: qtyRec })
-        .eq('id', trfItem.id);
-
-      if (qtyRec > 0 && trfItem.materials) {
-        const srcMat = trfItem.materials;
-        let destMat = destMats.find(m =>
-          (srcMat.item_code && String(m.item_code || '').trim().toLowerCase() === String(srcMat.item_code).trim().toLowerCase()) ||
-          String(m.name || '').trim().toLowerCase() === String(srcMat.name || '').trim().toLowerCase()
-        );
-
-        if (!destMat) {
-          const { data: createdMat, error: cErr } = await fromFn('materials')
-            .insert({
-              tenant_id: tenantId,
-              branch_id: trf.to_branch_id,
-              name: srcMat.name,
-              category: srcMat.category || 'Umum',
-              unit: srcMat.unit || 'pck',
-              full_pack: srcMat.full_pack || '',
-              price: Number(srcMat.price || 0),
-              new_price: srcMat.new_price ?? srcMat.price ?? 0,
-              supplier: srcMat.supplier || '',
-              min_stock: Number(srcMat.min_stock || 0),
-              par_stock: Number(srcMat.par_stock || 0),
-              item_code: srcMat.item_code || null,
-              sku: srcMat.sku || null,
-              qty_resto: 0,
-              qty_central: 0,
-              stock: 0
-            })
-            .select()
-            .single();
-          if (cErr) throw new Error('Gagal membuat item di cabang tujuan: ' + cErr.message);
-          destMat = createdMat;
-          destMats.push(createdMat);
-        }
-
-        const newCentral = destIsCentral ? Number(destMat.qty_central || 0) + qtyRec : Number(destMat.qty_central || 0);
-        const newResto = destIsCentral ? Number(destMat.qty_resto || 0) : Number(destMat.qty_resto || 0) + qtyRec;
-
-        await fromFn('materials')
-          .update({
-            qty_central: newCentral,
-            qty_resto: newResto,
-            stock: newResto + newCentral
-          })
-          .eq('id', destMat.id);
-
-        const unitPrice = Number(destMat.new_price || destMat.price || srcMat.price || 0);
-        await fromFn('transactions').insert({
-          tenant_id: tenantId,
-          branch_id: trf.to_branch_id,
-          date: today,
-          material_id: destMat.id,
-          type: 'IN',
-          location: destIsCentral ? 'CENTRAL' : 'RESTO',
-          qty: qtyRec,
-          amount: Math.round(qtyRec * unitPrice),
-          notes: `Terima Antar Cabang (${trf.transfer_number})`
-        });
-      }
+    const branchId = await requireBranchId();
+    if (!proofFile?.type?.startsWith('image/')) {
+      throw new Error('Unggah foto bukti penerimaan.');
     }
 
-    const { data: completed, error: recErr } = await fromFn('inter_branch_transfers')
-      .update({
-        status: 'RECEIVED',
-        receiver_id: userId
-      })
-      .eq('id', transferId)
-      .select()
-      .single();
-    if (recErr) throw new Error('Gagal menyelesaikan penerimaan mutasi: ' + recErr.message);
+    const userId = await getActiveUserId();
+    const proofPath = `${tenantId}/${branchId}/${transferId}/${userId}/${crypto.randomUUID()}`;
+    const { error: uploadError } = await supabase.storage.from('branch-receipts').upload(proofPath, proofFile);
+    if (uploadError) throw new Error('Gagal mengunggah bukti: ' + uploadError.message);
 
-    await logAudit('INTER_BRANCH_RECEIVE', `Menerima mutasi antar cabang (${trf.transfer_number}).`);
-    return completed;
+    const { data, error } = await supabase.rpc('receive_branch_shipment_v15', {
+      p_transfer_id: transferId,
+      p_items: receivedItems,
+      p_proof: proofPath,
+    });
+    if (error) throw new Error('Gagal menyelesaikan penerimaan: ' + error.message);
+    return data;
+  },
+
+  getBranchReceiptProof: async (path) => {
+    const { data, error } = await supabase.storage.from('branch-receipts').createSignedUrl(path, 60);
+    if (error) throw new Error('Gagal memuat bukti penerimaan: ' + error.message);
+    return data.signedUrl;
   },
 
   getMultiBranchSummary: async (period) => {

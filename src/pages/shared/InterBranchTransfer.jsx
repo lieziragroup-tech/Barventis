@@ -1,3 +1,4 @@
+import { resolveInternalRole, canReceiveBranchShipment } from '../../services/modules/internalRoles';
 import { resolveDashboardRole, canViewFinancialMetrics } from '../../services/modules/roleBoundaryUtils';
 import { confirmAction } from '../../utils/confirmDialog';
 import { useState, useMemo, useEffect, useCallback } from 'react';
@@ -55,6 +56,10 @@ export default function InterBranchTransfer() {
     activeBranchId
   } = useData();
   const { activeUser } = useAuth();
+  const internalRole = resolveInternalRole(activeUser);
+  const canRequestShipment = internalRole === 'Head Bar';
+  const canDispatchShipment = internalRole === 'Central';
+  const [receiptProofFile, setReceiptProofFile] = useState(null);
   const canSeeValuation = canViewFinancialMetrics(resolveDashboardRole(activeUser));
   const isMobile = useIsMobile(768);
   const [showTransferGuide, setShowTransferGuide] = useState(false);
@@ -403,14 +408,15 @@ export default function InterBranchTransfer() {
     setError('');
 
     try {
-      const isRequestMode = ['Bar', 'Barista', 'Head Bar', 'Barista'].includes(activeUser?.role);
+      const isRequestMode = canRequestShipment;
+      if (!isRequestMode && !canDispatchShipment) throw new Error('Aksi pengiriman tidak diizinkan.');
       const targetEp = unifiedEndpoints.find(ep => ep.name === routeHeader.target_branch);
       const sourceEp = unifiedEndpoints.find(ep => ep.name === routeHeader.source_branch);
       const isCrossBranchRoute =
         (targetEp?.endpointType === 'BRANCH' && targetEp.branchId && targetEp.branchId !== activeBranchId) ||
         (sourceEp?.endpointType === 'BRANCH' && sourceEp.branchId && sourceEp.branchId !== activeBranchId);
 
-      if (isCrossBranchRoute && targetEp?.branchId) {
+      if (!isRequestMode && isCrossBranchRoute && targetEp?.branchId) {
         await api.dispatchInterBranchShipment({
           fromBranchId: sourceEp?.branchId || activeBranchId,
           toBranchId: targetEp.branchId,
@@ -423,10 +429,10 @@ export default function InterBranchTransfer() {
         });
       }
 
-      await Promise.all(
+      if (isRequestMode || !isCrossBranchRoute) await Promise.all(
         transferCart.map(item => {
           const combinedNotes = [routeHeader.notes, item.item_notes].filter(Boolean).join(' | ');
-          if (isRequestMode && !isCrossBranchRoute) {
+          if (isRequestMode) {
             return api.createTransferRequest({
               material_id: item.material_id,
               qty: parseFloat(item.qty),
@@ -526,7 +532,7 @@ export default function InterBranchTransfer() {
   };
 
   const incomingPendingShipments = useMemo(
-    () => (shipments || []).filter(s => s.status === 'DISPATCHED' && s.to_branch_id === activeBranchId),
+    () => (shipments || []).filter(s => canReceiveBranchShipment(activeUser, s)),
     [shipments, activeBranchId]
   );
 
@@ -585,6 +591,7 @@ export default function InterBranchTransfer() {
   };
 
   const handleOpenInterBranchModal = () => {
+    if (!canDispatchShipment) return;
     setError('');
     setInterBranchTargetId(otherBranches[0]?.id || '');
     setInterBranchNotes('');
@@ -594,6 +601,7 @@ export default function InterBranchTransfer() {
 
   const handleDispatchInterBranch = async (e) => {
     e?.preventDefault();
+    if (!canDispatchShipment) return;
     if (!activeBranchId || !interBranchTargetId) {
       setError('Pilih cabang tujuan pengiriman.');
       return;
@@ -635,6 +643,8 @@ export default function InterBranchTransfer() {
   };
 
   const handleOpenReceiveModal = (shipment) => {
+    if (!canReceiveBranchShipment(activeUser, shipment)) return;
+    setReceiptProofFile(null);
     const initial = {};
     (shipment.inter_branch_transfer_items || []).forEach(it => {
       initial[it.id] = String(it.qty_dispatched ?? 0);
@@ -643,9 +653,22 @@ export default function InterBranchTransfer() {
     setReceiveModalShipment(shipment);
   };
 
+  const handleViewReceiptProof = async (shipment) => {
+    try {
+      const signedUrl = await api.getBranchReceiptProof(shipment.receipt_photo_url);
+      window.open(signedUrl, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      if (showToast) showToast(err.message || 'Gagal membuka bukti penerimaan.', 'error');
+    }
+  };
+
   const handleConfirmReceiveShipment = async (e) => {
     e?.preventDefault();
-    if (!receiveModalShipment) return;
+    if (!canReceiveBranchShipment(activeUser, receiveModalShipment)) return;
+    if (!receiptProofFile) {
+      if (showToast) showToast('Unggah foto bukti penerimaan.', 'error');
+      return;
+    }
     setReceivingSaving(true);
     try {
       const receivedItems = (receiveModalShipment.inter_branch_transfer_items || []).map(it => ({
@@ -654,7 +677,8 @@ export default function InterBranchTransfer() {
       }));
       const completed = await api.receiveInterBranchShipment({
         transferId: receiveModalShipment.id,
-        receivedItems
+        receivedItems,
+        proofFile: receiptProofFile
       });
       if (showToast) {
         showToast(
@@ -719,7 +743,7 @@ export default function InterBranchTransfer() {
             <ChevronDown size={13} className={`transition-transform duration-200 ${showTransferGuide ? 'rotate-180' : ''}`} />
           </button>
 
-          {transferMode === 'INTER_BRANCH' && otherBranches.length > 0 ? (
+          {canDispatchShipment && transferMode === 'INTER_BRANCH' && otherBranches.length > 0 ? (
             <button
               className="btn btn-primary text-xs md:text-sm flex items-center gap-2 shadow font-bold whitespace-nowrap shrink-0"
               onClick={handleOpenInterBranchModal}
@@ -727,16 +751,16 @@ export default function InterBranchTransfer() {
               <Truck size={16} />
               <span>Kirim ke Cabang</span>
             </button>
-          ) : (
+          ) : (canRequestShipment || canDispatchShipment) && (
             <button
               className="btn btn-primary text-xs md:text-sm flex items-center gap-2 shadow font-bold whitespace-nowrap shrink-0"
               onClick={() => {
                 setError('');
-                setShowModal(true);
+                if (canRequestShipment || canDispatchShipment) setShowModal(true);
               }}
             >
               <Plus size={17} />
-              <span>{['Bar', 'Barista', 'Head Bar', 'Barista'].includes(activeUser?.role) ? 'Minta Barang' : 'Buat Mutasi'}</span>
+              <span>{canRequestShipment ? 'Minta Barang' : 'Buat Mutasi'}</span>
             </button>
           )}
         </div>
@@ -997,7 +1021,7 @@ export default function InterBranchTransfer() {
                         <p className="font-semibold text-sm text-[var(--text-primary)] mb-1">Belum Ada Pengiriman Cabang</p>
                         <p className="text-xs mb-3">Kirim stok dari {activeBranch?.name} ke cabang lain.</p>
                         {otherBranches.length > 0 && (
-                          <button type="button" onClick={handleOpenInterBranchModal} className="btn btn-primary text-xs">
+                          <button type="button" onClick={handleOpenInterBranchModal} disabled={!canDispatchShipment} className="btn btn-primary text-xs">
                             <Truck size={14} /> Kirim ke Cabang
                           </button>
                         )}
@@ -1008,7 +1032,7 @@ export default function InterBranchTransfer() {
                       const fromName = branchById.get(s.from_branch_id)?.name || '-';
                       const toName = branchById.get(s.to_branch_id)?.name || '-';
                       const items = s.inter_branch_transfer_items || [];
-                      const canReceive = s.status === 'DISPATCHED' && s.to_branch_id === activeBranchId;
+                      const canReceive = canReceiveBranchShipment(activeUser, s);
                       return (
                         <tr key={s.id} className="hover:bg-[var(--bg-secondary)]/50">
                           <td className="py-3 px-4 font-mono text-xs font-semibold whitespace-nowrap">{s.transfer_number}</td>
@@ -1047,6 +1071,11 @@ export default function InterBranchTransfer() {
                             )}
                           </td>
                           <td className="py-3 px-4 text-center whitespace-nowrap">
+                            {s.receiver_name && <div className="text-xs">Pengesah: {s.receiver_name}</div>}
+                            {s.receipt_photo_url && (
+                              <button type="button" className="btn btn-secondary text-xs"
+                                onClick={() => handleViewReceiptProof(s)}>Lihat bukti</button>
+                            )}
                             {canReceive ? (
                               <button
                                 type="button"
@@ -1084,13 +1113,13 @@ export default function InterBranchTransfer() {
                   const fromName = branchById.get(s.from_branch_id)?.name || '-';
                   const toName = branchById.get(s.to_branch_id)?.name || '-';
                   const items = s.inter_branch_transfer_items || [];
-                  const canReceive = s.status === 'DISPATCHED' && s.to_branch_id === activeBranchId;
+                  const canReceive = canReceiveBranchShipment(activeUser, s);
                   return (
                     <div key={s.id} className="border rounded-xl p-3.5 bg-[var(--bg-secondary)]/30 space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-[var(--bg-secondary)] border">{s.transfer_number}</span>
                         <span className="text-[11px] font-semibold">
-                          {s.status === 'RECEIVED' ? 'Diterima' : s.status === 'VARIANCE_FLAGGED' ? 'Selisih' : 'Dikirim'}
+                          {s.status === 'RECEIVED' ? 'Diterima' : s.status === 'VARIANCE_FLAGGED' ? 'Selisih' : 'Dikirim'}{s.receiver_name ? ` · ${s.receiver_name}` : ''}
                         </span>
                       </div>
                       <div className="flex items-center gap-1.5 text-xs font-medium">
@@ -1101,6 +1130,10 @@ export default function InterBranchTransfer() {
                       <div className="text-xs text-[var(--text-secondary)]">
                         {items.map(i => `${i.materials?.name || 'Bahan'} (${i.qty_dispatched})`).join(', ')}
                       </div>
+                      {s.receipt_photo_url && (
+                        <button type="button" className="btn btn-secondary text-xs"
+                          onClick={() => handleViewReceiptProof(s)}>Lihat bukti</button>
+                      )}
                       {canReceive && (
                         <button
                           type="button"
@@ -1257,7 +1290,7 @@ export default function InterBranchTransfer() {
               {requests.map(r => {
                 const match = r.notes ? r.notes.match(/Request Transfer \[([^\]]+) ➔ ([^\]]+)\](?: - (.*))?/) : null;
                 const source = formatLocationDisplay(match ? match[1] : 'Central', activeBranch?.name);
-                const target = formatLocationDisplay(match ? match[2] : 'Resto', activeBranch?.name);
+                const target = formatLocationDisplay(match ? match[2] : 'Resto', branchById.get(r.branch_id)?.name || activeBranch?.name);
                 const notes = match ? match[3] : r.notes;
                 return (
                   <div key={r.id} className="p-3 rounded-xl border border-amber-200 bg-amber-50/40 space-y-2">
@@ -1270,9 +1303,9 @@ export default function InterBranchTransfer() {
                       <span>{new Date(r.date).toLocaleDateString('id-ID')}</span>
                     </div>
                     {notes && <div className="text-xs italic text-[var(--text-secondary)]">"{notes}"</div>}
-{!['Bar', 'Barista', 'Head Bar'].includes(activeUser?.role) ? (
+{canDispatchShipment ? (
                       <div className="flex items-center gap-2 pt-1">
-                        <button onClick={() => handleApproveRequest(r.id)} disabled={loading || busyTxId === r.id} className="btn btn-primary py-1.5 px-3 text-xs flex-1 justify-center"><Check size={14}/> Setujui</button>
+                        <button onClick={() => handleApproveRequest(r.id)} disabled={loading || busyTxId === r.id} className="btn btn-primary py-1.5 px-3 text-xs flex-1 justify-center"><Check size={14}/> Kirim</button>
                         <button onClick={() => handleRejectRequest(r.id)} disabled={loading || busyTxId === r.id} className="btn btn-secondary py-1.5 px-3 text-xs flex-1 justify-center text-rose-500"><X size={14}/> Tolak</button>
                       </div>
                     ) : (
@@ -1308,7 +1341,7 @@ export default function InterBranchTransfer() {
                   {requests.map(r => {
                     const match = r.notes ? r.notes.match(/Request Transfer \[([^\]]+) ➔ ([^\]]+)\](?: - (.*))?/) : null;
                     const source = formatLocationDisplay(match ? match[1] : 'Central', activeBranch?.name);
-                const target = formatLocationDisplay(match ? match[2] : 'Resto', activeBranch?.name);
+                const target = formatLocationDisplay(match ? match[2] : 'Resto', branchById.get(r.branch_id)?.name || activeBranch?.name);
                     const notes = match ? match[3] : r.notes;
                     return (
                       <tr key={r.id} className="bg-white hover:bg-amber-50/50">
@@ -1322,9 +1355,9 @@ export default function InterBranchTransfer() {
                         </td>
                         <td className="py-3 px-4 text-xs italic text-[var(--text-secondary)]">{notes || '-'}</td>
                         <td className="py-3 px-4 text-center">
-                          {!['Bar', 'Barista', 'Head Bar', 'Barista'].includes(activeUser?.role) ? (
+                          {canDispatchShipment ? (
                             <div className="flex items-center justify-center gap-2">
-                              <button onClick={() => handleApproveRequest(r.id)} disabled={loading} className="btn btn-primary py-1 px-2 text-xs bg-emerald-500 hover:bg-emerald-600 border-none text-white font-bold"><Check size={14}/> Setuju</button>
+                              <button onClick={() => handleApproveRequest(r.id)} disabled={loading} className="btn btn-primary py-1 px-2 text-xs bg-emerald-500 hover:bg-emerald-600 border-none text-white font-bold"><Check size={14}/> Kirim</button>
                               <button onClick={() => handleRejectRequest(r.id)} disabled={loading} className="btn btn-secondary py-1 px-2 text-xs text-rose-500 hover:bg-rose-50 border-rose-200"><X size={14}/> Tolak</button>
                             </div>
                           ) : (
@@ -1391,7 +1424,7 @@ export default function InterBranchTransfer() {
                         className="btn btn-primary text-xs flex items-center gap-1.5"
                         onClick={() => {
                           setError('');
-                          setShowModal(true);
+                          if (canRequestShipment || canDispatchShipment) setShowModal(true);
                         }}
                       >
                         <Plus size={16} /> Buat Mutasi Pertama
@@ -1486,7 +1519,7 @@ export default function InterBranchTransfer() {
                 className="btn btn-primary text-xs mt-2"
                 onClick={() => {
                   setError('');
-                  setShowModal(true);
+                  if (canRequestShipment || canDispatchShipment) setShowModal(true);
                 }}
               >
                 Buat Mutasi Pertama
@@ -2189,6 +2222,11 @@ export default function InterBranchTransfer() {
             </div>
 
             <form onSubmit={handleConfirmReceiveShipment} className="flex flex-col flex-1 overflow-hidden">
+              <label className="block px-4 pt-3 text-sm">
+                Foto bukti penerimaan
+                <input type="file" accept="image/*" required className="form-control"
+                  onChange={e => setReceiptProofFile(e.target.files?.[0] || null)} />
+              </label>
               <div className="p-4 md:p-5 space-y-4 overflow-y-auto flex-1">
                 <div className="flex items-center gap-2 text-xs font-medium p-3 rounded-xl border border-[var(--border)] bg-[var(--bg-secondary)]/40">
                   <span>{branchById.get(receiveModalShipment.from_branch_id)?.name || 'Pengirim'}</span>

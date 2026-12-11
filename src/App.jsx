@@ -1,3 +1,4 @@
+import { resolveInternalRole, TENANT_ROLES } from './services/modules/internalRoles';
 import ConfirmDialogHost from './components/shared/ConfirmDialogHost';
 import React from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
@@ -47,17 +48,6 @@ const SuperAdminPanel = lazyWithRetry(() => import('./pages/superadmin/SuperAdmi
 const TenantAdminPanel = lazyWithRetry(() => import('./pages/owner/TenantAdminPanel'));
 const PosTerminal = lazyWithRetry(() => import('./pages/pos/PosTerminal'));
 const BaristaReport = lazyWithRetry(() => import('./pages/shared/BaristaReport'));
-const LandingPage = lazyWithRetry(() => import('./pages/landing/NewLandingPage.tsx'));
-
-const normalizeAppRole = (rawRole) => {
-  const r = String(rawRole || '').trim();
-  const rl = r.toLowerCase();
-  if (rl === 'superadmin' || rl === 'super admin') return 'Super Admin';
-  if (rl === 'admin  owner' || rl === 'admin / owner' || rl === 'owner' || rl.includes('owner')) return 'Admin / Owner';
-  if (rl === 'barista' || rl === 'bar' || rl === 'head bar' || rl === 'rekan bar') return 'Bar';
-  return r;
-};
-
 const RouteErrorBoundary = ({ children }) => {
   const location = useLocation();
   return <ErrorBoundary key={location.pathname}>{children}</ErrorBoundary>;
@@ -84,8 +74,8 @@ const ProtectedRoute = ({ allowedRoles, children }) => {
   if (loading) return <LoadingSpinner />;
   if (!isAuthenticated) return <Navigate to="/login" replace />;
 
-  const role = normalizeAppRole(activeUser?.role);
-  if (!activeUser || (!allowedRoles.includes(role) && !allowedRoles.includes(activeUser?.role))) {
+  const role = resolveInternalRole(activeUser);
+  if (!activeUser || (!role || !allowedRoles.includes(role))) {
     return <Navigate to="/unauthorized" replace />;
   }
 
@@ -96,10 +86,11 @@ const ProtectedRoute = ({ allowedRoles, children }) => {
 const RootRedirect = () => {
   const { activeUser, loading, isAuthenticated } = useAuth();
   if (loading) return <LoadingSpinner />;
-  if (!isAuthenticated || !activeUser) return <LandingPage />;
+  if (!isAuthenticated || !activeUser) return <Navigate to="/login" replace />;
 
-  const role = normalizeAppRole(activeUser.role);
+  const role = resolveInternalRole(activeUser);
   if (role === 'Super Admin') return <Navigate to="/superadmin" replace />;
+  if (!role) return <Navigate to="/unauthorized" replace />;
 
   return <Navigate to="/dashboard" replace />;
 };
@@ -116,8 +107,13 @@ const AuthRoute = ({ children }) => {
   return children;
 };
 
-const ALL_TENANT = ['Admin / Owner', 'Admin  Owner', 'Owner', 'Supervisor', 'Head Bar', 'Barista', 'Bar', 'Barista', 'Kitchen', 'Central', 'Service', 'Kasir', 'Purchasing', 'Finance', 'Staff'];
-const ADMIN_ROLES = ['Admin / Owner', 'Admin  Owner', 'Owner'];
+const ALL_TENANT = TENANT_ROLES;
+const ADMIN_ROLES = ['Admin / Owner', 'Owner'];
+const DAILY_INVENTORY_ROLES = [...ADMIN_ROLES, 'Head Bar', 'Bar'];
+const PROCUREMENT_ROLES = [...ADMIN_ROLES, 'Head Bar', 'Bar', 'Central', 'Purchasing'];
+const PRICING_COGS_ROLES = [...ADMIN_ROLES, 'Head Bar', 'Bar'];
+const OPNAME_ASSETS_ROLES = [...ADMIN_ROLES, 'Head Bar', 'Bar'];
+const COST_REPORT_ROLES = [...ADMIN_ROLES, 'Head Bar'];
 
 export default function App() {
   const { activeUser } = useAuth();
@@ -170,35 +166,35 @@ export default function App() {
 
           {/* [2] Daily Inventory & Waste (Owner, Bar, Kitchen, Service — terfilter per divisi) */}
           <Route path="daily-inventory" element={
-            <ProtectedRoute allowedRoles={['Admin / Owner', 'Admin  Owner', 'Owner', 'Supervisor', 'Bar', 'Barista', 'Kitchen', 'Service', 'Kasir']}>
+            <ProtectedRoute allowedRoles={DAILY_INVENTORY_ROLES}>
               <RouteErrorBoundary><DailyInventoryHub /></RouteErrorBoundary>
             </ProtectedRoute>
           } />
 
           {/* [3] Pengadaan, PO & Komparasi Supplier (Purchasing & Owner penuh; Bar/Kitchen/Service khusus Permintaan PO & Goods Receipt) */}
           <Route path="procurement" element={
-            <ProtectedRoute allowedRoles={['Admin / Owner', 'Admin  Owner', 'Owner', 'Supervisor', 'Purchasing', 'Central', 'Bar', 'Barista', 'Kitchen', 'Service']}>
+            <ProtectedRoute allowedRoles={PROCUREMENT_ROLES}>
               <RouteErrorBoundary><ProcurementHub /></RouteErrorBoundary>
             </ProtectedRoute>
           } />
 
           {/* [4] Menu Pricing & COGS (Khusus Owner, Bar [Minuman], & Kitchen [Masakan]) */}
           <Route path="pricing-cogs" element={
-            <ProtectedRoute allowedRoles={['Admin / Owner', 'Admin  Owner', 'Owner', 'Supervisor', 'Bar', 'Barista', 'Kitchen']}>
+            <ProtectedRoute allowedRoles={PRICING_COGS_ROLES}>
               <RouteErrorBoundary><PricingCogsHub /></RouteErrorBoundary>
             </ProtectedRoute>
           } />
 
           {/* [5] Stock Opname & Aset (Owner, Bar, Kitchen, Service — terfilter per divisi) */}
           <Route path="opname-assets" element={
-            <ProtectedRoute allowedRoles={['Admin / Owner', 'Admin  Owner', 'Owner', 'Supervisor', 'Bar', 'Barista', 'Kitchen', 'Service']}>
+            <ProtectedRoute allowedRoles={OPNAME_ASSETS_ROLES}>
               <RouteErrorBoundary><OpnameAssetsHub /></RouteErrorBoundary>
             </ProtectedRoute>
           } />
 
           {/* [7] Cost Control & Laporan (Owner / Supervisor / Finance / Head Bar) */}
           <Route path="cost-report" element={
-            <ProtectedRoute allowedRoles={['Admin / Owner', 'Admin  Owner', 'Owner', 'Supervisor', 'Finance', 'Head Bar', 'Bar']}>
+            <ProtectedRoute allowedRoles={COST_REPORT_ROLES}>
               <RouteErrorBoundary><CostControlReportHub /></RouteErrorBoundary>
             </ProtectedRoute>
           } />
@@ -224,24 +220,24 @@ export default function App() {
           } />
 
                     {/* ====== STANDALONE EXCEL-TAB ROUTES KHUSUS HEAD BAR (ZERO SUB-MENU) ====== */}
-          <Route path="excel-marketlist" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><Marketlist /></RouteErrorBoundary></ProtectedRoute>} />
-          <Route path="excel-pembelian-harian" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><Purchasing standaloneTab="PURCHASES" /></RouteErrorBoundary></ProtectedRoute>} />
-          <Route path="excel-pemakaian-harian" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><UsageRecap /></RouteErrorBoundary></ProtectedRoute>} />
-          <Route path="excel-daily-bahan" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><DailyInventory category="NON_BEER" standaloneEodOnly={true} sheetTitle="Daily Iventory Bahan" /></RouteErrorBoundary></ProtectedRoute>} />
-          <Route path="excel-daily-beer" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><DailyInventory category="BEER_ONLY" standaloneEodOnly={true} sheetTitle="Daily Iventory Beer" /></RouteErrorBoundary></ProtectedRoute>} />
-          <Route path="excel-so-glass-tool" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><SoGlassAndTool /></RouteErrorBoundary></ProtectedRoute>} />
-          <Route path="excel-so-resto" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><StockOpname defaultLocation="RESTO" /></RouteErrorBoundary></ProtectedRoute>} />
-          <Route path="excel-so-central" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><StockOpname defaultLocation="CENTRAL" /></RouteErrorBoundary></ProtectedRoute>} />
-          <Route path="excel-proses-produksi" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><SimplePrep standaloneMode="TRIMMING" /></RouteErrorBoundary></ProtectedRoute>} />
-          <Route path="excel-menu-pricing" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><MenuPricing /></RouteErrorBoundary></ProtectedRoute>} />
-          <Route path="excel-cogs-beverage" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><Recipes /></RouteErrorBoundary></ProtectedRoute>} />
-          <Route path="excel-cost-control" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><CostControl /></RouteErrorBoundary></ProtectedRoute>} />
-          <Route path="excel-berita-acara" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><BeritaAcaraMonthly /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="excel-marketlist" element={<ProtectedRoute allowedRoles={PROCUREMENT_ROLES}><RouteErrorBoundary><Marketlist /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="excel-pembelian-harian" element={<ProtectedRoute allowedRoles={PROCUREMENT_ROLES}><RouteErrorBoundary><Purchasing standaloneTab="PURCHASES" /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="excel-pemakaian-harian" element={<ProtectedRoute allowedRoles={DAILY_INVENTORY_ROLES}><RouteErrorBoundary><UsageRecap /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="excel-daily-bahan" element={<ProtectedRoute allowedRoles={DAILY_INVENTORY_ROLES}><RouteErrorBoundary><DailyInventory category="NON_BEER" standaloneEodOnly={true} sheetTitle="Daily Iventory Bahan" /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="excel-daily-beer" element={<ProtectedRoute allowedRoles={DAILY_INVENTORY_ROLES}><RouteErrorBoundary><DailyInventory category="BEER_ONLY" standaloneEodOnly={true} sheetTitle="Daily Iventory Beer" /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="excel-so-glass-tool" element={<ProtectedRoute allowedRoles={OPNAME_ASSETS_ROLES}><RouteErrorBoundary><SoGlassAndTool /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="excel-so-resto" element={<ProtectedRoute allowedRoles={OPNAME_ASSETS_ROLES}><RouteErrorBoundary><StockOpname defaultLocation="RESTO" /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="excel-so-central" element={<ProtectedRoute allowedRoles={OPNAME_ASSETS_ROLES}><RouteErrorBoundary><StockOpname defaultLocation="CENTRAL" /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="excel-proses-produksi" element={<ProtectedRoute allowedRoles={DAILY_INVENTORY_ROLES}><RouteErrorBoundary><SimplePrep standaloneMode="TRIMMING" /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="excel-menu-pricing" element={<ProtectedRoute allowedRoles={PRICING_COGS_ROLES}><RouteErrorBoundary><MenuPricing /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="excel-cogs-beverage" element={<ProtectedRoute allowedRoles={PRICING_COGS_ROLES}><RouteErrorBoundary><Recipes /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="excel-cost-control" element={<ProtectedRoute allowedRoles={COST_REPORT_ROLES}><RouteErrorBoundary><CostControl /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="excel-berita-acara" element={<ProtectedRoute allowedRoles={COST_REPORT_ROLES}><RouteErrorBoundary><BeritaAcaraMonthly /></RouteErrorBoundary></ProtectedRoute>} />
           <Route path="pantauan" element={<ProtectedRoute allowedRoles={['Admin / Owner', 'Admin  Owner', 'Owner', 'Super Admin', 'SuperAdmin']}><RouteErrorBoundary><OwnerMonitorHub /></RouteErrorBoundary></ProtectedRoute>} />
           <Route path="pos-upload" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><PosUpload /></RouteErrorBoundary></ProtectedRoute>} />
-          <Route path="excel-split-bahan" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><ZeroWasteSplitAndBarcode mode="SPLIT" /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="excel-split-bahan" element={<ProtectedRoute allowedRoles={DAILY_INVENTORY_ROLES}><RouteErrorBoundary><ZeroWasteSplitAndBarcode mode="SPLIT" /></RouteErrorBoundary></ProtectedRoute>} />
           <Route path="excel-barcode-central" element={<Navigate to="/dashboard/olah-bahan" replace />} />
-          <Route path="excel-po-bar" element={<ProtectedRoute allowedRoles={ALL_TENANT}><RouteErrorBoundary><Invoicing /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="excel-po-bar" element={<ProtectedRoute allowedRoles={PROCUREMENT_ROLES}><RouteErrorBoundary><Invoicing /></RouteErrorBoundary></ProtectedRoute>} />
 
           {/* ====== BACKWARD COMPATIBILITY REDIRECTS ====== */}
           <Route path="cost-control" element={<Navigate to="/dashboard/cost-report" replace />} />

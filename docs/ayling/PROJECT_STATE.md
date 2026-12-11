@@ -12,3 +12,8 @@
 - Next smallest useful action: Terapkan migrasi `v9 → v10 → v11 → v12` di Supabase staging dan verifikasi skenario CRUD non-admin lintas cabang secara end-to-end
 - Last updated: 2026-11-13
 - Updated by: Ayling / Izumi
+
+## Kandidat enam role — 11 Desember 2026
+
+- Tiga regresi dari laporan sebelumnya sudah selesai. Vitest 344/344, build produksi, dan enam pemeriksaan Chromium untuk dialog lulus lokal.
+- Kandidat menunggu verifikasi staging untuk lima kasus yang masih PARTIAL pada matriks enam role.

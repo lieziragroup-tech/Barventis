@@ -3,7 +3,6 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import {
-  normalizeUnitToken,
   parsePackSize,
   parseStructuredFullPack,
   formatCleanFullPackLabel,
@@ -12,7 +11,7 @@ import {
   calculateIngredientCost,
   convertQtyToStockUnit
 } from '../services/costUtils';
-import { locationService, DEFAULT_LOCATIONS } from '../services/locationService';
+import { locationService } from '../services/locationService';
 
 const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const SRC_DIR = path.resolve(CURRENT_DIR, '..');
@@ -120,10 +119,13 @@ describe('White-Box Verification Suite: Barventis v2 (Kei E2E Findings FT-01.2..
   it('[WB-05 | FT-04.1, FT-04.2, FT-04.3] Purchasing.jsx has explicit RESTO/CENTRAL selector, aligned 10-column table, and MONTHLY_AVG real-data tab', () => {
     const purchCode = readSrc('pages/shared/Purchasing.jsx');
     expect(purchCode).toContain('Pilih Tujuan Pengiriman Pembelian Harian');
-    expect(purchCode).toContain('Kirim ke RESTO (Stok Bar)');
-    expect(purchCode).toContain('Kirim ke CENTRAL (Gudang Pusat)');
+    const selector = purchCode.match(/<select[^>]*aria-label="Pilih Tujuan Pengiriman Pembelian Harian"[^>]*>([\s\S]*?)<\/select>/)?.[1];
+    expect(selector).toMatch(/<option value="RESTO">[^<]+<\/option>/);
+    expect(selector).toMatch(/<option value="CENTRAL">[^<]+<\/option>/);
+    const cartHeader = purchCode.match(/Cart Table[\s\S]*?<thead>([\s\S]*?)<\/thead>/)?.[1];
+    expect(cartHeader?.match(/<th\b/g)).toHaveLength(10);
     expect(purchCode).toContain("tab === 'MONTHLY_AVG'");
-    expect(purchCode).toContain('Acuan Stok 1 Bulan (Average Data Riil)');
+    expect(purchCode).toContain('Acuan Stok 1 Bulan');
     expect(purchCode).toContain('api.getMonthlyStockAverageFromRealData');
   });
 
@@ -137,19 +139,18 @@ describe('White-Box Verification Suite: Barventis v2 (Kei E2E Findings FT-01.2..
     ];
     const endpoints = locationService.getUnifiedTransferEndpoints('tenant-umatis', dummyBranches, dummyBranches[0].id);
 
-    // Must include Central Warehouse, Resto / Bar, Kitchen, Service, Cabang BSD, and Cabang Kasuna
-    const names = endpoints.map(e => e.name);
-    expect(names).toContain('Central Warehouse');
-    expect(names).toContain('Resto / Bar');
-    expect(names).toContain('Kitchen (Dapur)');
-    expect(names).toContain('Service / Floor');
-    expect(names).toContain('Cabang BSD');
-    expect(names).toContain('Cabang Kasuna');
-
-    // Every endpoint must have a non-empty UUID
+    expect(endpoints).toHaveLength(6);
+    expect(endpoints).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: 'LOC:CENTRAL', endpointType: 'CENTRAL' }),
+      expect.objectContaining({ key: 'LOC:RESTO', endpointType: 'INTERNAL_AREA', branchId: dummyBranches[0].id }),
+      expect.objectContaining({ key: 'LOC:KITCHEN', endpointType: 'INTERNAL_AREA' }),
+      expect.objectContaining({ key: 'LOC:SERVICE', endpointType: 'INTERNAL_AREA' }),
+      ...dummyBranches.map(branch => expect.objectContaining({
+        key: `BRANCH:${branch.id}`, endpointType: 'BRANCH', branchId: branch.id, uuid: branch.id,
+      })),
+    ]));
     endpoints.forEach(ep => {
-      expect(typeof ep.uuid).toBe('string');
-      expect(ep.uuid.length).toBeGreaterThanOrEqual(10);
+      expect(ep.uuid).toMatch(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i);
     });
 
     // Bar role classification must have beverage categories configured

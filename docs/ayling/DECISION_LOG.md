@@ -179,3 +179,7 @@ Append one section per meaningful decision. Keep proposed and approved decisions
 - **Verification / rollback:** `npx vitest run` (18 file, 322/322 PASS), `npm run build` PASS, ESLint 0 errors.
 - **Review trigger/date:** 2026-11-13
 
+## 11 Desember 2026 — Regresi dialog, Purchasing, dan transfer
+
+- Dialog konfirmasi global memakai elemen native `dialog` dan menempatkan fokus awal pada Batal.
+- Pemeriksaan Purchasing memakai nilai tujuan RESTO/CENTRAL. Pemeriksaan transfer memakai key lokasi, jenis endpoint, dan UUID. Pemeriksaan HTML mengacu pada konfigurasi text scaling dan preconnect seperti dokumentasi v5.3.

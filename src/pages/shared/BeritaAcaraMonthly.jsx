@@ -1,3 +1,4 @@
+import { resolveInternalRole } from '../../services/modules/internalRoles';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   FileText, Printer, Eye, EyeOff, Plus, Trash2, Save, RefreshCw,
@@ -24,7 +25,8 @@ const DISPOSITION_PRESETS = [
 ];
 
 export default function BeritaAcaraMonthly() {
-  const { activeUser } = useAuth();
+  const { activeUser, tenantName } = useAuth();
+  const currentTenant = activeUser ? { id: activeUser.tenant_id, company_name: tenantName } : null;
   const { activeBranchId, stock } = useData();
   const toast = useToast();
 
@@ -62,14 +64,7 @@ export default function BeritaAcaraMonthly() {
   const [savingDoc, setSavingDoc] = useState(false);
   const [sixMonthBreakageHistory, setSixMonthBreakageHistory] = useState([]);
 
-  const rawRole = String(activeUser?.role || '').toLowerCase();
-  const isOwnerOrHeadBar =
-    rawRole.includes('owner') ||
-    rawRole.includes('admin') ||
-    rawRole.includes('head') ||
-    rawRole.includes('supervisor') ||
-    rawRole === 'bar' ||
-    rawRole === 'barista';
+  const isHeadBar = resolveInternalRole(activeUser) === 'Head Bar';
 
   // Helper: tarik otomatis seluruh data Waste & Gelas Pecah bulan terpilih dari database
   const fetchLiveDatabaseRecap = useCallback(async (targetPeriod) => {
@@ -244,6 +239,9 @@ export default function BeritaAcaraMonthly() {
         setDisposalPhotos(Array.isArray(doc.disposal_photo_urls) ? doc.disposal_photo_urls : []);
         setStatus(doc.status || 'SUBMITTED');
         setSavedDocId(doc.id || null);
+      } else {
+        setSavedDocId(null);
+        setStatus('DRAFT');
       }
 
       // Gunakan data tersimpan jika sudah ada; jika kosong, otomatis isi langsung dari rekap database bulan ini
@@ -452,20 +450,19 @@ export default function BeritaAcaraMonthly() {
     }
 
     try {
-      await beritaAcaraService.saveDocument({
+      const saved = await beritaAcaraService.saveDocument({
         ...payload,
         totalWasteAmount: totalWasteNominal,
         totalBreakageAmount: totalBreakageNominal
       }, activeBranchId);
+      if (!saved.savedToDb) throw new Error('Sesi atau cabang laporan tidak tersedia.');
+      setSavedDocId(saved.data?.id || null);
       setStatus(nextStatus);
       if (toast?.showSuccess) {
         toast.showSuccess(`Berita Acara periode ${periodMonth} tersimpan aman di Supabase tanpa duplikasi (${nextStatus}).`);
       }
-    } catch {
-      setStatus(nextStatus);
-      if (toast?.showSuccess) {
-        toast.showSuccess(`Berita Acara periode ${periodMonth} tersimpan di penyimpanan lokal.`);
-      }
+    } catch (error) {
+      if (toast?.showError) toast.showError(error.message || 'Gagal mengirim Berita Acara ke Owner.');
     } finally {
       setSavingDoc(false);
     }
@@ -512,7 +509,7 @@ export default function BeritaAcaraMonthly() {
               wasteItems: nextWaste, breakageItems: nextBreakage,
               totalWasteAmount: totW, totalBreakageAmount: totB,
               disposalPhotos, status: 'APPROVED'
-            }, activeBranch?.id || null);
+            }, activeBranchId || null);
             await beritaAcaraService.confirmByOwner(savedDocId, 'APPROVED', ownerNote);
             setWasteItems(nextWaste);
             setBreakageItems(nextBreakage);
@@ -623,7 +620,7 @@ export default function BeritaAcaraMonthly() {
             {printMode === 'COMPACT_1PAGE' ? 'Mode Cetak 1 Lembar (Tanpa Foto)' : 'Mode PDF Lengkap (Tampil Foto)'}
           </button>
 
-          {isOwnerOrHeadBar && (
+          {isHeadBar && (
             <button
               type="button"
               className="btn btn-secondary"
@@ -651,16 +648,16 @@ export default function BeritaAcaraMonthly() {
             <Printer size={14} /> Cetak / Simpan PDF
           </button>
 
-          {isOwnerOrHeadBar && (
+          {isHeadBar && (
             <button
               type="button"
               className="btn btn-primary"
               style={{ fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-              onClick={() => handleSaveBeritaAcara('APPROVED')}
+              onClick={() => handleSaveBeritaAcara('SUBMITTED')}
               disabled={savingDoc}
             >
               <Save size={14} />
-              {savingDoc ? 'Menyimpan...' : 'Simpan & Sahkan BA'}
+              {savingDoc ? 'Menyimpan...' : 'Kirim Berita Acara ke Owner'}
             </button>
           )}
         </div>
@@ -683,7 +680,7 @@ export default function BeritaAcaraMonthly() {
             {recapSourceNote}
           </div>
         )}
-        {showWatermarkPanel && isOwnerOrHeadBar && (
+        {showWatermarkPanel && isHeadBar && (
           <div className="no-print" style={{ marginBottom: '16px' }}>
             <PdfBrandingSettingsCard
               currentTenant={currentTenant}

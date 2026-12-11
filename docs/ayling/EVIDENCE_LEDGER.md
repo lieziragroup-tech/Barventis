@@ -19,3 +19,8 @@ Record consequential factual claims, external documentation checks, test runs, r
 | EV-0013 | 2026-11-13 | Pembaruan dokumentasi penuh repository (.md) | OBSERVED | File review | `README.md`, `_index.md`, `docs/CHANGELOG_AND_ARCHITECTURE.md`, `docs/ayling/*` | 2026-11-13 | PASS | Seluruh dokumen utama sinkron dengan status v12 | Ayling & Izumi |
 
 Allowed classifications: `OBSERVED`, `SOURCE-BACKED`, `INFERRED`, `ASSUMPTION`, `UNKNOWN`, `NOT RUN`. For tests use `PASS`, `FAIL`, `NOT RUN`, `BLOCKED` in Result.
+
+## 11 Desember 2026 — Retest tiga regresi kandidat enam role
+
+- PASS lokal untuk 344 tes Vitest di 22 file, build produksi, dan lint pada tiga file yang diedit.
+- PASS Chromium untuk Escape, klik backdrop, Batal, Lanjutkan, fokus modal, serta penyelesaian permintaan saat dialog tergantikan atau dilepas.

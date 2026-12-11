@@ -48,7 +48,7 @@ function getPoFieldUpper(inv, field, fallback) {
 
 function isAreaReceiverRole(loc, roles) {
   if (loc === 'CENTRAL') return Boolean(roles.isCentral);
-  return Boolean(roles.isHeadBar);
+  return Boolean(roles.isHeadBar || roles.isBar);
 }
 
 // McCabe-safe strict PO stage-action resolver (V(G) <= 10)

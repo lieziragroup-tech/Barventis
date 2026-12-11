@@ -291,18 +291,16 @@ export const DataProvider = ({ children }) => {
     const formattedItems = invoice.items.map(item => {
       const mat = stock.find(s => s.name === item.item_name);
       return {
-        material_id: mat ? mat.id : null,
+        material_id: item.material_id ?? mat?.id ?? null,
         qty: item.qty,
         unit_price: item.unit_price
       };
-    }).filter(item => item.material_id !== null);
-
-    await api.createInvoice({
-      supplier: invoice.supplier,
-      notes: invoice.notes || '',
-      location: invoice.location || 'CENTRAL',
-      items: formattedItems
     });
+    if (!formattedItems.length || formattedItems.some(item => item.material_id === null)) {
+      throw new Error('Semua baris PO harus merujuk pada bahan yang terdaftar.');
+    }
+
+    await api.createInvoice({ ...invoice, items: formattedItems });
     await fetchAllData();
   }, [stock, fetchAllData]);
 

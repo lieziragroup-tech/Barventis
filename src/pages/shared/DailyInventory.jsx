@@ -567,7 +567,7 @@ export default function DailyInventory({ category: _category, initialTab, standa
     setSuccess('');
     try {
       const [{ items: materialsList, inventory: invMap, isLocked: lockFlag }, posMap] = await Promise.all([
-        api.getDailyInventoryEodData(date, location),
+        api.getDailyInventoryEodData(date, location, activeBranchId),
         api.getDailyPosTheoreticalUsage ? api.getDailyPosTheoreticalUsage(date) : Promise.resolve({})
       ]);
       setPosUsageMap(posMap || {});
@@ -972,7 +972,7 @@ export default function DailyInventory({ category: _category, initialTab, standa
         opening_qty_source: row.opening_qty_source || 'CLIENT_OR_LEGACY_FALLBACK',
       };
     });
-    await api.saveDailyInventory(date, itemsToSave, !!isClosing, activeUser?.id, location);
+    await api.saveDailyInventory(date, itemsToSave, !!isClosing, activeUser?.id, location, activeBranchId);
   };
   performSaveRef.current = performSave;
   const triggerAutoSaveDebounce = useCallback(() => {
@@ -1112,16 +1112,21 @@ export default function DailyInventory({ category: _category, initialTab, standa
     const preview = buildClosingPreview();
     setClosingPreview(preview);
     if (preview.blockers.length) return;
+    clearTimeout(autoSaveTimerRef.current);
+    saveDraftToLocalStorage(inventory);
     setSaving(true);
     setError('');
     setSuccess('');
     try {
       await performSave(true);
+      isDirtyRef.current = false;
       clearLocalDraft(date, location);
       setIsLocked(true);
       setShowClosingPreview(false);
+      await fetchEodData();
       setSuccess('Closing EOD berhasil disimpan dan dikunci. Stok akhir menjadi saldo awal operasional berikutnya.');
     } catch (err) {
+      setShowClosingPreview(false);
       setError('Gagal closing EOD: ' + (err.message || 'Terjadi kesalahan'));
     } finally {
       setSaving(false);

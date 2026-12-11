@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
 import { CONFIRM_EVENT } from '../../utils/confirmDialog';
 
@@ -8,26 +8,33 @@ import { CONFIRM_EVENT } from '../../utils/confirmDialog';
  */
 export default function ConfirmDialogHost() {
   const [req, setReq] = useState(null);
+  const pending = useRef(null);
+  const dialogRef = useRef(null);
+  const cancelRef = useRef(null);
 
   useEffect(() => {
-    const handler = (e) => {
-      if (e?.detail) setReq(e.detail);
+    const handler = ({ detail }) => {
+      if (!detail) return;
+      pending.current?.resolve(false);
+      pending.current = detail;
+      setReq(detail);
     };
+
     window.__bvConfirmHostMounted = true;
     window.addEventListener(CONFIRM_EVENT, handler);
-    return () => { window.__bvConfirmHostMounted = false; window.removeEventListener(CONFIRM_EVENT, handler); };
+    return () => {
+      window.__bvConfirmHostMounted = false;
+      window.removeEventListener(CONFIRM_EVENT, handler);
+      pending.current?.resolve(false);
+      pending.current = null;
+    };
   }, []);
 
   useEffect(() => {
-    if (!req) return undefined;
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape') {
-        req.resolve(false);
-        setReq(null);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    const dialog = dialogRef.current;
+    if (!req || !dialog) return;
+    if (!dialog.open) dialog.showModal();
+    cancelRef.current?.focus();
   }, [req]);
 
   if (!req) return null;
@@ -35,23 +42,30 @@ export default function ConfirmDialogHost() {
   const isDanger = req.tone === 'danger' || /hapus|delete|reset|batalkan/i.test(req.message || '');
 
   const closeWith = (result) => {
-    req.resolve(result);
+    if (pending.current !== req) return;
+    pending.current = null;
+    dialogRef.current?.close();
     setReq(null);
+    req.resolve(result);
   };
 
   return (
-    <div
-      className="fixed inset-0 z-[9999] flex items-center justify-center p-4"
-      style={{ background: 'rgba(15, 23, 42, 0.45)', backdropFilter: 'blur(2px)' }}
-      role="dialog"
-      aria-modal="true"
+    <dialog
+      ref={dialogRef}
+      className="m-auto w-[calc(100%-2rem)] max-w-md max-h-[calc(100dvh-2rem)] overflow-auto rounded-xl border-0 bg-transparent p-0 backdrop:bg-slate-900/45 backdrop:backdrop-blur-[2px]"
       aria-labelledby="bv-confirm-title"
-      onClick={() => closeWith(false)}
+      aria-describedby="bv-confirm-message"
+      onCancel={(event) => {
+        event.preventDefault();
+        closeWith(false);
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) closeWith(false);
+      }}
     >
       <div
-        className="glass-card w-full max-w-md p-5 sm:p-6 shadow-xl"
+        className="glass-card w-full p-5 sm:p-6 shadow-xl"
         style={{ background: 'var(--bg-secondary)', borderColor: 'var(--border)' }}
-        onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3 mb-3">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -79,13 +93,14 @@ export default function ConfirmDialogHost() {
           </button>
         </div>
 
-        <p className="text-sm text-[var(--text-secondary)] leading-relaxed m-0 mb-5 whitespace-pre-line">
+        <p id="bv-confirm-message" className="text-sm text-[var(--text-secondary)] leading-relaxed m-0 mb-5 whitespace-pre-line">
           {req.message}
         </p>
 
         <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
           <button
             type="button"
+            ref={cancelRef}
             onClick={() => closeWith(false)}
             className="btn btn-secondary px-4 py-2.5 text-sm font-semibold min-h-[44px]"
           >
@@ -93,7 +108,6 @@ export default function ConfirmDialogHost() {
           </button>
           <button
             type="button"
-            autoFocus
             onClick={() => closeWith(true)}
             className="btn px-4 py-2.5 text-sm font-bold min-h-[44px]"
             style={{
@@ -106,6 +120,6 @@ export default function ConfirmDialogHost() {
           </button>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }
