@@ -65,6 +65,7 @@ export default function Invoicing() {
   const [invoicesPage, setInvoicesPage] = useState(1);
   const [paginatedInvoices, setPaginatedInvoices] = useState([]);
   const [totalInvoices, setTotalInvoices] = useState(0);
+  const [invoiceLoadError, setInvoiceLoadError] = useState('');
   const [kpis, setKpis] = useState({ total: 0, pending: 0, received: 0, totalValue: 0 });
   const [loadingList, setLoadingList] = useState(false);
 
@@ -218,11 +219,13 @@ export default function Invoicing() {
     }
   }, [searchParams, stock, suppliersList, userDivisionScope, setSearchParams]);
 
+  const poLocationScope = isCentral ? 'CENTRAL' : (isRekanBar ? 'RESTO' : null);
+
   // Load invoices and KPIs
   const reloadInvoices = useCallback(async () => {
     setLoadingList(true);
+    setInvoiceLoadError('');
     try {
-      const poLocationScope = isCentral ? 'CENTRAL' : (isRekanBar ? 'RESTO' : null);
       const [invRes, stats] = await Promise.all([
         api.getInvoicesPaged({ page: invoicesPage, pageSize: INVOICES_PAGE_SIZE, search: debouncedSearch, status: statusFilter, locationFilter: poLocationScope }),
         api.getInvoicesStats(null, poLocationScope)
@@ -231,11 +234,11 @@ export default function Invoicing() {
       setTotalInvoices(invRes.totalCount);
       setKpis(stats);
     } catch (err) {
-      console.error('Failed to reload invoices:', err);
+      setInvoiceLoadError(err.message || 'Gagal memuat daftar PO.');
     } finally {
       setLoadingList(false);
     }
-  }, [invoicesPage, debouncedSearch, statusFilter, activeBranchId, isCentral, isRekanBar]);
+  }, [invoicesPage, debouncedSearch, statusFilter, activeBranchId, poLocationScope]);
 
   useEffect(() => {
     setInvoicesPage(1);
@@ -592,9 +595,10 @@ export default function Invoicing() {
       const formattedReason = `[Dibatalkan oleh ${actorLabel}]: ${reason}`;
       await api.updatePoWorkflowAndSupplier(inv.id, {
         workflow_status: 'CANCELED',
+        centralReceipt: isCentral,
         rejection_reason: formattedReason
       });
-      await api.updateInvoiceStatus(inv.id, 'CANCELLED');
+      if (!isCentral) await api.updateInvoiceStatus(inv.id, 'CANCELLED');
       setPoActionDialog(null);
       setPoActionNote('');
       if (toast) toast(`PO ${inv.invoice_no} dibatalkan (Canceled).`, 'info');
@@ -625,6 +629,7 @@ export default function Invoicing() {
     try {
       await api.updatePoWorkflowAndSupplier(inv.id, {
         workflow_status: 'REJECTED',
+        centralReceipt: isCentral,
         rejection_reason: reason
       });
       setPoActionDialog(null);
@@ -642,6 +647,7 @@ export default function Invoicing() {
     try {
       await api.updatePoWorkflowAndSupplier(inv.id, {
         workflow_status: 'ON_CHECKED',
+        centralReceipt: isCentral,
         checked_by_name: activeUser?.name || activeUser?.role || 'Penerima',
         checked_at: new Date().toISOString()
       });
@@ -667,6 +673,7 @@ export default function Invoicing() {
       const noteUrl = await uploadOptionalCheckPhoto(payload.notePhotoFile, 'delivery_note', payload.invoice.delivery_note_photo_url);
       await api.updatePoWorkflowAndSupplier(payload.invoice.id, {
         workflow_status: 'ON_CHECKED',
+        centralReceipt: isCentral,
         items: payload.items,
         delivery_note_no: payload.delivery_note_no,
         receipt_photo_url: goodsUrl,
@@ -1091,14 +1098,15 @@ Catatan: ${inv.notes || '-'}`,
 
   // Export handlers adhering to current filter/search state
   const fetchAllInvoicesForExport = async () => {
-    const sizeNeeded = totalInvoices > 0 ? totalInvoices : 10000;
-    const res = await api.getInvoicesPaged({
-      page: 1,
-      pageSize: sizeNeeded,
-      search: debouncedSearch,
-      status: statusFilter
-    });
-    return res.data || [];
+    const invoices = [];
+    const pageSize = 200;
+    for (let page = 1; ; page += 1) {
+      const result = await api.getInvoicesPaged({
+        page, pageSize, search: debouncedSearch, status: statusFilter, locationFilter: poLocationScope
+      });
+      invoices.push(...result.data);
+      if (result.data.length < pageSize || invoices.length >= result.totalCount) return invoices;
+    }
   };
 
   const handleExportExcel = async () => {
@@ -1289,6 +1297,7 @@ Catatan: ${inv.notes || '-'}`,
       </div>
 
       {/* Summary KPIs (Clean Typography without Decorative Icon Boxes) */}
+      {invoiceLoadError && <p role="alert" className="text-rose-600">{invoiceLoadError}</p>}
       <div className="kpi-grid no-print" style={{ marginBottom: '24px' }}>
         <div className="glass-card kpi-card">
           <div className="kpi-header">

@@ -292,6 +292,10 @@ const PO_SENT_WF = new Set(['SENT', 'IN_ORDER', 'APPROVED', 'ON_CHECKED', 'ACCEP
 const PO_RECV_WF = new Set(['RECEIVED', 'COMPLETED']);
 const PO_CANCEL_WF = new Set(['CANCELLED', 'CANCELED', 'CLOSED_REJECTED']);
 
+function centralPurchaseOrdersQuery(count) {
+  return supabase.rpc('list_central_purchase_orders_v16', {}, count ? { count } : {});
+}
+
 function mapPoWorkflowToDbStatus(wfUpper) {
   if (PO_SENT_WF.has(wfUpper)) return 'SENT';
   if (PO_RECV_WF.has(wfUpper)) return 'RECEIVED';
@@ -2665,7 +2669,7 @@ export const api = {
       p_from: branchId, p_to: null, p_items: [], p_notes: null, p_request: txId,
     });
     if (error) throw new Error('Gagal mengirim permintaan barang: ' + error.message);
-    return data;
+    return Array.isArray(data) ? data[0] : data;
   },
 
   cancelTransferRequest: async (txId, reason = 'Dibatalkan oleh pemohon') => {
@@ -3252,16 +3256,16 @@ export const api = {
   },
 
   // --- INVOICES ---
-  getInvoices: async (branchIdArg = null) => {
+  getInvoices: async (branchIdArg = null, locationFilter = null) => {
     const tenantId = await getActiveTenantId();
     if (!tenantId) return [];
     const branchId = await requireBranchId(branchIdArg);
-    let query = supabase
-      .from('invoices')
-      .select('*, invoice_items(*, materials(*))')
-      .eq('tenant_id', tenantId);
-    if (branchId) query = query.eq('branch_id', branchId);
-    const { data, error } = await query.order('created_at', { ascending: false });
+    let query = locationFilter === 'CENTRAL'
+      ? centralPurchaseOrdersQuery()
+      : supabase.from('invoices').select('*, invoice_items(*, materials(*))');
+    query = query.eq('tenant_id', tenantId);
+    if (locationFilter !== 'CENTRAL' && branchId) query = query.eq('branch_id', branchId);
+    const { data, error } = await query.order('created_at', { ascending: false }).order('id', { ascending: false });
 
     if (error) throw new Error("Gagal memuat invoices: " + error.message);
 
@@ -3312,11 +3316,11 @@ export const api = {
     const from = (page - 1) * pageSize;
     const to = from + pageSize - 1;
 
-    let query = supabase
-      .from('invoices')
-      .select('*, invoice_items(*, materials(*))', { count: 'exact' })
-      .eq('tenant_id', tenantId);
-    if (branchId) query = query.eq('branch_id', branchId);
+    let query = locationFilter === 'CENTRAL'
+      ? centralPurchaseOrdersQuery('exact')
+      : supabase.from('invoices').select('*, invoice_items(*, materials(*))', { count: 'exact' });
+    query = query.eq('tenant_id', tenantId);
+    if (locationFilter !== 'CENTRAL' && branchId) query = query.eq('branch_id', branchId);
     if (locationFilter) query = query.eq('location', locationFilter);
 
     if (search && search.trim()) {
@@ -3334,6 +3338,7 @@ export const api = {
 
     const { data, error, count } = await query
       .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
       .range(from, to);
 
     if (error) throw new Error("Gagal memuat invoices: " + error.message);
@@ -3502,6 +3507,25 @@ export const api = {
   },
 
   updatePoWorkflowAndSupplier: async (id, opts = {}) => {
+    if (opts.centralReceipt) {
+      const tenantId = await requireTenantId();
+      const { data: invoice, error: lookupError } = await centralPurchaseOrdersQuery()
+        .eq('tenant_id', tenantId).eq('id', id).single();
+      if (lookupError || !invoice) throw new Error('PO Central tidak ditemukan.');
+
+      const prevMeta = parsePoMeta(invoice);
+      const { wfUpper, origSup } = resolvePoUpdateFields(invoice, prevMeta, opts);
+      const { data, error } = await supabase.rpc('check_central_purchase_order_v16', {
+        p_invoice_id: id,
+        p_workflow: wfUpper,
+        p_notes: buildUpdatedPoMetaNotes(prevMeta, { ...opts, nextWorkflow: wfUpper }, origSup),
+        p_proof: opts.receipt_photo_url || null,
+        p_items: opts.items?.map(({ id, qty, unit_price }) => ({ id, qty, unit_price })) ?? null,
+        p_rejection_reason: opts.rejection_reason || null,
+      });
+      if (error) throw new Error('Gagal menyimpan pemeriksaan PO Central: ' + error.message);
+      return data;
+    }
     if (['COMPLETED', 'CLOSED_REJECTED'].includes(opts.workflow_status)) {
       const { data, error } = await supabase.rpc('finish_purchase_order_v15', { p_invoice_id: id });
       if (error) throw new Error('Gagal menutup PO: ' + error.message);
@@ -6138,13 +6162,14 @@ export const api = {
     if (!tenantId) return { total: 0, pending: 0, received: 0, totalValue: 0 };
     const branchId = await requireBranchId(branchIdArg);
 
-    let invQ = supabase
-      .from('invoices')
-      .select('status, total')
-      .eq('tenant_id', tenantId);
-    if (branchId) invQ = invQ.eq('branch_id', branchId);
+    let invQ = locationFilter === 'CENTRAL'
+      ? centralPurchaseOrdersQuery().select('status,total')
+      : supabase.from('invoices').select('status,total');
+    invQ = invQ.eq('tenant_id', tenantId);
+    if (locationFilter !== 'CENTRAL' && branchId) invQ = invQ.eq('branch_id', branchId);
     if (locationFilter) invQ = invQ.eq('location', locationFilter);
-    const { data } = await invQ;
+    const { data, error } = await invQ;
+    if (error) throw new Error('Gagal memuat ringkasan PO: ' + error.message);
 
     if (!data) return { total: 0, pending: 0, received: 0, totalValue: 0 };
 

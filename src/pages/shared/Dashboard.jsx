@@ -124,7 +124,7 @@ export default function Dashboard() {
     let active = true;
     setLoadingRoleData(true);
     Promise.all([
-      isRekanBarRole ? Promise.resolve([]) : api.getInvoices().catch(() => []),
+      isRekanBarRole ? Promise.resolve([]) : api.getInvoices(null, isCentralRole ? 'CENTRAL' : null).catch(() => []),
       isCentralRole ? api.getTransfers().catch(() => []) : Promise.resolve([]),
       (isCentralRole || isHeadBarRole || isRekanBarRole) && typeof api.getInterBranchShipments === 'function' ? api.getInterBranchShipments().catch(() => []) : Promise.resolve([]),
       isPurchasingRole && typeof api.getSuppliers === 'function' ? api.getSuppliers().catch(() => []) : Promise.resolve([]),

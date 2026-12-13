@@ -45,6 +45,25 @@ const formatTransferRef = (rawId) => {
   return s;
 };
 
+const CENTRAL_READINESS_LABELS = {
+  WAREHOUSE_UNAVAILABLE: 'Gudang Central aktif belum dapat ditentukan.',
+  MATERIAL_MISSING: 'Padanan bahan aktif dengan satuan yang sama belum tersedia.',
+  MATERIAL_AMBIGUOUS: 'Ada lebih dari satu padanan bahan di master Central.',
+  INSUFFICIENT_STOCK: 'Stok gudang Central tidak cukup.',
+};
+
+function DispatchReadiness({ request, error }) {
+  const available = request.materials?.qty_central;
+  return (
+    <div className="text-xs">
+      {available != null && <div>Stok gudang Central {available} {request.materials?.unit}</div>}
+      {error
+        ? <div role="alert" className="text-rose-600">{error}</div>
+        : <div>{CENTRAL_READINESS_LABELS[request.central_readiness]}</div>}
+    </div>
+  );
+}
+
 export default function InterBranchTransfer() {
   const {
     currentTenant,
@@ -160,6 +179,8 @@ export default function InterBranchTransfer() {
 
   const [transfers, setTransfers] = useState([]);
   const [requests, setRequests] = useState([]);
+  const [dispatchFeedback, setDispatchFeedback] = useState(null);
+  useEffect(() => setDispatchFeedback(null), [activeUser?.id, activeBranchId]);
   const [shipments, setShipments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -416,7 +437,7 @@ export default function InterBranchTransfer() {
         return;
       }
       const avail = isSourceCentral ? item.qty_central : item.qty_resto;
-      if (avail > 0 && qty > avail) {
+      if (!canRequestShipment && avail > 0 && qty > avail) {
         const confirmExceed = (await confirmAction(
           `Perhatian: Kuantitas transfer "${item.name}" (${qty} ${item.unit}) melebihi stok tercatat di ${routeHeader.source_branch} (${avail} ${item.unit}). Tetap lanjutkan?`
         ));
@@ -503,13 +524,22 @@ export default function InterBranchTransfer() {
     if (!(await confirmAction('Kirim barang dari Central? Stok cabang bertambah setelah barang diterima.'))) return;
     setBusyTxId(txId);
     setLoading(true);
+    setDispatchFeedback(null);
     try {
-      await api.approveTransferRequest(txId);
-      if (showToast) showToast('Kiriman tercatat. Cabang tujuan dapat mengonfirmasi penerimaan.', 'success');
+      const shipment = await api.approveTransferRequest(txId);
+      if (!shipment?.transfer_number) {
+        throw new Error('Status pengiriman belum terverifikasi. Muat ulang sebelum mencoba kembali.');
+      }
+      const message = `Kiriman ${shipment.transfer_number} tercatat. Cabang tujuan dapat mengonfirmasi penerimaan.`;
+      setDispatchFeedback({ message });
+      setRequests(rows => rows.filter(row => row.id !== txId));
+      showToast?.(message, 'success');
       await fetchTransfers();
       if (refreshData) refreshData();
     } catch (err) {
-      if (showToast) showToast(err.message, 'error');
+      const message = err.message || 'Gagal mengirim permintaan barang.';
+      setDispatchFeedback({ txId, message });
+      showToast?.(message, 'error');
     } finally {
       setBusyTxId(null);
       setLoading(false);
@@ -1329,6 +1359,9 @@ export default function InterBranchTransfer() {
           </div>
         </div>
 
+        {dispatchFeedback && !dispatchFeedback.txId && (
+          <p role="status" className="mb-3 text-sm text-emerald-700">{dispatchFeedback.message}</p>
+        )}
         {requests.length > 0 && (
           <div className="mb-6">
             <h3 className="text-sm md:text-base font-bold text-amber-600 mb-3 flex items-center gap-2">
@@ -1351,7 +1384,8 @@ export default function InterBranchTransfer() {
                       <span>{new Date(r.date).toLocaleDateString('id-ID')}</span>
                     </div>
                     {notes && <div className="text-xs italic text-[var(--text-secondary)]">"{notes}"</div>}
-{canDispatchShipment ? (
+                    {canDispatchShipment && <DispatchReadiness request={r} error={dispatchFeedback?.txId === r.id ? dispatchFeedback.message : null} />}
+                    {canDispatchShipment ? (
                       <div className="flex items-center gap-2 pt-1">
                         <button onClick={() => handleApproveRequest(r.id)} disabled={loading || busyTxId === r.id} className="btn btn-primary py-1.5 px-3 text-xs flex-1 justify-center"><Check size={14}/> Kirim</button>
                         <button onClick={() => handleRejectRequest(r.id)} disabled={loading || busyTxId === r.id} className="btn btn-secondary py-1.5 px-3 text-xs flex-1 justify-center text-rose-500"><X size={14}/> Tolak</button>
@@ -1401,7 +1435,10 @@ export default function InterBranchTransfer() {
                         <td className="py-3 px-4 text-right font-bold text-indigo-600">
                           {r.qty} <span className="text-xs font-normal text-indigo-400">{r.materials?.unit || ''}</span>
                         </td>
-                        <td className="py-3 px-4 text-xs italic text-[var(--text-secondary)]">{notes || '-'}</td>
+                        <td className="py-3 px-4 text-xs text-[var(--text-secondary)]">
+                          <div className="italic">{notes || '-'}</div>
+                          {canDispatchShipment && <DispatchReadiness request={r} error={dispatchFeedback?.txId === r.id ? dispatchFeedback.message : null} />}
+                        </td>
                         <td className="py-3 px-4 text-center">
                           {canDispatchShipment ? (
                             <div className="flex items-center justify-center gap-2">
@@ -1822,7 +1859,8 @@ export default function InterBranchTransfer() {
                     materials={roleFilteredMaterials}
                     onSelect={handleAddMaterialToCart}
                     clearOnSelect={true}
-                    sourceLocation={routeHeader.source_branch}
+                    sourceLocation={canRequestShipment ? "RESTO" : routeHeader.source_branch}
+                    showCentralStock={!canRequestShipment}
                     placeholder="Cari bahan atau SKU..."
                   />
                 </div>
@@ -1865,7 +1903,7 @@ export default function InterBranchTransfer() {
                         <tbody>
                           {transferCart.map(item => {
                             const avail = isSourceCentral ? item.qty_central : item.qty_resto;
-                            const isOver = parseFloat(item.qty) > avail && avail > 0;
+                            const isOver = !canRequestShipment && parseFloat(item.qty) > avail && avail > 0;
                             return (
                               <tr key={item.cart_id}>
                                 <td>
@@ -1873,7 +1911,7 @@ export default function InterBranchTransfer() {
                                   <div className="text-[10px] text-[var(--text-secondary)]">{item.category}</div>
                                 </td>
                                 <td style={{ textAlign: 'right', fontWeight: isSourceCentral ? 700 : 400 }}>
-                                  {item.qty_central.toLocaleString('id-ID')}
+                                  {canRequestShipment ? "Diverifikasi Central" : item.qty_central.toLocaleString('id-ID')}
                                 </td>
                                 <td style={{ textAlign: 'right', fontWeight: !isSourceCentral ? 700 : 400 }}>
                                   {item.qty_resto.toLocaleString('id-ID')}
@@ -1912,7 +1950,7 @@ export default function InterBranchTransfer() {
                     <div className="space-y-2">
                       {transferCart.map(item => {
                         const avail = isSourceCentral ? item.qty_central : item.qty_resto;
-                        const isOver = parseFloat(item.qty) > avail && avail > 0;
+                        const isOver = !canRequestShipment && parseFloat(item.qty) > avail && avail > 0;
                         return (
                           <div
                             key={item.cart_id}
@@ -1922,7 +1960,7 @@ export default function InterBranchTransfer() {
                               <div>
                                 <div className="font-bold text-sm text-[var(--text-primary)]">{item.name}</div>
                                 <div className="text-[11px] text-[var(--text-secondary)]">
-                                  Central: <strong>{item.qty_central}</strong> • Resto: <strong>{item.qty_resto}</strong> {item.unit}
+                                  {!canRequestShipment && <>Central: <strong>{item.qty_central}</strong> • </>}Resto: <strong>{item.qty_resto}</strong> {item.unit}
                                 </div>
                               </div>
                               <button

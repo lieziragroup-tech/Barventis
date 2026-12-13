@@ -8,6 +8,7 @@ export default function MaterialAutocomplete({
   onSelect,
   placeholder = 'Ketik nama bahan atau SKU...',
   sourceLocation = 'CENTRAL',
+  showCentralStock = true,
   clearOnSelect = false,
   disabled = false,
   maxResults = 8,
@@ -89,7 +90,7 @@ export default function MaterialAutocomplete({
     }
   };
 
-  const isSourceCentral = String(sourceLocation || '').toUpperCase().includes('CENTRAL');
+  const isSourceCentral = showCentralStock && String(sourceLocation || '').toUpperCase().includes('CENTRAL');
 
   if (!clearOnSelect && selectedItem && !isOpen) {
     const restoStock = Number(selectedItem.qty_resto ?? selectedItem.stock ?? 0);
@@ -112,7 +113,7 @@ export default function MaterialAutocomplete({
             <div className="text-[11px] text-[var(--text-secondary)] flex flex-wrap items-center gap-2 mt-0.5">
               <span>Satuan: <strong>{selectedItem.unit || 'unit'}</strong></span>
               {selectedItem.category && <span>• {selectedItem.category}</span>}
-              <span>• Central: <strong>{centralStock.toLocaleString('id-ID')}</strong></span>
+              {showCentralStock && <span>• Central: <strong>{centralStock.toLocaleString('id-ID')}</strong></span>}
               <span>• Resto: <strong>{restoStock.toLocaleString('id-ID')}</strong></span>
             </div>
           </div>
@@ -241,9 +242,11 @@ export default function MaterialAutocomplete({
                     >
                       {isSourceCentral ? `Central: ${centralStock.toLocaleString('id-ID')}` : `Resto: ${restoStock.toLocaleString('id-ID')}`} {m.unit || ''}
                     </span>
-                    <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-                      {isSourceCentral ? `Resto: ${restoStock.toLocaleString('id-ID')}` : `Central: ${centralStock.toLocaleString('id-ID')}`}
-                    </div>
+                    {showCentralStock && (
+                      <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                        {isSourceCentral ? `Resto: ${restoStock.toLocaleString('id-ID')}` : `Central: ${centralStock.toLocaleString('id-ID')}`}
+                      </div>
+                    )}
                   </div>
                 </div>
               );
