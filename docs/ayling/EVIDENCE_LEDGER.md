@@ -39,3 +39,9 @@ Allowed classifications: `OBSERVED`, `SOURCE-BACKED`, `INFERRED`, `ASSUMPTION`, 
 
 - PASS build, 344 Vitest, 88 pemeriksaan Chromium, serta fixture TC-INV-029. Uji beban lokal memverifikasi 10–500 bahan.
 - Enam tes E2E lama berhenti di langkah login. Bukti staging menunjukkan ketidaksesuaian form PO lama. Kandidat perbaikan belum dideploy.
+
+## 13 Desember 2026 · Kandidat PO v17
+
+- OBSERVED. Suite integrasi lokal memverifikasi penomoran lintas cabang, dua tenant, rollback item, bukti privat, isolasi, satu posting dan penutupan ulang. Bukti per skenario ada pada `BARVENTIS_LAPORAN_DAN_RUNBOOK_PO_V17.md`.
+- OBSERVED. McCabe classic mengukur 102 fungsi/callback di atas 20 dari 5.040, dibandingkan 105 dari 5.022 pada baseline `11ca8b9`.
+- NOT RUN. Blackbox langsung atas deployment v17, integrasi HTTP Supabase Storage staging, serta penerbitan nomor dari dua transaksi PostgreSQL independen.

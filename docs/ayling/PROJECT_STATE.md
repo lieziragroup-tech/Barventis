@@ -32,3 +32,9 @@
 
 - Staging menerima PO uji Head Bar tetapi menyimpan tujuan RESTO walau form lama mengizinkan pemilihan Central.
 - Kandidat menyelaraskan tujuan form dan review dengan kontrak per role. Deployment dan retest staging masih terbuka.
+
+## Kandidat tiga blocker PO — 13 Desember 2026
+
+- Cabang `fix/po-staging-blockers-v17` dengan kandidat kode `b93b7cc`.
+- Foto PO menggunakan bucket privat, penutupan Reject mempertahankan status terminal, dan pengajuan membuat nomor serta item dalam satu transaksi server.
+- Gerbang staging terbuka. Terapkan migrasi `20261213000001_po_staging_blockers_v17.sql` dan build kandidat yang sama. Verifikasi TS-03 dengan fixture staging, kemudian smoke dispatch dan penerimaan.

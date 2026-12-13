@@ -84,6 +84,29 @@ Urutan kerja **00 Baseline → 01 Akses → 02 Inventory → 03 PO → 04 Pembel
 
 Blueprint dan langkah eksekusi tersedia di `BARVENTIS_BLUEPRINT_FIXING_FLOW_UTAMA.md` dan `BARVENTIS_RUNBOOK_FIXING_FLOW_UTAMA_STAGING.md`.
 
+### Hasil retest staging pascadeploy — 13 Desember 2026 WIB
+
+- [x] **WBS-04 · Dispatch dan retry.** Tiga IBT muncul di BSD. Dua konfirmasi atas satu permintaan mengembalikan IBT yang sama dan hanya menghasilkan OUT `tx-3259`. Fixture E ditolak karena sumber 0 pck dan tetap menunggu.
+- [x] **RECV-01–06 dan varians · PASS UI staging.** Irpan dan Ayat tercatat sebagai pengesah. Dua tab menerima satu IBT dan menghasilkan hanya satu IN `tx-3263`. Tab kedua menampilkan bahwa kiriman sudah diterima dan stok tidak berubah. Varians 2 → 1 menambah 1 pck. Bukti visual dari sisi pengirim tetap terbuka pada SHIP-01.
+- [x] **PO-01 · PASS visibilitas Central.** PO 003 dan itemnya tampil. 002 RESTO tersembunyi dari Central. XLSX hasil filter 003 hanya memuat PO 003.
+- [ ] **WBS-03 · FAIL penerimaan PO Central.** QA PO `INV-20261213-001` tetap On Checked. Checklist melaporkan tersimpan, lalu Accept ditolak karena bukti wajib belum tercatat.
+- [ ] **WBS-03 · FAIL tampilan penutupan Reject.** QA PO `INV-20261213-002` menampilkan In Order setelah Purchasing menutup PO Rejected. Verifikasi status database dan ledger masih terbuka.
+- [ ] **WBS-03 · FAIL pembuatan PO RESTO baru.** Form dan review menampilkan Resto cabang. Simpan ditolak constraint nomor invoice duplikat.
+- [ ] **WBS-09 · Sign-off tertahan.** Runbook 16 baris berisi 11 PASS, 2 PARTIAL dan 3 FAIL. Isolasi tenant pembanding belum diuji dengan akun staging yang sesuai. Audit McCabe mengukur 105 fungsi/callback di atas 20 pada source kandidat.
+
+Bukti rinci dan cakupan retest tersedia di `BARVENTIS_RETEST_STAGING_PASCA_DEPLOY.md` dan `BARVENTIS_MATRIKS_86_TC_PASCA_DEPLOY.csv`.
+
+### Kandidat PO v17 · Verifikasi lokal
+
+- [x] **TC-PO-066/067 · PASS lokal.** Checklist menolak foto gagal. Bukti privat dan akses tenant diuji. Accept dan retry menghasilkan satu posting, dengan nama pengesah.
+- [x] **TC-PO-036/037 · PASS lokal.** Closed Rejected dipertahankan setelah gagal terima, penutupan, dan retry. Badge, filter dan status di jalur ekspor memakai workflow terminal.
+- [x] **Regresi RESTO · PASS lokal.** RPC nomor tenant/tanggal WIB menghasilkan serial berbeda untuk Purchasing dan Head Bar. Kasus serial 999 dan kegagalan item setelah header tertulis lulus.
+- [x] **McCabe · AUDIT LOKAL.** 102 fungsi/callback di atas 20 pada kandidat. getInvoicesPaged 21 → 17 dan updatePoWorkflowAndSupplier 21 → 16 berdasarkan ESLint classic.
+- [ ] **WBS-03 dan WBS-09 · NOT RUN staging v17.** Terapkan migrasi v17 serta build kandidat, ulangi tiga blocker pada web staging, rekonsiliasi WAC/ledger, dan verifikasi dua sesi pembuatan nomor.
+- [ ] **WBS-04 · Smoke pascadeploy.** Buat satu fixture QA dispatch dan penerimaan, lalu cek pengesah, foto dan satu posting. Bukti historis staging untuk IBT dua tab tetap tercatat.
+
+Blueprint, bukti lokal, dan langkah retest ada di `BARVENTIS_BLUEPRINT_TIGA_BLOCKER_PO_V17.md` dan `BARVENTIS_LAPORAN_DAN_RUNBOOK_PO_V17.md`.
+
 ## WBS-05 · Produksi, costing, opname, master, aset, dan waste
 
 **PIC** QA Operasional + Fullstack · **Branch induk usulan** `fix/barventis-operations-regression`. Pisahkan PR per jalur yang gagal. **TC** COGS-045–048, OPNAME-049, PREP-050–055, PREP-070, COGS-071–072, OPNAME-073, ASSET-074, WASTE-075, MASTER-076–077.

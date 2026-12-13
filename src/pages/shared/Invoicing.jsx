@@ -10,6 +10,7 @@ import { useData } from '../../contexts/DataContext';
 import { getUserDivisionScope, getMaterialDivision } from '../../services/locationService';
 import ComparePriceModal from '../../components/modals/ComparePriceModal';
 import CreatePoSlideOver from '../../components/modals/CreatePoSlideOver';
+import PoReceiptPhoto from '../../components/procurement/PoReceiptPhoto';
 import PoReceiptCheckModal from '../../components/procurement/PoReceiptCheckModal';
 import PoPurchasingProcessModal from '../../components/procurement/PoPurchasingProcessModal';
 import {
@@ -41,6 +42,8 @@ export default function Invoicing() {
   const [viewInvoice, setViewInvoice] = useState(null);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [invoiceToSubmit, setInvoiceToSubmit] = useState(null);
+  const [savingPo, setSavingPo] = useState(false);
+  const savingPoRef = useRef(false);
 
   // Suppliers Master
   const [suppliersList, setSuppliersList] = useState([]);
@@ -494,7 +497,9 @@ export default function Invoicing() {
   };
 
   const handleFinalSubmit = async (continueToNextSupplier = false) => {
-    if (!invoiceToSubmit || (!isHeadBar && !isPurchasing)) return;
+    if (savingPoRef.current || !invoiceToSubmit || (!isHeadBar && !isPurchasing)) return;
+    savingPoRef.current = true;
+    setSavingPo(true);
     try {
       const savedSupplierName = invoiceToSubmit.supplier;
       const enrichedInvoice = {
@@ -533,6 +538,9 @@ export default function Invoicing() {
       await refreshData();
     } catch (err) {
       if (toast) toast(err.message || 'Gagal membuat invoice', 'error');
+    } finally {
+      savingPoRef.current = false;
+      setSavingPo(false);
     }
   };
 
@@ -660,17 +668,18 @@ export default function Invoicing() {
     }
   };
 
-  const uploadOptionalCheckPhoto = async (file, folder, fallbackUrl) => {
-    if (!file || !api.uploadReceiptFile) return fallbackUrl || null;
-    return api.uploadReceiptFile(file, folder).catch(() => fallbackUrl || null);
-  };
-
   // v7.5 Stage 3b: Simpan hasil checklist & foto tanpa mengubah status (tetap ON_CHECKED)
   const handleSaveReceiptCheck = async (payload) => {
     setSavingCheckModal(true);
     try {
-      const goodsUrl = await uploadOptionalCheckPhoto(payload.goodsPhotoFile, 'goods', payload.invoice.receipt_photo_url);
-      const noteUrl = await uploadOptionalCheckPhoto(payload.notePhotoFile, 'delivery_note', payload.invoice.delivery_note_photo_url);
+      const { invoice, goodsPhotoFile, notePhotoFile } = payload;
+      const goodsUrl = goodsPhotoFile
+        ? await api.uploadPoReceiptPhoto(invoice.id, 'goods', goodsPhotoFile)
+        : invoice.receipt_photo_url;
+      if (!goodsUrl) throw new Error('Foto fisik barang wajib diunggah sebelum menyimpan checklist.');
+      const noteUrl = notePhotoFile
+        ? await api.uploadPoReceiptPhoto(invoice.id, 'delivery_note', notePhotoFile)
+        : invoice.delivery_note_photo_url;
       await api.updatePoWorkflowAndSupplier(payload.invoice.id, {
         workflow_status: 'ON_CHECKED',
         centralReceipt: isCentral,
@@ -697,6 +706,7 @@ export default function Invoicing() {
   // v7.5 Stage 4a: Head Bar / Central klik Terima Barang (Accept) -> Stok langsung masuk + status ACCEPTED untuk Purchasing
   const handleAcceptCheckedPo = async (inv) => {
     try {
+      if (!inv.receipt_photo_url) throw new Error('Simpan foto fisik barang melalui Checklist sebelum menerima PO.');
       await api.receiveInvoice(inv.id, {
         items: inv.items || [],
         priceAdjustedOnReceipt: true,
@@ -935,43 +945,17 @@ export default function Invoicing() {
   // Confirm Receipt with Direct Photo of Received Goods + Delivery Note (Surat Jalan / Resi)
   const handleConfirmReceipt = async () => {
     if (!showGoodsReceiptModal) return;
-    if (!receiptPhoto && !receiptPhotoPreview) {
+    if (!receiptPhoto) {
       window.dispatchEvent(new CustomEvent('barventis:toast', { detail: { message: 'Wajib menyertakan Foto Fisik Barang yang Diterima sebagai bukti Goods Receipt.', type: 'warning' } }));
       return;
     }
     setIsReceiving(true);
     try {
-      let photoUrl = null;
-      let deliveryNotePhotoUrl = null;
+      const photoUrl = await api.uploadPoReceiptPhoto(showGoodsReceiptModal.id, 'goods', receiptPhoto);
+      const deliveryNotePhotoUrl = deliveryNotePhoto
+        ? await api.uploadPoReceiptPhoto(showGoodsReceiptModal.id, 'delivery_note', deliveryNotePhoto)
+        : null;
       let signatureUrl = null;
-
-      if (receiptPhoto) {
-        try {
-          const photoName = `receipt_goods_${showGoodsReceiptModal.id}_${Date.now()}.jpg`;
-          const { error: photoErr } = await supabase.storage.from('signatures').upload(photoName, receiptPhoto);
-          if (!photoErr) {
-            photoUrl = supabase.storage.from('signatures').getPublicUrl(photoName).data.publicUrl;
-          } else {
-            photoUrl = receiptPhotoPreview;
-          }
-        } catch {
-          photoUrl = receiptPhotoPreview;
-        }
-      }
-
-      if (deliveryNotePhoto) {
-        try {
-          const sjName = `surat_jalan_${showGoodsReceiptModal.id}_${Date.now()}.jpg`;
-          const { error: sjErr } = await supabase.storage.from('signatures').upload(sjName, deliveryNotePhoto);
-          if (!sjErr) {
-            deliveryNotePhotoUrl = supabase.storage.from('signatures').getPublicUrl(sjName).data.publicUrl;
-          } else {
-            deliveryNotePhotoUrl = deliveryNotePhotoPreview;
-          }
-        } catch {
-          deliveryNotePhotoUrl = deliveryNotePhotoPreview;
-        }
-      }
 
       const canvas = sigCanvasRef.current;
       if (canvas) {
@@ -1129,7 +1113,7 @@ Catatan: ${inv.notes || '-'}`,
           'SUPPLIER': inv.supplier || '-',
           'TANGGAL PO': inv.date || '-',
           'LOKASI GUDANG': inv.location || 'CENTRAL',
-          'STATUS PO': inv.status || 'DRAFT',
+          'STATUS PO': inv.workflow_status || inv.status || 'DRAFT',
           'JUMLAH ITEM': inv.items?.length || 0,
           'TOTAL NILAI (RP)': inv.total || 0,
           'TANGGAL TERIMA': inv.received_date ? new Date(inv.received_date).toLocaleDateString('id-ID') : '-',
@@ -1186,7 +1170,7 @@ Catatan: ${inv.notes || '-'}`,
         location: inv.location || 'CENTRAL',
         items_count: `${inv.items?.length || 0} item`,
         total: `Rp ${(inv.total || 0).toLocaleString('id-ID')}`,
-        status: inv.status || 'DRAFT',
+        status: inv.workflow_status || inv.status || 'DRAFT',
         received_date: inv.received_date ? new Date(inv.received_date).toLocaleDateString('id-ID') : '-'
       }));
 
@@ -1613,7 +1597,7 @@ Catatan: ${inv.notes || '-'}`,
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <h3 style={{ fontSize: '1.25rem', fontWeight: 800, margin: 0 }}>{viewInvoice.invoice_no}</h3>
-                  {statusBadge(viewInvoice.status)}
+                  {statusBadge(viewInvoice.status, viewInvoice.workflow_status)}
                 </div>
                 <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginTop: '6px' }}>
                   Supplier: <strong style={{ color: 'var(--text-primary)' }}>{viewInvoice.supplier}</strong> · Tanggal: {viewInvoice.date}
@@ -1759,7 +1743,7 @@ Catatan: ${inv.notes || '-'}`,
                   {viewInvoice.delivery_note_photo_url && (
                     <div style={{ marginTop: '8px' }}>
                       <div style={{ fontSize: '0.78rem', fontWeight: 700, marginBottom: '4px' }}>Foto Surat Jalan / Resi Supplier:</div>
-                      <img src={viewInvoice.delivery_note_photo_url} alt="Surat Jalan Supplier" style={{ maxWidth: '240px', borderRadius: '8px', border: '1px solid var(--border)' }} />
+                      <PoReceiptPhoto reference={viewInvoice.delivery_note_photo_url} alt="Surat Jalan Supplier" style={{ maxWidth: '240px', borderRadius: '8px', border: '1px solid var(--border)' }} />
                     </div>
                   )}
                   {viewInvoice.receipt_gps && (
@@ -1783,13 +1767,12 @@ Catatan: ${inv.notes || '-'}`,
                   {viewInvoice.receipt_photo_url && (
                     <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', padding: '8px', background: 'var(--bg-primary)' }}>
                       <div style={{ fontSize: '0.75rem', fontWeight: 600, marginBottom: '6px', color: 'var(--text-secondary)' }}>Foto Bukti / Surat Jalan:</div>
-                      <a href={viewInvoice.receipt_photo_url} target="_blank" rel="noreferrer">
-                        <img
-                          src={viewInvoice.receipt_photo_url}
-                          alt="Bukti Penerimaan"
-                          style={{ width: '100%', height: '120px', objectFit: 'cover', borderRadius: '4px' }}
-                        />
-                      </a>
+                      <PoReceiptPhoto
+                        reference={viewInvoice.receipt_photo_url}
+                        alt="Bukti Penerimaan"
+                        openFull
+                        style={{ width: '100%', height: '120px', objectFit: 'cover', borderRadius: '4px' }}
+                      />
                     </div>
                   )}
                   {viewInvoice.receipt_signature_url && (
@@ -1915,7 +1898,7 @@ Catatan: ${inv.notes || '-'}`,
                 </div>
               )}
               <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-                <button type="button" className="btn btn-secondary" onClick={() => setShowConfirmModal(false)}>
+                <button type="button" className="btn btn-secondary" disabled={savingPo} onClick={() => setShowConfirmModal(false)}>
                   Edit
                 </button>
                 <button
@@ -1923,12 +1906,13 @@ Catatan: ${inv.notes || '-'}`,
                   className="btn btn-secondary"
                   style={{ borderColor: 'var(--accent)', color: 'var(--accent)', fontWeight: 700 }}
                   onClick={() => handleFinalSubmit(true)}
+                  disabled={savingPo}
                   title="Simpan PO dan lanjut supplier berikutnya"
                 >
                   Simpan & Lanjut Supplier
                 </button>
-                <button type="button" className="btn btn-primary" onClick={() => handleFinalSubmit(false)}>
-                  Simpan PO
+                <button type="button" className="btn btn-primary" disabled={savingPo} onClick={() => handleFinalSubmit(false)}>
+                  {savingPo ? 'Menyimpan PO…' : 'Simpan PO'}
                 </button>
               </div>
             </div>

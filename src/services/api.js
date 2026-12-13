@@ -7,6 +7,8 @@ import { parsePackSize, calculateIngredientCost, getUnitPrice, getPackUnitInfo, 
 // `overhead_pct` setting (activeOverheadPct below), not a hardcoded 5%.
 // This preserves current behavior for tenants who already changed their
 // Overhead % away from 5%.
+import { applyPoStatusFilter, isPoAwaitingWork, normalizePoWorkflow } from './modules/poWorkflowStatus';
+import { isPrivatePoReceiptReference, resolvePoReceiptPhoto, uploadPoReceiptProof } from './modules/poReceiptProof';
 import { storeLog } from './activityLogService';
 import { calculateUsageVariance } from './varianceCalculator';
 import { getLocalDateISO, calculateInferredFullFromBroken, isBrokenTrackingEnabled } from './dailyInventoryMath';
@@ -358,6 +360,28 @@ function buildUpdatedPoMetaNotes(prevMeta, opts, origSup) {
   });
 }
 
+async function updateCentralPoReceipt(id, opts) {
+  const tenantId = await requireTenantId();
+  const { data: invoice, error: lookupError } = await centralPurchaseOrdersQuery()
+    .eq('tenant_id', tenantId).eq('id', id).single();
+  if (lookupError || !invoice) throw new Error('PO Central tidak ditemukan.');
+
+  const prevMeta = parsePoMeta(invoice);
+  const { wfUpper, origSup } = resolvePoUpdateFields(invoice, prevMeta, opts);
+  const { data, error } = await supabase.rpc('check_central_purchase_order_v17', {
+    p_invoice_id: id,
+    p_workflow: wfUpper,
+    p_notes: buildUpdatedPoMetaNotes(prevMeta, { ...opts, nextWorkflow: wfUpper }, origSup),
+    p_proof: opts.receipt_photo_url || null,
+    p_delivery_note_photo: isPrivatePoReceiptReference(opts.delivery_note_photo_url) ? opts.delivery_note_photo_url : null,
+    p_delivery_note_no: opts.delivery_note_no ?? null,
+    p_items: opts.items?.map(({ id, qty, unit_price }) => ({ id, qty, unit_price })) ?? null,
+    p_rejection_reason: opts.rejection_reason || null,
+  });
+  if (error) throw new Error('Gagal menyimpan pemeriksaan PO Central: ' + error.message);
+  return data;
+}
+
 function parsePoMeta(inv) {
   const rawNotes = String(inv?.notes || '');
   let meta = {};
@@ -371,14 +395,8 @@ function parsePoMeta(inv) {
     }
     cleanNotes = rawNotes.replace(match[0], '').trim();
   }
-  const dbStatus = String(inv?.status || 'DRAFT').toUpperCase();
-  let workflowStatus = String(inv?.workflow_status || inv?.approval_status || meta.approval_status || dbStatus).toUpperCase();
-  if ((dbStatus === 'RECEIVED' || dbStatus === 'GOODS_RECEIVED') && !['ACCEPTED', 'COMPLETED'].includes(workflowStatus)) workflowStatus = 'COMPLETED';
-  else if (dbStatus === 'SENT' && !['IN_ORDER', 'APPROVED', 'SENT', 'ON_CHECKED', 'ACCEPTED', 'REJECTED'].includes(workflowStatus)) workflowStatus = 'IN_ORDER';
-  else if (dbStatus === 'CANCELLED' && !['REJECTED', 'CLOSED_REJECTED', 'CANCELED'].includes(workflowStatus)) workflowStatus = 'CANCELLED';
-
   return {
-    workflow_status: workflowStatus,
+    workflow_status: normalizePoWorkflow(inv, meta.approval_status),
     division: inv?.division || meta.division || 'BAR',
     original_supplier: inv?.original_supplier || meta.original_supplier || inv?.supplier || '',
     supplier_change_note: inv?.supplier_change_note || meta.supplier_change_note || '',
@@ -3328,13 +3346,7 @@ export const api = {
       query = query.or(`invoice_no.ilike.%${s}%,supplier.ilike.%${s}%`);
     }
 
-    if (status && status !== 'ALL') {
-      if (['SENT', 'RECEIVED', 'CANCELLED'].includes(status)) {
-        query = query.eq('status', status);
-      } else if (['DRAFT', 'REQUESTED', 'PENDING_APPROVAL', 'APPROVED', 'REJECTED'].includes(status)) {
-        query = query.eq('status', 'DRAFT');
-      }
-    }
+    query = applyPoStatusFilter(query, status);
 
     const { data, error, count } = await query
       .order('created_at', { ascending: false })
@@ -3389,41 +3401,7 @@ export const api = {
   },
 
   createInvoice: async (invoiceData) => {
-    const tenantId = await requireTenantId();
     const branchId = await requireBranchId(invoiceData?.branch_id || null);
-
-    // 1. Generate Invoice Number: INV-YYYYMMDD-XXX
-    const dateToday = new Date();
-    const dateStr = dateToday.getFullYear() +
-                    String(dateToday.getMonth() + 1).padStart(2, '0') +
-                    String(dateToday.getDate()).padStart(2, '0');
-
-    let countQ = supabase
-      .from('invoices')
-      .select('*', { count: 'exact', head: true })
-      .eq('tenant_id', tenantId)
-      .like('invoice_no', `INV-${dateStr}-%`);
-    if (branchId) countQ = countQ.eq('branch_id', branchId);
-    const { count } = await countQ;
-
-    const serial = String((count || 0) + 1).padStart(3, '0');
-    const invoiceNo = `INV-${dateStr}-${serial}`;
-
-    // 2. Calculate dynamic PO Total
-    let total = 0.00;
-    const lineItems = [];
-
-    for (const item of invoiceData.items) {
-      const itemTotal = parseFloat(item.qty) * parseFloat(item.unit_price);
-      total += itemTotal;
-      lineItems.push({
-        material_id: item.material_id,
-        qty: parseFloat(item.qty),
-        unit_price: parseFloat(item.unit_price)
-      });
-    }
-
-    // 3. Create PO Invoice with Workflow Metadata (Branch Request -> Purchasing Review -> Owner ACC)
     const initialWorkflow = invoiceData.workflow_status || 'REQUESTED';
     const packedNotes = packPoNotes(invoiceData.notes || '', {
       approval_status: initialWorkflow,
@@ -3433,48 +3411,29 @@ export const api = {
       requested_by_role: invoiceData.requested_by_role || '',
       requested_by_name: invoiceData.requested_by_name || ''
     });
-
-    const { data: invoice, error: invErr } = await supabase
-      .from('invoices')
-      .insert({
-        tenant_id: tenantId,
-        ...(branchId ? { branch_id: branchId } : {}),
-        invoice_no: invoiceNo,
-        workflow_status: initialWorkflow,
-        approval_status: initialWorkflow,
-        supplier: invoiceData.supplier,
-        date: todayWIB(dateToday),
-        total: parseFloat(total.toFixed(2)),
-        status: 'DRAFT',
-        location: invoiceData.location || 'CENTRAL',
-        notes: packedNotes
-      })
-      .select('*')
-      .single();
-
-    if (invErr) throw new Error("Gagal membuat PO: " + invErr.message);
-
-    // 4. Save Invoice Line Items
-    const itemsToInsert = lineItems.map(item => ({
-      invoice_id: invoice.id,
-      tenant_id: tenantId,
-      ...(branchId ? { branch_id: branchId } : {}),
-      ...item
-    }));
-
-    const { error: itemsErr } = await supabase.from('invoice_items').insert(itemsToInsert);
-    if (itemsErr) {
-      let rbQ = supabase.from('invoices').delete().eq('id', invoice.id).eq('tenant_id', tenantId);
-      if (branchId) rbQ = rbQ.eq('branch_id', branchId);
-      await rbQ;
-      throw new Error("Gagal menyimpan rincian barang PO: " + itemsErr.message);
-    }
-
+    const { data: invoice, error } = await supabase.rpc('create_purchase_order_v17', {
+      p_branch: branchId,
+      p_location: invoiceData.location || 'CENTRAL',
+      p_supplier: invoiceData.supplier,
+      p_workflow: initialWorkflow,
+      p_notes: packedNotes,
+      p_items: invoiceData.items.map(({ material_id, qty, unit_price }) => ({
+        material_id, qty: Number(qty), unit_price: Number(unit_price)
+      }))
+    });
+    if (error) throw new Error('Gagal membuat PO: ' + error.message);
     const formattedTotal = new Intl.NumberFormat('id-ID').format(invoice.total);
-    await logAudit('CREATE_PO', `Membuat Purchase Order (PO) baru: ${invoice.invoice_no} untuk Supplier "${invoice.supplier}" senilai Rp${formattedTotal}. Lokasi: ${invoice.location}. Status: DRAFT.`);
-
+    await logAudit('CREATE_PO', `Membuat PO ${invoice.invoice_no} senilai Rp${formattedTotal}. Lokasi: ${invoice.location}.`);
     return invoice;
   },
+
+  uploadPoReceiptPhoto: async (invoiceId, kind, file) => {
+    const tenantId = await requireTenantId();
+    const userId = await getActiveUserId();
+    return uploadPoReceiptProof(supabase.storage, { tenantId, userId, invoiceId, kind, file });
+  },
+
+  getPoReceiptPhotoUrl: (reference) => resolvePoReceiptPhoto(supabase.storage, reference),
 
   updateInvoiceStatus: async (id, status, branchIdArg = null) => {
     const tenantId = await requireTenantId();
@@ -3507,25 +3466,7 @@ export const api = {
   },
 
   updatePoWorkflowAndSupplier: async (id, opts = {}) => {
-    if (opts.centralReceipt) {
-      const tenantId = await requireTenantId();
-      const { data: invoice, error: lookupError } = await centralPurchaseOrdersQuery()
-        .eq('tenant_id', tenantId).eq('id', id).single();
-      if (lookupError || !invoice) throw new Error('PO Central tidak ditemukan.');
-
-      const prevMeta = parsePoMeta(invoice);
-      const { wfUpper, origSup } = resolvePoUpdateFields(invoice, prevMeta, opts);
-      const { data, error } = await supabase.rpc('check_central_purchase_order_v16', {
-        p_invoice_id: id,
-        p_workflow: wfUpper,
-        p_notes: buildUpdatedPoMetaNotes(prevMeta, { ...opts, nextWorkflow: wfUpper }, origSup),
-        p_proof: opts.receipt_photo_url || null,
-        p_items: opts.items?.map(({ id, qty, unit_price }) => ({ id, qty, unit_price })) ?? null,
-        p_rejection_reason: opts.rejection_reason || null,
-      });
-      if (error) throw new Error('Gagal menyimpan pemeriksaan PO Central: ' + error.message);
-      return data;
-    }
+    if (opts.centralReceipt) return updateCentralPoReceipt(id, opts);
     if (['COMPLETED', 'CLOSED_REJECTED'].includes(opts.workflow_status)) {
       const { data, error } = await supabase.rpc('finish_purchase_order_v15', { p_invoice_id: id });
       if (error) throw new Error('Gagal menutup PO: ' + error.message);
@@ -3550,6 +3491,8 @@ export const api = {
       workflow_status: wfUpper,
       approval_status: wfUpper,
       ...(opts.receipt_photo_url ? { receipt_photo_url: opts.receipt_photo_url } : {}),
+      ...(isPrivatePoReceiptReference(opts.delivery_note_photo_url) ? { delivery_note_photo_url: opts.delivery_note_photo_url } : {}),
+      ...(opts.delivery_note_no !== undefined ? { delivery_note_no: opts.delivery_note_no } : {}),
       notes: packedNotes,
       updated_at: new Date().toISOString()
     }).eq('id', id).eq('tenant_id', tenantId);
@@ -3573,7 +3516,7 @@ export const api = {
         signature: payload.signatureUrl || null,
         gps: payload.gps || null,
         delivery_note_no: payload.deliveryNoteNo || null,
-        delivery_note_photo_url: payload.deliveryNotePhotoUrl || null,
+        delivery_note_photo_url: isPrivatePoReceiptReference(payload.deliveryNotePhotoUrl) ? payload.deliveryNotePhotoUrl : null,
       },
       p_prices: payload.priceAdjustedOnReceipt && Array.isArray(payload.items)
         ? payload.items.map(({ id, material_id, unit_price }) => ({ id, material_id, unit_price }))
@@ -6163,8 +6106,8 @@ export const api = {
     const branchId = await requireBranchId(branchIdArg);
 
     let invQ = locationFilter === 'CENTRAL'
-      ? centralPurchaseOrdersQuery().select('status,total')
-      : supabase.from('invoices').select('status,total');
+      ? centralPurchaseOrdersQuery().select('status,total,workflow_status,approval_status')
+      : supabase.from('invoices').select('status,total,workflow_status,approval_status');
     invQ = invQ.eq('tenant_id', tenantId);
     if (locationFilter !== 'CENTRAL' && branchId) invQ = invQ.eq('branch_id', branchId);
     if (locationFilter) invQ = invQ.eq('location', locationFilter);
@@ -6175,7 +6118,7 @@ export const api = {
 
     return {
       total: data.length,
-      pending: data.filter(i => i.status === 'DRAFT' || i.status === 'SENT').length,
+      pending: data.filter(isPoAwaitingWork).length,
       received: data.filter(i => i.status === 'RECEIVED').length,
       totalValue: data.reduce((sum, i) => sum + parseFloat(i.total || 0), 0)
     };

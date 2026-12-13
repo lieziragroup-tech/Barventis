@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { X, CheckCircle2, AlertTriangle, ClipboardCheck, Camera, FileText } from 'lucide-react';
 import { formatIDR } from '../../services/costUtils';
+import PoReceiptPhoto from './PoReceiptPhoto';
 import UnsavedChangesModal, { useBeforeUnloadGuard } from '../shared/UnsavedChangesModal';
 
 function mapSingleCheckItem(it, idx, prev) {
@@ -36,7 +37,6 @@ function summarizeCheckResult(rows) {
 }
 
 function PhotoUploadBox({ label, previewUrl, existingUrl, onPickFile, icon: Icon }) {
-  const imgSrc = previewUrl || existingUrl || '';
   return (
     <div style={{ border: '1px dashed var(--border)', borderRadius: '10px', padding: '10px 12px', background: 'var(--bg-secondary)' }}>
       <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', fontWeight: 700, marginBottom: '6px', cursor: 'pointer' }}>
@@ -45,14 +45,14 @@ function PhotoUploadBox({ label, previewUrl, existingUrl, onPickFile, icon: Icon
       </label>
       <input
         type="file"
-        accept="image/*"
+        accept="image/jpeg,image/png,image/webp"
         capture="environment"
         onChange={e => onPickFile(e.target.files?.[0] || null)}
         style={{ fontSize: '0.76rem', width: '100%' }}
       />
-      {imgSrc && (
-        <img
-          src={imgSrc}
+      {(previewUrl || existingUrl) && (
+        <PoReceiptPhoto
+          reference={previewUrl || existingUrl}
           alt={label}
           style={{ marginTop: '8px', width: '100%', maxHeight: '120px', objectFit: 'cover', borderRadius: '6px', border: '1px solid var(--border)' }}
         />

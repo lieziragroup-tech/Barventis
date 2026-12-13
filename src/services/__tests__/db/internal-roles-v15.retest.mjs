@@ -50,7 +50,7 @@ try {
     CREATE TABLE auth.users (id uuid PRIMARY KEY, email text);
     CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS $$ SELECT nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
     CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql AS $$ SELECT current_user::text $$;
-    CREATE TABLE storage.buckets (id text PRIMARY KEY, name text, public boolean);
+    CREATE TABLE storage.buckets (id text PRIMARY KEY, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
     CREATE TABLE storage.objects (id uuid, bucket_id text, name text, owner uuid);
   `);
   await migration('20261116000000_barventis_final_consolidated_v13.sql');
@@ -349,6 +349,107 @@ try {
     const purchase = await one('SELECT branch_id, count(*)::int AS n FROM purchase_entries WHERE invoice_id=$1 GROUP BY branch_id',[invoice]);
     assert.deepEqual(purchase,{branch_id:c,n:1});
     assert.equal(Number((await one("SELECT average_unit_cost FROM material_location_costs WHERE material_id=910003 AND location='CENTRAL'")).average_unit_cost),12);
+    assert.equal((await one('SELECT count(*)::int AS n FROM purchase_entries WHERE invoice_id=$1',[rejected])).n,0);
+  });
+  await migration('20261213000001_po_staging_blockers_v17.sql');
+
+  const createV17 = async (branch, location, workflow, material = 910001, qty = 1) => (await one(
+    "SELECT to_jsonb(create_purchase_order_v17($1,$2,'Pasar QA',$3,NULL,$4)) AS row",
+    [branch,location,workflow,JSON.stringify([{material_id:material,qty,unit_price:12}])]
+  )).row;
+  const finishV17 = async poId => (await one("SELECT to_jsonb(finish_purchase_order_v15($1)) AS row",[poId])).row;
+
+  await run('PO-V17-NUMBER-AND-ATOMIC-CREATE', async () => {
+    const tenantOther = id(80);
+    const branchOther = id(81);
+    const staffOther = id(83);
+    const prefix = (await one("SELECT 'INV-'||to_char(now() AT TIME ZONE 'Asia/Jakarta','YYYYMMDD')||'-' AS prefix")).prefix;
+    await db.query("UPDATE users SET branch_id=$1 WHERE id=$2",[b,purchasing]);
+    await db.query("INSERT INTO materials(id,tenant_id,branch_id,name,unit,category) VALUES (910005,$1,$2,'Produk QA Kasuna','pcs','Bahan'),(910006,$3,$4,'QA eksternal','pcs','Bahan')",[tenant,b,tenantOther,branchOther]);
+    await db.query("INSERT INTO users(id,tenant_id,branch_id,role,name) VALUES($1,$2,$3,'Purchasing','Purchasing tenant pembanding')",[staffOther,tenantOther,branchOther]);
+    await db.query("INSERT INTO invoices(tenant_id,branch_id,invoice_no,location,status) VALUES ($1,$2,$3,'RESTO','DRAFT'),($1,$4,$5,'CENTRAL','DRAFT')",[tenant,a,prefix+'001',b,prefix+'999']);
+    await db.exec(`CREATE FUNCTION reject_po_test_item_v17() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+      IF NEW.qty=9 THEN RAISE EXCEPTION 'fixture item insert rollback'; END IF;
+      RETURN NEW;
+    END $$;
+    CREATE TRIGGER reject_po_test_item_v17 BEFORE INSERT ON invoice_items FOR EACH ROW EXECUTE FUNCTION reject_po_test_item_v17();`);
+    await auth(head);
+    await assert.rejects(db.query(`INSERT INTO invoices(tenant_id,branch_id,invoice_no,supplier,date,total,status,location,workflow_status,receipt_photo_url)
+      VALUES($1,$2,gen_random_uuid()::text,'QA',current_date,1,'DRAFT','RESTO','REQUESTED','https://example.test/forged')`,[tenant,a]),{code:'42501'});
+    await assert.rejects(createV17(a,'CENTRAL','ON_REVIEW'),{code:'42501'});
+    await assert.rejects(createV17(a,'RESTO','REQUESTED',910005),/Bahan, kuantitas/);
+    await assert.rejects(createV17(a,'RESTO','REQUESTED',910001,9),/fixture item insert rollback/);
+    const outbound = await createV17(a,'RESTO','REQUESTED');
+    assert.equal(outbound.invoice_no,prefix+'1000');
+    assert.equal(outbound.branch_id,a);
+    await auth(purchasing);
+    const inbound = await createV17(b,'CENTRAL','ON_REVIEW',910005);
+    assert.equal(inbound.invoice_no,prefix+'1001');
+    assert.equal(inbound.branch_id,b);
+    await auth(staffOther);
+    assert.equal((await createV17(branchOther,'CENTRAL','ON_REVIEW',910006)).invoice_no,prefix+'001');
+    await auth(bar);
+    await assert.rejects(createV17(a,'RESTO','REQUESTED'),{code:'42501'});
+    await admin();
+    assert.equal((await one("SELECT count(*)::int AS n FROM invoices WHERE tenant_id=$1 AND invoice_no LIKE $2",[tenant,prefix+'%'])).n,4);
+    assert.equal((await one('SELECT count(*)::int AS n FROM invoice_items WHERE invoice_id IN ($1,$2)',[outbound.id,inbound.id])).n,2);
+    assert.equal((await one('SELECT last_number FROM po_daily_counters_v17 WHERE tenant_id=$1',[tenant])).last_number,1001);
+    await db.exec('DROP TRIGGER reject_po_test_item_v17 ON invoice_items; DROP FUNCTION reject_po_test_item_v17();');
+    await db.query("UPDATE users SET branch_id=$1 WHERE id=$2",[c,purchasing]);
+  });
+
+  await run('PO-V17-PRIVATE-EVIDENCE-AND-RETRY', async () => {
+    const make = async () => (await one(`INSERT INTO invoices(tenant_id,branch_id,invoice_no,supplier,date,total,status,location,workflow_status,approval_status)
+      VALUES($1,$2,gen_random_uuid()::text,'Supplier QA',current_date,12,'SENT','CENTRAL','ON_CHECKED','ON_CHECKED') RETURNING id`,[tenant,a])).id;
+    const poId=await make();
+    const wrongPo=await make();
+    const rejected=await make();
+    await db.query('INSERT INTO invoice_items(invoice_id,tenant_id,branch_id,material_id,qty,unit_price) VALUES($1,$2,$3,910001,1,12)',[poId,tenant,a]);
+    const sourceStock = Number((await one('SELECT qty_central FROM materials WHERE id=910003')).qty_central);
+    const makeName = (invoice,ownerId,kind,fileId) => `${tenant}/${invoice}/${ownerId}/${kind}/${fileId}.png`;
+    const goods=makeName(poId,central,'goods',id(94));
+    const note=makeName(poId,central,'delivery_note',id(95));
+    const prefix = name => name && 'po-receipts/'+name;
+    const record = name => db.query("INSERT INTO storage.objects(id,bucket_id,name) VALUES (gen_random_uuid(),'po-receipts',$1)",[name]);
+    const check = (invoice,goodsName,noteName,workflow='ON_CHECKED') => one(
+      "SELECT to_jsonb(check_central_purchase_order_v17($1,$2,'QA',$3,$4,'NOTA-QA',NULL,'QA barang tidak sesuai')) AS row",
+      [invoice,workflow,prefix(goodsName),prefix(noteName)]);
+    const receiveStored = () => one("SELECT to_jsonb(receive_purchase_order_v15($1,$2,current_date,'{}','[]')) AS row",[poId,tenant]);
+    await auth(central);
+    await assert.rejects(receiveStored(),/Bukti penerimaan PO wajib/);
+    await assert.rejects(check(poId,goods,null),{code:'42501'});
+    await assert.rejects(record(makeName(poId,bar,'goods',id(96))),{code:'42501'});
+    await record(goods);
+    await record(note);
+    await assert.rejects(check(wrongPo,goods,null),{code:'42501'});
+    await assert.rejects(check(poId,note,null),{code:'42501'});
+    await assert.rejects(check(poId,goods,makeName(poId,central,'delivery_note',id(97))),{code:'42501'});
+    const checked = (await check(poId,goods,note)).row;
+    assert.equal(checked.receipt_photo_url,prefix(goods));
+    assert.equal(checked.delivery_note_photo_url,prefix(note));
+    await check(rejected,null,null,'REJECTED');
+    await auth(bar);
+    assert.equal(await one("SELECT name FROM storage.objects WHERE name=$1",[goods]),undefined);
+    await auth(id(82));
+    assert.equal(await one("SELECT name FROM storage.objects WHERE name=$1",[goods]),undefined);
+    await auth(purchasing);
+    assert.equal((await one("SELECT name FROM storage.objects WHERE name=$1",[goods])).name,goods);
+    await admin();
+    await db.query("DELETE FROM storage.objects WHERE bucket_id='po-receipts' AND name=$1",[goods]);
+    await auth(central);
+    await assert.rejects(receiveStored(),{code:'42501'});
+    await record(goods);
+    assert.equal((await receiveStored()).row.receipt_actor_name,'Central QA');
+    assert.equal((await receiveStored()).row.receipt_photo_url,prefix(goods));
+    await auth(purchasing);
+    assert.equal((await finishV17(poId)).workflow_status,'COMPLETED');
+    const closed = await finishV17(rejected);
+    assert.equal(closed.status,'SENT');
+    assert.equal(closed.workflow_status,'CLOSED_REJECTED');
+    assert.equal((await finishV17(rejected)).updated_at,closed.updated_at);
+    await admin();
+    assert.equal(Number((await one('SELECT qty_central FROM materials WHERE id=910003')).qty_central),sourceStock+1);
+    assert.equal((await one('SELECT count(*)::int AS n FROM purchase_entries WHERE invoice_id=$1',[poId])).n,1);
     assert.equal((await one('SELECT count(*)::int AS n FROM purchase_entries WHERE invoice_id=$1',[rejected])).n,0);
   });
   console.log(JSON.stringify(results,null,2));

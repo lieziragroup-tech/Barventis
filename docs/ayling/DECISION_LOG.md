@@ -198,3 +198,9 @@ Append one section per meaningful decision. Keep proposed and approved decisions
 
 - Pembuatan PO Head Bar menampilkan dan mengirim RESTO. Pembuatan PO Purchasing menampilkan dan mengirim CENTRAL. Tujuan ditampilkan kembali saat review.
 - Tawaran memecah pemenuhan melalui mutasi Central hanya muncul saat Head Bar dapat mengajukan mutasi.
+
+## 13 Desember 2026 · Integrity PO v17
+
+- Gunakan referensi object permanen pada PO dan signed URL hanya untuk tampilan. Upload ditolak sebelum checklist dianggap tersimpan. Referensi historis yang sudah tercatat dipertahankan.
+- Pertahankan `CLOSED_REJECTED` sebagai workflow terminal meskipun status dasar historis `SENT`. Daftar, detail, filter, ekspor, dan KPI membaca nilai kanonis yang sesuai.
+- Alokasikan nomor bisnis tenant/tanggal WIB dalam RPC pembuatan PO. Jangan mengganti nomor historis. Sediakan rollback aplikasi sambil mempertahankan bukti dan counter yang sudah digunakan.

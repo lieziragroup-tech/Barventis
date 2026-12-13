@@ -1,3 +1,4 @@
+import { isPoAwaitingWork, normalizePoWorkflow } from '../../services/modules/poWorkflowStatus';
 import { api } from '../../services/api';
 import { useMemo, useState, useEffect } from 'react';
 import {
@@ -279,8 +280,8 @@ export default function Dashboard() {
     const sourceMap = new Map();
     const centralOnlyInvoices = filterInvoicesForRole(invoicesList, DASHBOARD_ROLES.CENTRAL);
     const periodInvoices = centralOnlyInvoices.filter(inv => String(inv.date || '').startsWith(period));
-    const receivedPos = periodInvoices.filter(inv => String(inv.workflow_status || inv.status).toUpperCase() === 'RECEIVED');
-    const pendingCentralPos = centralOnlyInvoices.filter(inv => !['RECEIVED', 'COMPLETED', 'CANCELLED', 'CANCELED', 'REJECTED'].includes(String(inv.workflow_status || inv.status).toUpperCase()));
+    const receivedPos = periodInvoices.filter(inv => ['RECEIVED','ACCEPTED','COMPLETED'].includes(normalizePoWorkflow(inv)));
+    const pendingCentralPos = centralOnlyInvoices.filter(inv => isPoAwaitingWork(inv) && normalizePoWorkflow(inv) !== 'REJECTED');
 
     receivedPos.forEach(inv => {
       const sup = inv.supplier || 'Supplier Umum';
