@@ -1,0 +1,20 @@
+{
+  "base": "15171db7141bba516af258481df2cad369a5345c",
+  "candidate": "b1de7139c13ea65149d76939a5eb09ba231a9c7b",
+  "files": {
+    "BARVENTIS_RETEST_STAGING_15171DB.md": "a4abfa548fd458764f9f49c77a23db4cc90e5bfb1f46ffad7be1bbeba4549a5f",
+    "BARVENTIS_VERIFIKASI_GO_LIVE_READ_ONLY.sql": "051e261056009744c8333f79999ccefd147466e4c51264140223aabbb91a3610",
+    "README_STAGING_HOTFIX.md": "772a504adda4430ac1848a370f9f0b88150b2e41b6cadb5776ce2ac5bee9e943",
+    "api/ai/analyze-recipe.ts": "c23931bf0b0442650f57f2a695fe4f49a6a3c5575b0cfced17ea454dc846565b",
+    "api/health.ts": "e502fbbb03a5354c93aa7cf3801822b71109c98341ab98a5bb6b4ae453968aaf",
+    "barventis-b1de713.patch": "f7d11a50aaef5058d6d19ef57fc43561a00d5b9d4d0dc34255e6e8d1d6ec1b7a",
+    "docs/ayling/DECISION_LOG.md": "e3874ba075ab0e042785df35b0c0fd67a8eb3f8e618dc0219135ee3b1144d362",
+    "docs/ayling/EVIDENCE_LEDGER.md": "393f5ce2177584489f4cd4422339fccd05dc111bce1beb37b65ffb1b3064ef66",
+    "docs/ayling/PROJECT_STATE.md": "4dbb3be39bc7ed421f0fa8e31f89496cd055747a1138717d18ff33acc481ed1c",
+    "recipe-analysis.mjs": "614f57ace33ed5981c528a2fae60e229be5a66d346aa97e22069eefbcbbb94c5",
+    "server-api.test.ts": "22cfe9219cb7f766cf98953e8c53274f654a9367e2010021fda1aebf8edf6aa9",
+    "server-api.ts": "97b461f0c18a4982a2311e75d5ada870bbd2775f9c55b332ba4ecb376330d95e",
+    "supabase/migrations/20261214000001_guard_admin_actions.sql": "3280ebb2664d2ba6a7c8ce48b3b87655899cc0d288f041ed0f910e739db18d6b",
+    "supabase/migrations/20261214000002_private_tenant_backup_bucket.sql": "0d0c59c65274779354b08bd26b1759f63644a697893607501f2636ee2668090c"
+  }
+}

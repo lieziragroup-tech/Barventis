@@ -44,3 +44,9 @@
 - Cabang `fix/po-staging-blockers-v17` dengan kandidat kode `b93b7cc`.
 - Foto PO menggunakan bucket privat, penutupan Reject mempertahankan status terminal, dan pengajuan membuat nomor serta item dalam satu transaksi server.
 - Gerbang staging terbuka. Terapkan migrasi `20261213000001_po_staging_blockers_v17.sql` dan build kandidat yang sama. Verifikasi TS-03 dengan fixture staging, kemudian smoke dispatch dan penerimaan.
+
+## Retest deployment 15171db
+
+- Staging menayangkan frontend baru. Pengarsipan lewat Owner gagal karena bucket cadangan belum tersedia. Katalog migration Supabase masih perlu diverifikasi.
+- Arsip COGS dan material yang dikirim terverifikasi pada 954 baris. Pemulihan penuh proyek belum terverifikasi.
+- Health dan analisis resep mendapat HTTP 500 di runtime Vercel. Hotfix Web handler diuji lokal dan menunggu deploy staging.

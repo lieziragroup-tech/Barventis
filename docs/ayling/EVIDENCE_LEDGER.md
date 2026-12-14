@@ -52,3 +52,9 @@ Allowed classifications: `OBSERVED`, `SOURCE-BACKED`, `INFERRED`, `ASSUMPTION`, 
 - OBSERVED staging. Head Bar BSD diarahkan ke `/unauthorized` dari menu Olah Bahan. `/api/health` memberikan HTML. Backup Owner gagal dengan `Bucket not found`.
 - OBSERVED staging. Fixture `MAT-5793` muncul dua baris di BSD Desember dan nol baris di BSD November atau Kasuna Desember setelah ditarik ulang.
 - OBSERVED lokal. PostgreSQL fixture membuktikan rollback penghapusan cabang, batas tenant, retry reset dan audit tunggal. Storage backup mengizinkan Owner tenant sendiri dan menolak Bar serta tenant lain.
+
+## Retest deployment 15171db
+
+- OBSERVED staging. Vercel deploy sukses pada GitHub. Health memberi HTTP 500 dan FUNCTION_INVOCATION_FAILED. Invalid dan valid POST analisis memberi HTTP 500.
+- OBSERVED staging. Backup JSON Owner menampilkan Bucket not found. Tidak ada arsip baru pada riwayat. Shortcut demo tidak muncul pada frontend terbaru.
+- OBSERVED artefak staging. Jumlah keenam koleksi arsip COGS dan material cocok, dan hubungan bahan resep lengkap untuk arsip tersebut.

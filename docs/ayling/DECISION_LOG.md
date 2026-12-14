@@ -210,3 +210,7 @@ Append one section per meaningful decision. Keep proposed and approved decisions
 
 - Data dummy dapat dipakai untuk verifikasi. COGS, material, dan data asli lain dicadangkan sebelum uji yang dapat mengubahnya. Asumsi pengujian lokal memakai fixture disposable dan tidak menyentuh stok staging.
 - Fitur shortcut demo aktif hanya melalui flag build staging. Hasil staging dan bukti recovery diperlukan sebelum go-live bisnis.
+
+## Hotfix fungsi Vercel · 14 Desember 2026
+
+- Setelah HTTP 500 terlihat di staging pada commit 15171db, fungsi health dan analisis memakai ekspor HTTP metode Web standar. Express lokal mempertahankan jalur API dan memakai layanan analisis yang sama. Kelulusan runtime Vercel dicatat hanya setelah retest alias.

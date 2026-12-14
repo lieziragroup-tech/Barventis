@@ -1,0 +1,590 @@
+diff --git a/api/ai/analyze-recipe.ts b/api/ai/analyze-recipe.ts
+index 078acee..ee53a63 100644
+--- a/api/ai/analyze-recipe.ts
++++ b/api/ai/analyze-recipe.ts
+@@ -1 +1,44 @@
+-export { default } from '../../vercel-api.ts';
++import { isIP } from 'node:net';
++import { ipKeyGenerator } from 'express-rate-limit';
++import { analyzeRecipe } from '../../recipe-analysis.mjs';
++
++const WINDOW_MS = 15 * 60 * 1000;
++const REQUEST_LIMIT = 100;
++const MAX_TRACKED_CLIENTS = 10_000;
++const MAX_REQUEST_BYTES = 100 * 1024;
++
++const clients = new Map<string, number>();
++let windowStart = 0;
++
++export async function POST(request: Request) {
++  const now = Date.now();
++  if (now >= windowStart + WINDOW_MS) {
++    clients.clear();
++    windowStart = now;
++  }
++
++  const forwardedIp = request.headers.get('x-vercel-forwarded-for')?.split(',')[0]?.trim();
++  const client = forwardedIp && isIP(forwardedIp) ? ipKeyGenerator(forwardedIp) : 'unknown';
++  const hits = clients.get(client);
++  if ((hits ?? 0) >= REQUEST_LIMIT || (hits === undefined && clients.size >= MAX_TRACKED_CLIENTS)) {
++    return Response.json({ error: 'Too many requests, please try again later.' }, {
++      status: 429,
++      headers: { 'Retry-After': String(Math.ceil((windowStart + WINDOW_MS - now) / 1000)) },
++    });
++  }
++  clients.set(client, (hits ?? 0) + 1);
++
++  let body: unknown;
++  try {
++    const payload = await request.text();
++    if (Buffer.byteLength(payload, 'utf8') > MAX_REQUEST_BYTES) {
++      return Response.json({ error: 'Ukuran data resep melebihi batas.' }, { status: 413 });
++    }
++    body = JSON.parse(payload);
++  } catch {
++    return Response.json({ error: 'Data resep harus berupa JSON yang valid.' }, { status: 400 });
++  }
++
++  const result = await analyzeRecipe(body);
++  return Response.json(result.body, { status: result.status });
++}
+diff --git a/api/health.ts b/api/health.ts
+index 729b91d..a5afe28 100644
+--- a/api/health.ts
++++ b/api/health.ts
+@@ -1 +1,3 @@
+-export { default } from '../vercel-api.ts';
++export function GET() {
++  return Response.json({ status: 'ok' }, { headers: { 'Cache-Control': 'no-store' } });
++}
+diff --git a/docs/ayling/DECISION_LOG.md b/docs/ayling/DECISION_LOG.md
+index 0b20882..14d341c 100644
+--- a/docs/ayling/DECISION_LOG.md
++++ b/docs/ayling/DECISION_LOG.md
+@@ -210,3 +210,7 @@ Append one section per meaningful decision. Keep proposed and approved decisions
+ 
+ - Data dummy dapat dipakai untuk verifikasi. COGS, material, dan data asli lain dicadangkan sebelum uji yang dapat mengubahnya. Asumsi pengujian lokal memakai fixture disposable dan tidak menyentuh stok staging.
+ - Fitur shortcut demo aktif hanya melalui flag build staging. Hasil staging dan bukti recovery diperlukan sebelum go-live bisnis.
++
++## Hotfix fungsi Vercel · 14 Desember 2026
++
++- Setelah HTTP 500 terlihat di staging pada commit 15171db, fungsi health dan analisis memakai ekspor HTTP metode Web standar. Express lokal mempertahankan jalur API dan memakai layanan analisis yang sama. Kelulusan runtime Vercel dicatat hanya setelah retest alias.
+diff --git a/docs/ayling/EVIDENCE_LEDGER.md b/docs/ayling/EVIDENCE_LEDGER.md
+index 002412d..45d4ed4 100644
+--- a/docs/ayling/EVIDENCE_LEDGER.md
++++ b/docs/ayling/EVIDENCE_LEDGER.md
+@@ -52,3 +52,9 @@ Allowed classifications: `OBSERVED`, `SOURCE-BACKED`, `INFERRED`, `ASSUMPTION`,
+ - OBSERVED staging. Head Bar BSD diarahkan ke `/unauthorized` dari menu Olah Bahan. `/api/health` memberikan HTML. Backup Owner gagal dengan `Bucket not found`.
+ - OBSERVED staging. Fixture `MAT-5793` muncul dua baris di BSD Desember dan nol baris di BSD November atau Kasuna Desember setelah ditarik ulang.
+ - OBSERVED lokal. PostgreSQL fixture membuktikan rollback penghapusan cabang, batas tenant, retry reset dan audit tunggal. Storage backup mengizinkan Owner tenant sendiri dan menolak Bar serta tenant lain.
++
++## Retest deployment 15171db
++
++- OBSERVED staging. Vercel deploy sukses pada GitHub. Health memberi HTTP 500 dan FUNCTION_INVOCATION_FAILED. Invalid dan valid POST analisis memberi HTTP 500.
++- OBSERVED staging. Backup JSON Owner menampilkan Bucket not found. Tidak ada arsip baru pada riwayat. Shortcut demo tidak muncul pada frontend terbaru.
++- OBSERVED artefak staging. Jumlah keenam koleksi arsip COGS dan material cocok, dan hubungan bahan resep lengkap untuk arsip tersebut.
+diff --git a/docs/ayling/PROJECT_STATE.md b/docs/ayling/PROJECT_STATE.md
+index 2ecceff..ade672d 100644
+--- a/docs/ayling/PROJECT_STATE.md
++++ b/docs/ayling/PROJECT_STATE.md
+@@ -44,3 +44,9 @@
+ - Cabang `fix/po-staging-blockers-v17` dengan kandidat kode `b93b7cc`.
+ - Foto PO menggunakan bucket privat, penutupan Reject mempertahankan status terminal, dan pengajuan membuat nomor serta item dalam satu transaksi server.
+ - Gerbang staging terbuka. Terapkan migrasi `20261213000001_po_staging_blockers_v17.sql` dan build kandidat yang sama. Verifikasi TS-03 dengan fixture staging, kemudian smoke dispatch dan penerimaan.
++
++## Retest deployment 15171db
++
++- Staging menayangkan frontend baru. Pengarsipan lewat Owner gagal karena bucket cadangan belum tersedia. Katalog migration Supabase masih perlu diverifikasi.
++- Arsip COGS dan material yang dikirim terverifikasi pada 954 baris. Pemulihan penuh proyek belum terverifikasi.
++- Health dan analisis resep mendapat HTTP 500 di runtime Vercel. Hotfix Web handler diuji lokal dan menunggu deploy staging.
+diff --git a/recipe-analysis.mjs b/recipe-analysis.mjs
+new file mode 100644
+index 0000000..efb188d
+--- /dev/null
++++ b/recipe-analysis.mjs
+@@ -0,0 +1,159 @@
++function generateAlgorithmicAnalysis(payload) {
++  const { recipeName, portionSize, ingredients, targetSellingPrice } = payload;
++  const portions = portionSize > 0 ? portionSize : 1;
++  const totalCost = (ingredients || []).reduce((sum, ing) => sum + (Number(ing.price) || 0), 0);
++  const portionHpp = Math.round(totalCost / portions);
++  const targetPrice = targetSellingPrice > 0 ? targetSellingPrice : Math.round(portionHpp * 3.3);
++  const rawCostPct = targetPrice > 0 ? Math.round((portionHpp / targetPrice) * 100) : 30;
++
++  // Build smart alternatives based on ingredients
++  const alternatives = (ingredients || []).slice(0, 3).map((ing, idx) => {
++    const nameLower = (ing.name || "").toLowerCase();
++    if (nameLower.includes("espresso") || nameLower.includes("kopi") || nameLower.includes("coffee") || nameLower.includes("bean")) {
++      return {
++        originalIngredient: ing.name,
++        suggestedReplacement: "Commercial Blend 70:30 (Direct Roaster Lokal Jawa/Sumatra)",
++        costDifferencePercent: 18,
++        reasoning: "Menghemat biaya logistik distributor dengan mengambil langsung batch roasting mingguan, profil crema & body tetap tebal."
++      };
++    }
++    if (nameLower.includes("milk") || nameLower.includes("susu")) {
++      return {
++        originalIngredient: ing.name,
++        suggestedReplacement: "Pasteurized Fresh Milk Kemasan Bulk 5L (Koperasi Susu Lokal)",
++        costDifferencePercent: 15,
++        reasoning: "Mengurangi sampah kemasan 1L retail dan mendapatkan harga grosir industri tanpa menurunkan kualitas microfoam."
++      };
++    }
++    if (nameLower.includes("gula") || nameLower.includes("sugar") || nameLower.includes("syrup") || nameLower.includes("sirup")) {
++      return {
++        originalIngredient: ing.name,
++        suggestedReplacement: "In-house Concentrated Simple/Aren Syrup (Batch Cooking)",
++        costDifferencePercent: 25,
++        reasoning: "Memasak larutan konsentrat sendiri di central kitchen menghemat hingga 25% dibanding membeli botolan siap pakai."
++      };
++    }
++    if (nameLower.includes("cup") || nameLower.includes("sedotan") || nameLower.includes("straw") || nameLower.includes("packaging")) {
++      return {
++        originalIngredient: ing.name,
++        suggestedReplacement: "Pemesanan Karton Pabrik Polos + Stempel Tinta Kedelai",
++        costDifferencePercent: 20,
++        reasoning: "Biaya unit cup custom print sablon pabrikan curah lebih murah 20% dibanding sablon manual skala kecil."
++      };
++    }
++    const defaultSavings = 12 + (idx * 3);
++    return {
++      originalIngredient: ing.name,
++      suggestedReplacement: `${ing.name} Kemasan Grosir Industri / Grade B2B`,
++      costDifferencePercent: defaultSavings,
++      reasoning: "Pengadaan skala kartonan melalui supplier bahan baku F&B terverifikasi memangkas biaya per gram."
++    };
++  });
++
++  const averageSaving = alternatives.length > 0
++    ? alternatives.reduce((s, a) => s + a.costDifferencePercent, 0) / alternatives.length
++    : 15;
++  const optimizedPortionHpp = Math.round(portionHpp * (1 - (averageSaving * 0.5) / 100));
++  const optimizedFoodCostPercent = targetPrice > 0 ? Math.round((optimizedPortionHpp / targetPrice) * 100) : 26;
++  const suggestedSellingPrice = Math.max(targetPrice, Math.round((portionHpp / 0.28) / 1000) * 1000);
++
++  let score = "A";
++  if (rawCostPct <= 27) score = "A+";
++  else if (rawCostPct <= 34) score = "A";
++  else if (rawCostPct <= 40) score = "B";
++  else score = "C";
++
++  return {
++    profitabilityScore: score,
++    analysisSummary: `Menu "${recipeName}" memiliki HPP awal Rp ${portionHpp.toLocaleString('id-ID')} (${rawCostPct}% food cost). Dengan optimasi efisiensi rantai pasok dan pemangkasan waste preparasi, food cost dapat ditekan menjadi ${optimizedFoodCostPercent}% dengan margin kotor yang sangat sehat.`,
++    estimatedPortionCost: portionHpp,
++    optimizedFoodCostPercent,
++    suggestedSellingPrice,
++    alternatives,
++    wasteMitigationSteps: [
++      "Terapkan kalibrasi timbangan digital 0.1g untuk dosis bahan espresso/ekstrak agar tidak terjadi over-dosing.",
++      "Gunakan milk pitcher sesuai ukuran cup untuk menghindari sisa susu steam yang terbuang sia-sia.",
++      "Pastikan rotasi stok menggunakan sistem FIFO ketat dan cantumkan tanggal buka kemasan pada setiap bahan."
++    ],
++    marketingHook: `Nikmati cita rasa premium ${recipeName} dengan perpaduan racikan otentik yang pas di kantong!`
++  };
++}
++
++export async function analyzeRecipe(body) {
++  try {
++    const { recipeName, portionSize, ingredients, targetSellingPrice } = body || {};
++    if (typeof recipeName !== "string" || !recipeName.trim() || !Array.isArray(ingredients) ||
++        ingredients.some((item) => typeof item?.name !== "string" || !item.name.trim())) {
++      return { status: 400, body: { error: "Data resep dan bahan baku tidak lengkap." } };
++    }
++
++    const payload = {
++      recipeName: recipeName.trim(),
++      portionSize: Number(portionSize) || 1,
++      ingredients,
++      targetSellingPrice: Number(targetSellingPrice) || 0
++    };
++
++    const apiKey = process.env.GEMINI_API_KEY;
++    if (apiKey) {
++      try {
++        const { GoogleGenAI } = await import("@google/genai");
++        const ai = new GoogleGenAI({ apiKey });
++        const prompt = `Anda adalah konsultan F&B Cost Controller profesional di Indonesia.
++Analisis resep berikut:
++- Nama Resep: ${payload.recipeName}
++- Jumlah Porsi: ${payload.portionSize}
++- Target Harga Jual: Rp ${payload.targetSellingPrice}
++- Bahan Baku:
++${payload.ingredients.map(i => `  * ${i.name}: ${i.quantity} ${i.unit} (biaya: Rp ${i.price})`).join("\n")}
++
++Keluarkan JSON dengan schema berikut (tanpa markdown backticks, murni valid JSON):
++{
++  "profitabilityScore": "A+" | "A" | "B" | "C",
++  "analysisSummary": "Ringkasan ringkas 2-3 kalimat tentang efisiensi cost dan potensi margin dalam Bahasa Indonesia profesional",
++  "estimatedPortionCost": number (integer estimasi HPP per porsi dalam rupiah),
++  "optimizedFoodCostPercent": number (integer persentase food cost teroptimasi, misal 26),
++  "suggestedSellingPrice": number (integer rekomendasi harga jual optimal rupiah),
++  "alternatives": [
++    {
++      "originalIngredient": "nama bahan asli",
++      "suggestedReplacement": "nama alternatif bahan / supplier lokal",
++      "costDifferencePercent": number (angka persen penghematan misal 15),
++      "reasoning": "alasan efisiensi tanpa merusak cita rasa"
++    }
++  ],
++  "wasteMitigationSteps": [
++    "SOP langkah 1",
++    "SOP langkah 2",
++    "SOP langkah 3"
++  ],
++  "marketingHook": "Tagline promosi menarik untuk menu ini"
++}`;
++
++        const response = await ai.models.generateContent({
++          model: "gemini-3.8-flash",
++          contents: prompt,
++          config: {
++            responseMimeType: "application/json",
++          }
++        });
++
++        const responseText = response.text?.trim();
++        if (responseText) {
++          const parsed = JSON.parse(responseText);
++          if (parsed.profitabilityScore && parsed.analysisSummary) {
++            return { status: 200, body: parsed };
++          }
++        }
++      } catch (geminiErr) {
++        console.warn("Gemini API call failed, falling back to algorithmic calculation:", geminiErr);
++      }
++    }
++
++    // Fallback algorithmic analysis engine
++    return { status: 200, body: generateAlgorithmicAnalysis(payload) };
++  } catch (err) {
++    console.error("Error analyzing recipe:", err);
++    return { status: 500, body: { error: "Gagal memproses analisis resep." } };
++  }
++}
+diff --git a/server-api.test.ts b/server-api.test.ts
+index 6f87c56..f788c1c 100644
+--- a/server-api.test.ts
++++ b/server-api.test.ts
+@@ -1,10 +1,21 @@
+ import { createServer } from 'node:http';
+ import { once } from 'node:events';
+-import { expect, it, vi } from 'vitest';
+-import healthHandler from './api/health';
+-import analyzeRecipeHandler from './api/ai/analyze-recipe';
++import { afterEach, expect, it, vi } from 'vitest';
++import express from 'express';
++import { GET } from './api/health';
++import { POST } from './api/ai/analyze-recipe';
++import { createApiRouter } from './server-api';
+ import config from './vercel.json';
+ 
++const validRecipe = { recipeName: 'Resep QA', portionSize: 2, ingredients: [{ name: 'Kopi QA', price: 4000 }] };
++const request = (body: string, client = '192.0.2.10') => new Request('https://staging.example.test/api/ai/analyze-recipe', {
++  method: 'POST',
++  headers: { 'Content-Type': 'application/json', 'x-vercel-forwarded-for': client },
++  body,
++});
++
++afterEach(() => vi.unstubAllEnvs());
++
+ it('keeps API requests out of the SPA rewrite and routes dashboard deep links', () => {
+   const spaRoutes = new RegExp(`^${config.rewrites[0].source}$`);
+   expect(spaRoutes.test('/dashboard/excel-berita-acara')).toBe(true);
+@@ -13,34 +24,60 @@ it('keeps API requests out of the SPA rewrite and routes dashboard deep links',
+   expect(spaRoutes.test('/api/ai/analyze-recipe')).toBe(false);
+ });
+ 
+-it('serves health and recipe JSON through the Vercel handlers', async () => {
++it('serves the health route using the Vercel Web Response contract', async () => {
++  const health = GET();
++  expect(health).toBeInstanceOf(Response);
++  expect(health.status).toBe(200);
++  expect(health.headers.get('content-type')).toMatch(/^application\/json/);
++  expect(await health.json()).toEqual({ status: 'ok' });
++});
++
++it('accepts valid recipes and rejects malformed or oversized requests on Vercel', async () => {
++  vi.stubEnv('GEMINI_API_KEY', '');
++  const malformed = await POST(request('{'));
++  expect(malformed.status).toBe(400);
++  expect(await malformed.json()).toHaveProperty('error');
++
++  const invalid = await POST(request(JSON.stringify({ recipeName: 'Resep QA', ingredients: [null] })));
++  expect(invalid.status).toBe(400);
++  const oversized = await POST(request(JSON.stringify({ recipeName: 'x'.repeat(103_000), ingredients: [] })));
++  expect(oversized.status).toBe(413);
++
++  const valid = await POST(request(JSON.stringify(validRecipe)));
++  expect(valid.status).toBe(200);
++  expect(await valid.json()).toMatchObject({ estimatedPortionCost: 2000 });
++});
++
++it('limits the Vercel recipe endpoint per client and per instance', async () => {
++  vi.stubEnv('GEMINI_API_KEY', '');
++  for (let i = 0; i < 100; i++) {
++    const response = await POST(request(JSON.stringify(validRecipe), '192.0.2.20'));
++    expect(response.status).toBe(200);
++  }
++  const rejected = await POST(request(JSON.stringify(validRecipe), '192.0.2.20'));
++  expect(rejected.status).toBe(429);
++  expect(Number(rejected.headers.get('retry-after'))).toBeGreaterThan(0);
++  expect((await POST(request(JSON.stringify(validRecipe), '192.0.2.21'))).status).toBe(200);
++});
++
++it('serves the existing local Express paths using the same recipe service', async () => {
+   vi.stubEnv('GEMINI_API_KEY', '');
+-  const server = createServer((req, res) => {
+-    const handler = req.url === '/api/health' ? healthHandler : analyzeRecipeHandler;
+-    handler(req, res);
+-  });
++  const app = express();
++  app.use('/api', createApiRouter());
++  const server = createServer(app);
+   server.listen(0, '127.0.0.1');
+   await once(server, 'listening');
+-  const address = server.address();
+-  if (!address || typeof address === 'string') throw new Error('No fixture server address');
+-  const origin = `http://127.0.0.1:${address.port}`;
+-  const analyze = (data: unknown) => fetch(`${origin}/api/ai/analyze-recipe`, {
+-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+-  });
+   try {
+-    const health = await fetch(`${origin}/api/health`);
+-    expect(health.headers.get('content-type')).toMatch(/^application\/json/);
+-    expect(await health.json()).toEqual({ status: 'ok' });
+-
+-    const invalid = await analyze({ recipeName: 'Resep QA', ingredients: [null] });
+-    expect(invalid.status).toBe(400);
+-    expect(await invalid.json()).toHaveProperty('error');
+-
+-    const valid = await analyze({ recipeName: 'Resep QA', portionSize: 2, ingredients: [{ name: 'Kopi QA', price: 4000 }] });
++    const address = server.address();
++    if (!address || typeof address === 'string') throw new Error('No fixture server address');
++    const origin = `http://127.0.0.1:${address.port}`;
++    expect(await (await fetch(`${origin}/api/health`)).json()).toEqual({ status: 'ok' });
++    const valid = await fetch(`${origin}/api/ai/analyze-recipe`, {
++      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(validRecipe),
++    });
+     expect(valid.status).toBe(200);
+     expect(await valid.json()).toMatchObject({ estimatedPortionCost: 2000 });
+   } finally {
+-    await new Promise<void>((resolve, reject) => server.close((err) => err ? reject(err) : resolve()));
+-    vi.unstubAllEnvs();
++    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+   }
+ });
+diff --git a/server-api.ts b/server-api.ts
+index 7afda9e..d068d04 100644
+--- a/server-api.ts
++++ b/server-api.ts
+@@ -1,102 +1,6 @@
+ import express from "express";
+ import rateLimit from "express-rate-limit";
+-import { GoogleGenAI } from "@google/genai";
+-
+-interface Ingredient {
+-  id: string;
+-  name: string;
+-  quantity: number;
+-  unit: string;
+-  price: number;
+-}
+-
+-interface AnalyzeRecipePayload {
+-  recipeName: string;
+-  portionSize: number;
+-  ingredients: Ingredient[];
+-  targetSellingPrice: number;
+-}
+-
+-function generateAlgorithmicAnalysis(payload: AnalyzeRecipePayload) {
+-  const { recipeName, portionSize, ingredients, targetSellingPrice } = payload;
+-  const portions = portionSize > 0 ? portionSize : 1;
+-  const totalCost = (ingredients || []).reduce((sum, ing) => sum + (Number(ing.price) || 0), 0);
+-  const portionHpp = Math.round(totalCost / portions);
+-  const targetPrice = targetSellingPrice > 0 ? targetSellingPrice : Math.round(portionHpp * 3.3);
+-  const rawCostPct = targetPrice > 0 ? Math.round((portionHpp / targetPrice) * 100) : 30;
+-
+-  // Build smart alternatives based on ingredients
+-  const alternatives = (ingredients || []).slice(0, 3).map((ing, idx) => {
+-    const nameLower = (ing.name || "").toLowerCase();
+-    if (nameLower.includes("espresso") || nameLower.includes("kopi") || nameLower.includes("coffee") || nameLower.includes("bean")) {
+-      return {
+-        originalIngredient: ing.name,
+-        suggestedReplacement: "Commercial Blend 70:30 (Direct Roaster Lokal Jawa/Sumatra)",
+-        costDifferencePercent: 18,
+-        reasoning: "Menghemat biaya logistik distributor dengan mengambil langsung batch roasting mingguan, profil crema & body tetap tebal."
+-      };
+-    }
+-    if (nameLower.includes("milk") || nameLower.includes("susu")) {
+-      return {
+-        originalIngredient: ing.name,
+-        suggestedReplacement: "Pasteurized Fresh Milk Kemasan Bulk 5L (Koperasi Susu Lokal)",
+-        costDifferencePercent: 15,
+-        reasoning: "Mengurangi sampah kemasan 1L retail dan mendapatkan harga grosir industri tanpa menurunkan kualitas microfoam."
+-      };
+-    }
+-    if (nameLower.includes("gula") || nameLower.includes("sugar") || nameLower.includes("syrup") || nameLower.includes("sirup")) {
+-      return {
+-        originalIngredient: ing.name,
+-        suggestedReplacement: "In-house Concentrated Simple/Aren Syrup (Batch Cooking)",
+-        costDifferencePercent: 25,
+-        reasoning: "Memasak larutan konsentrat sendiri di central kitchen menghemat hingga 25% dibanding membeli botolan siap pakai."
+-      };
+-    }
+-    if (nameLower.includes("cup") || nameLower.includes("sedotan") || nameLower.includes("straw") || nameLower.includes("packaging")) {
+-      return {
+-        originalIngredient: ing.name,
+-        suggestedReplacement: "Pemesanan Karton Pabrik Polos + Stempel Tinta Kedelai",
+-        costDifferencePercent: 20,
+-        reasoning: "Biaya unit cup custom print sablon pabrikan curah lebih murah 20% dibanding sablon manual skala kecil."
+-      };
+-    }
+-    const defaultSavings = 12 + (idx * 3);
+-    return {
+-      originalIngredient: ing.name,
+-      suggestedReplacement: `${ing.name} Kemasan Grosir Industri / Grade B2B`,
+-      costDifferencePercent: defaultSavings,
+-      reasoning: "Pengadaan skala kartonan melalui supplier bahan baku F&B terverifikasi memangkas biaya per gram."
+-    };
+-  });
+-
+-  const averageSaving = alternatives.length > 0
+-    ? alternatives.reduce((s, a) => s + a.costDifferencePercent, 0) / alternatives.length
+-    : 15;
+-  const optimizedPortionHpp = Math.round(portionHpp * (1 - (averageSaving * 0.5) / 100));
+-  const optimizedFoodCostPercent = targetPrice > 0 ? Math.round((optimizedPortionHpp / targetPrice) * 100) : 26;
+-  const suggestedSellingPrice = Math.max(targetPrice, Math.round((portionHpp / 0.28) / 1000) * 1000);
+-
+-  let score = "A";
+-  if (rawCostPct <= 27) score = "A+";
+-  else if (rawCostPct <= 34) score = "A";
+-  else if (rawCostPct <= 40) score = "B";
+-  else score = "C";
+-
+-  return {
+-    profitabilityScore: score,
+-    analysisSummary: `Menu "${recipeName}" memiliki HPP awal Rp ${portionHpp.toLocaleString('id-ID')} (${rawCostPct}% food cost). Dengan optimasi efisiensi rantai pasok dan pemangkasan waste preparasi, food cost dapat ditekan menjadi ${optimizedFoodCostPercent}% dengan margin kotor yang sangat sehat.`,
+-    estimatedPortionCost: portionHpp,
+-    optimizedFoodCostPercent,
+-    suggestedSellingPrice,
+-    alternatives,
+-    wasteMitigationSteps: [
+-      "Terapkan kalibrasi timbangan digital 0.1g untuk dosis bahan espresso/ekstrak agar tidak terjadi over-dosing.",
+-      "Gunakan milk pitcher sesuai ukuran cup untuk menghindari sisa susu steam yang terbuang sia-sia.",
+-      "Pastikan rotasi stok menggunakan sistem FIFO ketat dan cantumkan tanggal buka kemasan pada setiap bahan."
+-    ],
+-    marketingHook: `Nikmati cita rasa premium ${recipeName} dengan perpaduan racikan otentik yang pas di kantong!`
+-  };
+-}
++import { analyzeRecipe } from "./recipe-analysis.mjs";
+ 
+ export function createApiRouter() {
+   const api = express.Router();
+@@ -111,86 +15,9 @@ export function createApiRouter() {
+     res.json({ status: "ok" });
+   });
+ 
+-  // AI Recipe Costing Analysis endpoint
+   api.post("/ai/analyze-recipe", async (req, res) => {
+-    try {
+-      const { recipeName, portionSize, ingredients, targetSellingPrice } = req.body || {};
+-      if (typeof recipeName !== "string" || !recipeName.trim() || !Array.isArray(ingredients) ||
+-          ingredients.some((item) => typeof item?.name !== "string" || !item.name.trim())) {
+-        res.status(400).json({ error: "Data resep dan bahan baku tidak lengkap." });
+-        return;
+-      }
+-
+-      const payload: AnalyzeRecipePayload = {
+-        recipeName: recipeName.trim(),
+-        portionSize: Number(portionSize) || 1,
+-        ingredients,
+-        targetSellingPrice: Number(targetSellingPrice) || 0
+-      };
+-
+-      const apiKey = process.env.GEMINI_API_KEY;
+-      if (apiKey) {
+-        try {
+-          const ai = new GoogleGenAI({ apiKey });
+-          const prompt = `Anda adalah konsultan F&B Cost Controller profesional di Indonesia.
+-Analisis resep berikut:
+-- Nama Resep: ${payload.recipeName}
+-- Jumlah Porsi: ${payload.portionSize}
+-- Target Harga Jual: Rp ${payload.targetSellingPrice}
+-- Bahan Baku:
+-${payload.ingredients.map(i => `  * ${i.name}: ${i.quantity} ${i.unit} (biaya: Rp ${i.price})`).join("\n")}
+-
+-Keluarkan JSON dengan schema berikut (tanpa markdown backticks, murni valid JSON):
+-{
+-  "profitabilityScore": "A+" | "A" | "B" | "C",
+-  "analysisSummary": "Ringkasan ringkas 2-3 kalimat tentang efisiensi cost dan potensi margin dalam Bahasa Indonesia profesional",
+-  "estimatedPortionCost": number (integer estimasi HPP per porsi dalam rupiah),
+-  "optimizedFoodCostPercent": number (integer persentase food cost teroptimasi, misal 26),
+-  "suggestedSellingPrice": number (integer rekomendasi harga jual optimal rupiah),
+-  "alternatives": [
+-    {
+-      "originalIngredient": "nama bahan asli",
+-      "suggestedReplacement": "nama alternatif bahan / supplier lokal",
+-      "costDifferencePercent": number (angka persen penghematan misal 15),
+-      "reasoning": "alasan efisiensi tanpa merusak cita rasa"
+-    }
+-  ],
+-  "wasteMitigationSteps": [
+-    "SOP langkah 1",
+-    "SOP langkah 2",
+-    "SOP langkah 3"
+-  ],
+-  "marketingHook": "Tagline promosi menarik untuk menu ini"
+-}`;
+-
+-          const response = await ai.models.generateContent({
+-            model: "gemini-3.8-flash",
+-            contents: prompt,
+-            config: {
+-              responseMimeType: "application/json",
+-            }
+-          });
+-
+-          const responseText = response.text?.trim();
+-          if (responseText) {
+-            const parsed = JSON.parse(responseText);
+-            if (parsed.profitabilityScore && parsed.analysisSummary) {
+-              res.json(parsed);
+-              return;
+-            }
+-          }
+-        } catch (geminiErr) {
+-          console.warn("Gemini API call failed, falling back to algorithmic calculation:", geminiErr);
+-        }
+-      }
+-
+-      // Fallback algorithmic analysis engine
+-      const analysis = generateAlgorithmicAnalysis(payload);
+-      res.json(analysis);
+-    } catch (err) {
+-      console.error("Error analyzing recipe:", err);
+-      res.status(500).json({ error: "Gagal memproses analisis resep." });
+-    }
++    const result = await analyzeRecipe(req.body);
++    res.status(result.status).json(result.body);
+   });
+ 
+   api.use((_req, res) => res.status(404).json({ error: "Endpoint API tidak ditemukan." }));
+diff --git a/vercel-api.ts b/vercel-api.ts
+deleted file mode 100644
+index c545c67..0000000
+--- a/vercel-api.ts
++++ /dev/null
+@@ -1,11 +0,0 @@
+-import express from 'express';
+-import type { IncomingMessage, ServerResponse } from 'node:http';
+-import { createApiRouter } from './server-api.ts';
+-
+-const app = express();
+-if (process.env.VERCEL === '1') app.set('trust proxy', 1);
+-app.use('/api', createApiRouter());
+-
+-export default function handler(request: IncomingMessage, response: ServerResponse) {
+-  app(request, response);
+-}
