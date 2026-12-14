@@ -107,6 +107,29 @@ Bukti rinci dan cakupan retest tersedia di `BARVENTIS_RETEST_STAGING_PASCA_DEPLO
 
 Blueprint, bukti lokal, dan langkah retest ada di `BARVENTIS_BLUEPRINT_TIGA_BLOCKER_PO_V17.md` dan `BARVENTIS_LAPORAN_DAN_RUNBOOK_PO_V17.md`.
 
+
+### Retest staging PO v17 · 13 Desember 2026 WIB
+
+- [x] **WBS-03 / PO-01 · PASS.** Central menampilkan `INV-20261211-003` tujuan `CENTRAL` dengan satu item.
+- [x] **WBS-03 / TC-PO-066/067 · PASS bukti, pengesahan, dan posting.** Foto barang wajib. Foto barang dan nota QA tampil setelah reload. PO `INV-20261213-001` diterima oleh `Staf Gudang Central`, dengan satu `PURCHASE_IN +4` (`tx-3265`). Saldo Central 0 → 4 pck setelah penerimaan. Purchasing menutup PO menjadi `Completed` dan jumlah posting tetap satu.
+- [x] **WBS-03 / TC-PO-036/037 · PASS status terminal.** PO QA baru `INV-20261213-003` ditolak lalu ditutup oleh Purchasing. Setelah reload, daftar dan detail tetap `Selesai (Rejected)` dan tidak ada posting pembelian untuk fixture tersebut. PO historis `INV-20261213-002` muncul pada filter `Canceled / Rejected`, tersaring dari `In Order`, dan XLSX berisi `CLOSED_REJECTED`.
+- [x] **WBS-03 / regresi nomor PO · PASS di browser.** Dua tab Purchasing menghasilkan PO Central `INV-20261213-003` dan `-004`. Dua pengajuan Head Bar menghasilkan `-005` dan `-006` untuk RESTO. Semua nomor unik.
+- [x] **WBS-04 / SHIP-01 dan RECV-04 · PASS smoke dan dua tab.** Kiriman `IBT-23220337AA524D80A2A19C92547719F4` mencatat satu OUT (`tx-3267`), pengesah `Ayat (Bar BSD)`, serta satu IN +1 (`tx-3268`). Foto bisa dibuka. Tab kedua menampilkan “Kiriman sudah diterima sebelumnya. Stok tidak berubah.” Saldo akhir Central 3 pck dan BSD 5 pck pada material QA.
+- [ ] **WBS-03 / QA-PO-01 · FAIL tampilan catatan.** Detail PO 001 menampilkan fragmen metadata checklist di Catatan PO. Orkestrasi Ayling menelusuri parser metadata pada kandidat dan mencatat uji regresi yang diperlukan.
+- [ ] **WBS-09 · Sign-off belum ditutup.** WAC live, metrik pending, tenant/cabang pembanding, penomoran simultan pada koneksi PostgreSQL independen, 86 TC penuh, serta kecocokan SHA staging masih perlu bukti. McCabe kandidat lokal mencatat 102 fungsi/callback di atas 20.
+
+Lihat `BARVENTIS_RETEST_STAGING_PO_V17.md` untuk Requirement vs Actual, referensi ledger, dan batas cakupan.
+
+### Kandidat QA-PO-01 · 13 Desember 2026 WIB
+
+- [x] **WBS-03 / QA-PO-01 · PASS lokal.** Source `3914998` mempertahankan catatan PO, qty/harga asli dan aktual, kesesuaian, waste, serta nomor nota pada dua kali simpan dan reload di Chromium 1440/390 px. Checklist tetap `On Checked` dan tidak memanggil RPC penerimaan.
+- [ ] **WBS-03 / QA-PO-01 · BLOCKED retest staging kandidat.** Ulangi kasus dengan fixture Central pada deployment yang bisa dipetakan ke patch. Metadata yang sudah hilang dari catatan lama memerlukan rekonsiliasi tersendiri.
+- [x] **WBS-09 / Verifikasi lokal kandidat.** Build berhasil, Vitest source 350/350, lint file berubah 0 error, dan fixture DB PO/role 18 PASS serta 8 PARTIAL. Bukti retest, batas cakupan, dan case terbuka dicatat di matriks.
+- [ ] **WBS-09 / Identitas deployment dan migrasi remote.** GitHub menghubungkan `2cd7db7` dengan Vercel `8qp5oDs1wzoYNrKCR6fF6h443dT1`. Alias staging masih menampilkan fingerprint v17 sebelumnya. SHA kandidat pada alias dan migrasi Supabase remote belum terbukti.
+- [ ] **WBS-09 / Matriks 86 TC.** 59 PASS, 14 PARTIAL, 0 FAIL, 13 BLOCKED pada lapisan uji yang tercatat. Ada 18 P0 dengan status selain PASS sebelum menjalankan ulang kasus pada deployment kandidat. Sign-off dan ZIP final belum diterbitkan.
+
+Bukti ada di `BARVENTIS_LAPORAN_QA_PO_01.md`, `BARVENTIS_MATRIKS_86_TC_KANDIDAT_QA_PO_01.csv` dan `BARVENTIS_BUKTI_UJI_QA_PO_01.json`.
+
 ## WBS-05 · Produksi, costing, opname, master, aset, dan waste
 
 **PIC** QA Operasional + Fullstack · **Branch induk usulan** `fix/barventis-operations-regression`. Pisahkan PR per jalur yang gagal. **TC** COGS-045–048, OPNAME-049, PREP-050–055, PREP-070, COGS-071–072, OPNAME-073, ASSET-074, WASTE-075, MASTER-076–077.

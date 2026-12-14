@@ -1,7 +1,34 @@
 import { expect, test, vi } from 'vitest';
 import { applyPoStatusFilter, isPoAwaitingWork, normalizePoWorkflow } from '../modules/poWorkflowStatus';
 import { resolvePoReceiptPhoto, uploadPoReceiptProof } from '../modules/poReceiptProof';
+import { packPoNotes, unpackPoNotes } from '../modules/poNotes';
 import { resolvePoRowActions } from '../../components/procurement/poWorkflowHelpers';
+
+test('catatan PO dan nilai checklist bersarang pulih setelah dibaca dan disimpan ulang', () => {
+  const notes = 'Terima di pintu belakang.\nPisahkan barang rusak.';
+  const metadata = {
+    approval_status: 'ON_CHECKED',
+    receipt_check_items: [
+      { material_id: 17, po_qty: 4, received_qty: 3, actual_price: 17000, matched: false, waste_qty: 1, waste_note: 'Kemasan rusak [PO_META:{"contoh":true}]' },
+      { material_id: 19, po_qty: 2, received_qty: 0, matched: false, waste_qty: 0 },
+    ],
+    receipt_check_note: 'Periksa ulang jumlah\nNota terlampir.',
+    checked_by_name: 'Central QA',
+  };
+  const packed = packPoNotes(notes, metadata);
+  expect(unpackPoNotes(packed)).toEqual({ cleanNotes: notes, meta: metadata });
+  expect(packPoNotes(packed, metadata)).toBe(packed);
+});
+
+test('catatan biasa atau metadata rusak dipertahankan, dan metadata lengkap terbaru dipakai', () => {
+  const plain = 'Catatan manual dengan [PO_META:{tidak lengkap}]';
+  expect(unpackPoNotes(plain)).toEqual({ cleanNotes: plain, meta: {} });
+  const older = packPoNotes(plain, { receipt_check_note: 'lama' });
+  const newer = { receipt_check_note: 'baru' };
+  const stacked = `${older} ${packPoNotes('', newer)}`;
+  expect(unpackPoNotes(stacked)).toEqual({ cleanNotes: plain, meta: newer });
+  expect(packPoNotes(stacked, newer)).toBe(packPoNotes(plain, newer));
+});
 
 test('SENT dan CLOSED_REJECTED tetap tertutup tanpa aksi Purchasing atau Central', () => {
   const invoice = { status: 'SENT', workflow_status: 'CLOSED_REJECTED', location: 'CENTRAL' };

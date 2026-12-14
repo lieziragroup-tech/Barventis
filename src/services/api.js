@@ -9,6 +9,7 @@ import { parsePackSize, calculateIngredientCost, getUnitPrice, getPackUnitInfo, 
 // Overhead % away from 5%.
 import { applyPoStatusFilter, isPoAwaitingWork, normalizePoWorkflow } from './modules/poWorkflowStatus';
 import { isPrivatePoReceiptReference, resolvePoReceiptPhoto, uploadPoReceiptProof } from './modules/poReceiptProof';
+import { packPoNotes, unpackPoNotes } from './modules/poNotes';
 import { storeLog } from './activityLogService';
 import { calculateUsageVariance } from './varianceCalculator';
 import { getLocalDateISO, calculateInferredFullFromBroken, isBrokenTrackingEnabled } from './dailyInventoryMath';
@@ -383,18 +384,7 @@ async function updateCentralPoReceipt(id, opts) {
 }
 
 function parsePoMeta(inv) {
-  const rawNotes = String(inv?.notes || '');
-  let meta = {};
-  let cleanNotes = rawNotes;
-  const match = rawNotes.match(/\[PO_META:(\{.*?\})\]/);
-  if (match) {
-    try {
-      meta = JSON.parse(match[1]);
-    } catch {
-      meta = {};
-    }
-    cleanNotes = rawNotes.replace(match[0], '').trim();
-  }
+  const { cleanNotes, meta } = unpackPoNotes(inv?.notes);
   return {
     workflow_status: normalizePoWorkflow(inv, meta.approval_status),
     division: inv?.division || meta.division || 'BAR',
@@ -416,15 +406,6 @@ function parsePoMeta(inv) {
     last_wa_supplier: meta.last_wa_supplier || '',
     clean_notes: cleanNotes
   };
-}
-
-function packPoNotes(cleanNotes, metaObj) {
-  const clean = String(cleanNotes || '').replace(/\[PO_META:\{.*?\}\]/g, '').trim();
-  const compactMeta = {};
-  Object.entries(metaObj || {}).forEach(([k, v]) => {
-    if (v !== undefined && v !== null && v !== '') compactMeta[k] = v;
-  });
-  return `${clean} [PO_META:${JSON.stringify(compactMeta)}]`.trim();
 }
 
 export const api = {
@@ -3315,6 +3296,9 @@ export const api = {
         receipt_actor_at: inv.receipt_actor_at,
         delivery_note_photo_url: meta.delivery_note_photo_url,
         delivery_note_no: meta.delivery_note_no,
+        receipt_check_items: meta.receipt_check_items,
+        receipt_check_note: meta.receipt_check_note,
+        receipt_waste_summary: meta.receipt_waste_summary,
         items: (inv.invoice_items || []).map(item => ({
           id: item.id,
           material_id: item.material_id,
@@ -3384,6 +3368,9 @@ export const api = {
           receipt_actor_at: inv.receipt_actor_at,
           delivery_note_photo_url: meta.delivery_note_photo_url,
           delivery_note_no: meta.delivery_note_no,
+          receipt_check_items: meta.receipt_check_items,
+          receipt_check_note: meta.receipt_check_note,
+          receipt_waste_summary: meta.receipt_waste_summary,
           receipt_signature_url: inv.receipt_signature_url,
           receipt_gps: inv.receipt_gps,
           items: (inv.invoice_items || []).map(item => ({
