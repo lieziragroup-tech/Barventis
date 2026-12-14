@@ -130,6 +130,33 @@ Lihat `BARVENTIS_RETEST_STAGING_PO_V17.md` untuk Requirement vs Actual, referens
 
 Bukti ada di `BARVENTIS_LAPORAN_QA_PO_01.md`, `BARVENTIS_MATRIKS_86_TC_KANDIDAT_QA_PO_01.csv` dan `BARVENTIS_BUKTI_UJI_QA_PO_01.json`.
 
+
+### Retest web QA-PO-01 · 14 Desember 2026 WIB
+
+- [x] **QA-PO-01 / TC-PO-066 · PASS staging untuk simpan baru.** QA PO 004 mempertahankan qty, harga, kesesuaian, waste, nota, catatan, dan bukti setelah dua siklus simpan/reload. Catatan pesanan bebas fragmen metadata dan pencatatan checklist menghasilkan nol posting pembelian.
+- [ ] **Data historis PO.** Catatan PO 001 tetap memuat fragmen metadata lama. Nilai historis dibiarkan utuh untuk rekonsiliasi.
+- [x] **TC-TRANSFER-068/069 dan RECV-03 · PASS web staging.** Untuk satu IBT tercatat `tx-3270 OUT -1` di Central dan `tx-3271 IN +1` di BSD. Dua tab Bar mempertahankan Ayat sebagai pengesah. Bar Kasuna tidak melihat kiriman BSD.
+- [x] **TC-COGS-071/072, TC-ASSET-074, TC-MASTER-076, TC-REPORT-079 · PASS pada fixture.** Resep 100 GR, harga Rp15.000 di POS, satu breakage, master bahan dan workbook Cost Control telah diverifikasi.
+- [ ] **TC-WASTE-075 · FAIL.** `waste_logs_source_type_check` menolak pembuatan waste. Saldo fixture tetap 2 pck tanpa log dan tanpa mutasi waste. TC-REPORT-078 masih memerlukan fixture sumber waste yang berhasil disimpan.
+- [ ] **TC-AUTH-042 dan TC-MASTER-077 · FAIL terhadap matriks.** Central melihat nominal PO meski oracle membatasi nominal. Head Bar dapat mengubah saldo fixture langsung setelah konfirmasi sendiri, tanpa approval terpisah.
+- [ ] **WBS-09 · Sign-off terbuka.** Dari 27 kasus terbuka, 7 PASS, 10 PARTIAL, 3 FAIL, dan 7 BLOCKED. GitHub `f5588277` terhubung ke deploy sukses Vercel dengan source QA-PO-01 identik. Fingerprint alias baru terlihat. Pemetaan alias resmi dan hasil katalog migrasi Supabase remote belum tersedia.
+
+Bukti terbaru ada di `BARVENTIS_RETEST_STAGING_QA_PO_01.md` dan `BARVENTIS_MATRIKS_86_TC_LIVE_QA_PO_01.csv`.
+
+
+### Lanjutan QA · 14 Desember 2026 WIB
+
+- [x] **TC-AUTH-042 · PASS staging setelah klarifikasi.** Central boleh melihat nominal PO Central. Detail PO 004 menampilkan harga Rp17, subtotal Rp34, dan total Rp34.
+- [x] **TC-MASTER-077 · PASS staging setelah klarifikasi.** Koreksi manual Head Bar boleh langsung dengan alasan dan jejak audit. Satu `OPNAME_ADJ +2` (`tx-3272`) dan satu `ADJUST_STOCK` atas nama Irpan ditemukan untuk fixture `MAT-5792`. Rule approval justifikasi EOD dan event tetap berlaku.
+- [x] **TC-WASTE-075 · PASS lokal.** Migrasi `20261214000000_align_waste_log_source_types.sql` mengatasi `23514`. Fixture PostgreSQL mencatat saldo 2 → 1 pck, satu log, satu posting, retry duplikat, dan penolakan lintas cabang serta stok kurang.
+- [x] **TC-WASTE-075 · PASS web staging.** Irpan menyimpan sekali. Catatan Limbah `WST-3274` dan Stock Ledger `tx-3274` menunjukkan satu `WASTE -1`. Resto 2 → 1 pck, Central tetap 0 pck.
+- [x] **TC-WASTE-075 · PASS rekonsiliasi Supabase staging.** SQL pascaretest mengonfirmasi Resto 1 pck, Central 0 pck, satu transaksi `WASTE`, delta −1, dan satu baris `waste_logs` pada `MAT-5792`.
+- [x] **TC-REPORT-078 · PASS staging untuk ulang satu log.** Dua klik **Tarik dari Log Harian** di Berita Acara BSD Desember tetap satu baris × 1 pck dan tidak membuat mutasi stok tambahan.
+- [x] **WBS-07 / TC-REPORT-078 · PASS lokal untuk dua kejadian waste satu material.** Penggabungan memakai ID log stabil. Dua transaksi fixture PostgreSQL `355` dan `356` tampil sebagai dua baris × 1 pck setelah kedua tarikan dan reload di Chromium desktop/mobile. Sinkronisasi tidak mengirim operasi tulis.
+- [ ] **WBS-07 / TC-REPORT-078 · Retest dua log di staging.** Deploy frontend `336f097`, rekam dua log untuk satu material QA, lalu verifikasi dua tarikan dan ledger. Retest staging satu log tetap tercatat sebagai PASS.
+
+Bukti live satu log ada di `BARVENTIS_RETEST_STAGING_WASTE_075_REPORT_078.md`. Bukti kandidat dua log ada di `BARVENTIS_RETEST_BERITA_ACARA_ID.md`. Langkah verifikasi ada di `BARVENTIS_RETEST_DAN_RUNBOOK_WASTE_075.md`.
+
 ## WBS-05 · Produksi, costing, opname, master, aset, dan waste
 
 **PIC** QA Operasional + Fullstack · **Branch induk usulan** `fix/barventis-operations-regression`. Pisahkan PR per jalur yang gagal. **TC** COGS-045–048, OPNAME-049, PREP-050–055, PREP-070, COGS-071–072, OPNAME-073, ASSET-074, WASTE-075, MASTER-076–077.

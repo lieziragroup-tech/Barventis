@@ -1,0 +1,30 @@
+[
+  {
+    "width": 1440,
+    "sourceTransactions": [
+      356,
+      355
+    ],
+    "counts": [
+      2,
+      2
+    ],
+    "countAfterReload": 2,
+    "excludedDifferentBranchAndMonth": true,
+    "syncWrites": 0
+  },
+  {
+    "width": 390,
+    "sourceTransactions": [
+      356,
+      355
+    ],
+    "counts": [
+      2,
+      2
+    ],
+    "countAfterReload": 2,
+    "excludedDifferentBranchAndMonth": true,
+    "syncWrites": 0
+  }
+]

@@ -11,6 +11,7 @@ import { api } from '../../services/api';
 import { supabase } from '../../lib/supabase';
 import { formatIDR } from '../../services/costUtils';
 import { beritaAcaraService } from '../../services/modules/stakeholderV4Service';
+import { mergeWasteRowsById } from '../../services/modules/beritaAcaraWasteRows';
 import { resolveDashboardRole, isOwnerReadOnlyMode } from '../../services/modules/roleBoundaryUtils';
 import OwnerBeritaAcaraView from '../../components/shared/OwnerBeritaAcaraView';
 import PdfBrandingSettingsCard from '../../components/shared/PdfBrandingSettingsCard';
@@ -70,6 +71,7 @@ export default function BeritaAcaraMonthly() {
   const fetchLiveDatabaseRecap = useCallback(async (targetPeriod) => {
     const syncedWaste = [];
     const syncedBreakage = [];
+    const wasteLogMaterialIds = new Set();
     const [yStr, mStr] = String(targetPeriod || '').split('-');
     const yearNum = Number(yStr) || new Date().getFullYear();
     const monthNum = Number(mStr) || (new Date().getMonth() + 1);
@@ -79,14 +81,15 @@ export default function BeritaAcaraMonthly() {
 
     // 1. Sumber: waste_logs (catatan limbah & gelas pecah harian)
     try {
-      const allLogs = await api.getWasteLogs();
+      const allLogs = await api.getWasteLogs({ period: targetPeriod, branchId: activeBranchId });
       const monthLogs = (allLogs || []).filter((l) => {
         const d = String(l.date || l.created_at || '').slice(0, 10);
         return d.startsWith(targetPeriod);
       });
 
       monthLogs.forEach((log, idx) => {
-        const mat = (stock || []).find((s) => Number(s.id) === Number(log.material_id || log.item_id));
+        const materialId = log.material_id ?? log.item_id;
+        const mat = (stock || []).find((s) => Number(s.id) === Number(materialId));
         const unitPrice = Number(log.unit_price_snapshot) || Number(mat?.new_price) || Number(mat?.price) || 0;
         const qtyNum = Number(log.quantity) || 1;
         const totalHarga = Number(log.total_price_snapshot) || Math.round(qtyNum * unitPrice);
@@ -103,10 +106,11 @@ export default function BeritaAcaraMonthly() {
             harga: unitPrice,
             total_harga: totalHarga
           });
-        } else {
+        } else if (log.id) {
+          if (materialId != null) wasteLogMaterialIds.add(String(materialId));
           syncedWaste.push({
-            id: `wl-w-${log.id || idx}`,
-            nama_barang: log.material_name || mat?.name || 'Bahan Waste',
+            id: `wl-w-${log.id}`,
+            nama_barang: log.material_name || mat?.name || log.item_name || 'Bahan Waste',
             kemasan: log.pack_size_label || mat?.full_pack || mat?.unit || '-',
             jumlah: `${qtyNum} ${mat?.unit || 'pck'}`,
             masa_expired: log.expiry_or_status_label || log.reason || 'Waste / Expired',
@@ -136,8 +140,9 @@ export default function BeritaAcaraMonthly() {
         const { data: diRows } = await diQ;
         const groupedWaste = new Map();
         (diRows || []).forEach((r) => {
+          const key = String(r.material_id);
+          if (r.material_id == null || wasteLogMaterialIds.has(key)) return;
           const name = r.materials?.name || 'Bahan Bar';
-          const key = name.toLowerCase();
           const qty = Number(r.waste_qty) || 0;
           const price = Number(r.unit_cost_snapshot || r.materials?.new_price || r.materials?.price || 0);
           const cur = groupedWaste.get(key) || {
@@ -155,8 +160,7 @@ export default function BeritaAcaraMonthly() {
         });
 
         groupedWaste.forEach((g) => {
-          const alreadyExists = syncedWaste.some((w) => w.nama_barang.toLowerCase() === g.nama_barang.toLowerCase());
-          if (!alreadyExists && g.qtyTotal > 0) {
+          if (g.qtyTotal > 0) {
             syncedWaste.push({
               id: g.id,
               nama_barang: g.nama_barang,
@@ -245,7 +249,7 @@ export default function BeritaAcaraMonthly() {
       }
 
       // Gunakan data tersimpan jika sudah ada; jika kosong, otomatis isi langsung dari rekap database bulan ini
-      const finalWaste = savedWaste.length > 0 ? savedWaste : liveRecap.syncedWaste;
+      const finalWaste = savedWaste.length > 0 ? savedWaste : mergeWasteRowsById([], liveRecap.syncedWaste);
       const finalBreakage = savedBreakage.length > 0 ? savedBreakage : liveRecap.syncedBreakage;
 
       setWasteItems(finalWaste);
@@ -278,11 +282,7 @@ export default function BeritaAcaraMonthly() {
         }
       } else {
         // Gabungkan item baru yang belum ada di daftar tanpa menghapus edit manual Head Bar
-        setWasteItems((prev) => {
-          const existingNames = new Set(prev.map((w) => String(w.nama_barang || '').toLowerCase()));
-          const additions = syncedWaste.filter((w) => !existingNames.has(String(w.nama_barang || '').toLowerCase()));
-          return prev.length === 0 ? syncedWaste : [...prev, ...additions];
-        });
+        setWasteItems((prev) => mergeWasteRowsById(prev, syncedWaste));
         setBreakageItems((prev) => {
           const existingKeys = new Set(prev.map((b) => `${String(b.nama_barang || '').toLowerCase()}|${b.tanggal}|${String(b.nama_karyawan || '').toLowerCase()}`));
           const additions = syncedBreakage.filter((b) => !existingKeys.has(`${String(b.nama_barang || '').toLowerCase()}|${b.tanggal}|${String(b.nama_karyawan || '').toLowerCase()}`));

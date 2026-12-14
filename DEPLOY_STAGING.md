@@ -1,11 +1,26 @@
-# Barventis · Deploy kandidat QA-PO-01 ke staging
+# Barventis · Retest sinkronisasi waste Berita Acara per ID
 
-Paket source dari commit `39149985b0c2edd14dd3bdc364ced968fb1d04d6`. Perbaikan QA-PO-01 sudah termasuk dalam source. Paket disiapkan untuk staging dan masih menunggu verifikasi deployment serta sign-off produksi.
+**14 Desember 2026 WIB** · Kandidat source `336f097faad20efd8e26f11697caa3d81adaea29`.
 
-1. Ekstrak ZIP dan pakai folder `Barventis/` sebagai root project Vercel staging. File `package.json`, `package-lock.json` dan `vercel.json` berada di root itu.
-2. Gunakan runtime Node yang kompatibel dengan lockfile. Pengujian lokal memakai Node 24. Jalankan `npm ci`, lalu `npm run build`. Pada Vercel gunakan `dist` sebagai Output Directory.
-3. Isi `VITE_SUPABASE_URL` dan `VITE_SUPABASE_ANON_KEY` dari proyek Supabase staging melalui pengaturan environment sebelum build. `.env.example` hanya berisi contoh konfigurasi.
-4. QA-PO-01 tidak menambah migrasi. Pastikan objek PO v17 `20261213000001` telah terpasang memakai `docs/VERIFIKASI_SUPABASE_STAGING.sql` yang bersifat read-only. Riwayat migrasi disertakan untuk reproduksi dan audit. Hindari menjalankan ulang seed dan skrip historis pada database staging yang sudah terisi.
-5. Catat Deployment ID dan commit Vercel sesudah deploy. Buka fixture Central **On Checked**, isi jumlah, harga, kesesuaian, waste, catatan dan bukti, lalu simpan dan reload dua kali. Bandingkan dengan hasil pada `docs/BARVENTIS_LAPORAN_QA_PO_01.md` dan perbarui WBS-09 setelah retest live.
+## Perubahan
 
-Bukti kandidat lokal mencakup build, 350/350 Vitest, dan dua siklus simpan/reload Chromium di desktop dan mobile. Matriks 86 TC dalam folder `docs` mencatat 59 PASS, 14 PARTIAL, dan 13 BLOCKED pada lapisan uji yang tertera.
+Tarik ulang Berita Acara menambahkan baris waste berdasarkan ID stabil `wl-w-WST-<transaction.id>`. Dua kejadian untuk material yang sama tetap punya dua ID. Baris tersimpan atau diedit tetap dipertahankan ketika ID yang sama dikirim lagi. Format ID rilis sebelumnya dipakai kembali agar dokumen historis cocok. Query mengambil log sesuai tenant, cabang, dan periode. Fallback dari Daily Inventory tetap agregat per material dan memakai ID material untuk menghindari hitung ganda dengan ledger.
+
+## Requirement vs Actual
+
+| Pemeriksaan | Actual kandidat lokal | Status |
+| --- | --- | --- |
+| Dua kejadian waste dengan material sama | Fixture PostgreSQL menjalankan dua pencatatan sah dengan alasan berbeda. Transaksi `355` dan `356` masing-masing `WASTE -1`, total dua baris `waste_logs`, saldo Resto **2 → 1 → 0 pck**. | PASS PostgreSQL lokal |
+| Tarik ulang dua kali setelah log kedua tersedia | Browser Chromium pada 1440 px dan 390 px memulai dengan satu baris. Tarikan pertama dan kedua masing-masing menampilkan **2 baris × 1 pck**. Reload tetap dua baris, meskipun fixture transport mengulang salah satu ID dalam respons. | PASS browser lokal |
+| Isolasi dan efek samping | Query browser membawa tenant, cabang BSD, serta tanggal 1–31 Desember 2026. Kontrol beda cabang dan bulan tidak tampil. Browser tidak mengirim permintaan tulis selama sinkronisasi. | PASS browser lokal dengan fixture transport |
+| Baris historis dan edit | Unit test membuktikan isi baris dengan ID lama, perubahan manual, dan baris warisan tanpa ID dipertahankan. | PASS unit |
+| Verifikasi build | Build produksi lokal berhasil. Vitest **352/352**, termasuk dua tes regresi baru. ESLint tidak menambah pelanggaran pada file yang diubah. File Berita Acara masih punya satu error memoization dan satu warning import yang juga ada pada baseline. | Build dan Vitest PASS |
+
+Retest dua log di staging menunggu kandidat frontend ini dipasang. Bukti staging sebelumnya tetap berlaku untuk pengulangan satu log saja.
+
+## Retest pada staging
+
+1. Deploy paket kandidat ke Vercel staging dengan konfigurasi Supabase staging yang sudah digunakan. Perbaikan ini tidak memerlukan migrasi baru. Jika proyek staging baru, pastikan migrasi waste `20261214000000` dari retest sebelumnya sudah terpasang.
+2. Di BSD, gunakan material QA baru dengan stok Resto 2 pck. Simpan waste A sebanyak 1 pck dengan foto sintetis. Buka Berita Acara pada bulan tanggal insiden dan tarik data sampai baris A terlihat.
+3. Dari tab Daily Inventory, simpan waste B sebanyak 1 pck untuk material yang sama dengan alasan berbeda. Catat dua ID transaksi. Kembali ke tab Berita Acara dan klik **Tarik dari Log Harian** dua kali. Setelah setiap klik, pastikan ada dua baris dengan penanda A dan B, masing-masing qty 1 pck.
+4. Cocokkan ledger setelah kedua tarikan. Harus ada dua mutasi `WASTE -1` dan saldo Resto 0 pck. Berita Acara tidak perlu disimpan untuk retest tarik ulang.
