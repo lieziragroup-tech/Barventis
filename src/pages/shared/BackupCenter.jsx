@@ -261,7 +261,7 @@ export default function BackupCenter() {
           <div>
             <h3 style={{ fontSize: '1.2rem', fontWeight: '700', marginBottom: '8px' }}>Buat Backup Baru</h3>
             <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', lineHeight: '1.5', marginBottom: '20px' }}>
-              Ekspor data operasional, termasuk material, resep COGS, dan transaksi.
+              Ekspor data operasional seluruh cabang tenant, termasuk material, resep COGS, dan transaksi.
             </p>
             <div style={{
               background: 'var(--bg-tertiary)',

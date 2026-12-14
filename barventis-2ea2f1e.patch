@@ -1,0 +1,128 @@
+diff --git a/src/pages/shared/BackupCenter.jsx b/src/pages/shared/BackupCenter.jsx
+index b637b73..5d40690 100644
+--- a/src/pages/shared/BackupCenter.jsx
++++ b/src/pages/shared/BackupCenter.jsx
+@@ -261,7 +261,7 @@ export default function BackupCenter() {
+           <div>
+             <h3 style={{ fontSize: '1.2rem', fontWeight: '700', marginBottom: '8px' }}>Buat Backup Baru</h3>
+             <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', lineHeight: '1.5', marginBottom: '20px' }}>
+-              Ekspor data operasional, termasuk material, resep COGS, dan transaksi.
++              Ekspor data operasional seluruh cabang tenant, termasuk material, resep COGS, dan transaksi.
+             </p>
+             <div style={{
+               background: 'var(--bg-tertiary)',
+diff --git a/src/services/__tests__/multiBranch.test.js b/src/services/__tests__/multiBranch.test.js
+index d4bf3db..de7f67f 100644
+--- a/src/services/__tests__/multiBranch.test.js
++++ b/src/services/__tests__/multiBranch.test.js
+@@ -1,6 +1,7 @@
+ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+ 
+ const mockBuilderOps = [];
++const mockRowsByTable = new Map();
+ 
+ vi.mock('@supabase/supabase-js', () => {
+   const createBuilder = (table) => {
+@@ -8,6 +9,7 @@ vi.mock('@supabase/supabase-js', () => {
+       _table: table,
+       _op: null,
+       _eqs: [],
++      _cursor: null,
+       _payload: null,
+       select: vi.fn(() => {
+         if (!chain._op) chain._op = 'select';
+@@ -38,7 +40,10 @@ vi.mock('@supabase/supabase-js', () => {
+       }),
+       neq: vi.fn(() => chain),
+       in: vi.fn(() => chain),
+-      gt: vi.fn(() => chain),
++      gt: vi.fn((column, value) => {
++        if (column === 'id') chain._cursor = value;
++        return chain;
++      }),
+       gte: vi.fn(() => chain),
+       lt: vi.fn(() => chain),
+       lte: vi.fn(() => chain),
+@@ -58,7 +63,12 @@ vi.mock('@supabase/supabase-js', () => {
+         error: null
+       })),
+       maybeSingle: vi.fn(async () => ({ data: null, error: null })),
+-      then: (resolve) => resolve({ data: [], error: null, count: 0 })
++      then: (resolve) => {
++        const rows = (mockRowsByTable.get(table) || []).filter((row) =>
++          chain._eqs.every(([key, expected]) => row[key] === expected)
++          && (chain._cursor === null || row.id > chain._cursor));
++        return resolve({ data: rows, error: null, count: rows.length });
++      }
+     };
+     mockBuilderOps.push({ table, chain });
+     return chain;
+@@ -241,6 +251,37 @@ describe('Strict Branch Isolation on Materials, Recipes, and Stock API Services'
+     })).rejects.toThrow(/branch_id aktif/i);
+   });
+ 
++  it('mencadangkan semua cabang tenant Owner meski cabang BSD sedang aktif', async () => {
++    api.setSessionData('tenant-1', 'owner-1', 0.05, null, null, false, 'branch-bsd-uuid', 'Owner');
++    const bsd = { id: 1, tenant_id: 'tenant-1', branch_id: 'branch-bsd-uuid' };
++    const central = { id: 2, tenant_id: 'tenant-1', branch_id: 'branch-central-uuid' };
++    const unrelated = { id: 3, tenant_id: 'tenant-2', branch_id: 'branch-other-uuid' };
++    mockRowsByTable.set('materials', [bsd, central, unrelated]);
++    mockRowsByTable.set('material_location_costs', [{ ...central, id: 10, material_id: central.id }]);
++    const upload = vi.fn(async (path) => ({ data: { path }, error: null }));
++    supabase.storage.from.mockReturnValueOnce({ upload });
++
++    try {
++      const result = await api.createBackup();
++      const archive = JSON.parse(result.dataJson);
++      expect(archive.materials).toEqual([bsd, central]);
++      expect(archive.material_location_costs).toEqual([{ ...central, id: 10, material_id: central.id }]);
++      const materialsReads = mockBuilderOps.filter(({ table }) => table === 'materials');
++      expect(materialsReads).toHaveLength(2);
++      for (const { chain } of materialsReads) expect(chain._eqs).toEqual([['tenant_id', 'tenant-1']]);
++      expect(upload).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^tenant-1\//), expect.any(Blob));
++      expect(globalThis.window.__activeBranchId).toBe('branch-bsd-uuid');
++    } finally {
++      mockRowsByTable.clear();
++    }
++  });
++
++  it('menolak pembuatan arsip tenant oleh Head Bar sebelum pembacaan lintas cabang', async () => {
++    api.setSessionData('tenant-1', 'head-1', 0.05, null, null, false, 'branch-bsd-uuid', 'Head Bar');
++    await expect(api.createBackup()).rejects.toThrow(/hanya owner/i);
++    expect(mockBuilderOps).toHaveLength(0);
++  });
++
+   it('menolak override lintas cabang bagi pengguna non-admin', async () => {
+     api.setSessionData('tenant-1', 'user-1', 0.05, null, null, false, 'branch-bsd-uuid', 'Staff');
+ 
+diff --git a/src/services/api.js b/src/services/api.js
+index 3b6524f..889df87 100644
+--- a/src/services/api.js
++++ b/src/services/api.js
+@@ -1,6 +1,7 @@
+ // UMATIS Serverless API Service Client for Supabase Backend Integration
+ import { supabase, isAdminRole } from '../lib/supabase';
+ import { materialsRepo } from '../data/materialsRepo';
++import { resolveInternalRole } from './modules/internalRoles';
+ import { parsePackSize, calculateIngredientCost, getUnitPrice, getPackUnitInfo, computeRecipeCosts, convertQtyToStockUnit, DEFAULT_ROUNDING_DIRECTION, DEFAULT_ROUNDING_INCREMENT, DEFAULT_PRICE_ADJUSTMENT } from './costUtils';
+ // NOTE: DEFAULT_FIX_COST_PCT intentionally NOT imported here — per PRD §4.2
+ // Opsi B, a new recipe's fix_cost_pct falls back to the tenant's existing
+@@ -4919,6 +4920,9 @@ export const api = {
+ 
+   createBackup: async () => {
+     const tenantId = await requireTenantId();
++    if (resolveInternalRole({ role: getEffectiveUserRole() }) !== 'Admin / Owner') {
++      throw new Error('Hanya Owner yang dapat membuat arsip tenant.');
++    }
+     const tables = [
+       'materials', 'recipes', 'recipe_ingredients', 'unit_conversions',
+       'material_location_costs', 'purchase_entries', 'transactions', 'invoices', 'invoice_items',
+@@ -4929,7 +4933,7 @@ export const api = {
+       const rows = [];
+       let cursor = null;
+       for (;;) {
+-        let query = supabase.from(table).select('*').eq('tenant_id', tenantId).order('id').limit(500);
++        let query = supabase.unscopedFrom(table).select('*').eq('tenant_id', tenantId).order('id').limit(500);
+         if (cursor !== null) query = query.gt('id', cursor);
+         const { data, error } = await query;
+         if (error || !Array.isArray(data)) {

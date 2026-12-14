@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const mockBuilderOps = [];
+const mockRowsByTable = new Map();
 
 vi.mock('@supabase/supabase-js', () => {
   const createBuilder = (table) => {
@@ -8,6 +9,7 @@ vi.mock('@supabase/supabase-js', () => {
       _table: table,
       _op: null,
       _eqs: [],
+      _cursor: null,
       _payload: null,
       select: vi.fn(() => {
         if (!chain._op) chain._op = 'select';
@@ -38,7 +40,10 @@ vi.mock('@supabase/supabase-js', () => {
       }),
       neq: vi.fn(() => chain),
       in: vi.fn(() => chain),
-      gt: vi.fn(() => chain),
+      gt: vi.fn((column, value) => {
+        if (column === 'id') chain._cursor = value;
+        return chain;
+      }),
       gte: vi.fn(() => chain),
       lt: vi.fn(() => chain),
       lte: vi.fn(() => chain),
@@ -58,7 +63,12 @@ vi.mock('@supabase/supabase-js', () => {
         error: null
       })),
       maybeSingle: vi.fn(async () => ({ data: null, error: null })),
-      then: (resolve) => resolve({ data: [], error: null, count: 0 })
+      then: (resolve) => {
+        const rows = (mockRowsByTable.get(table) || []).filter((row) =>
+          chain._eqs.every(([key, expected]) => row[key] === expected)
+          && (chain._cursor === null || row.id > chain._cursor));
+        return resolve({ data: rows, error: null, count: rows.length });
+      }
     };
     mockBuilderOps.push({ table, chain });
     return chain;
@@ -239,6 +249,37 @@ describe('Strict Branch Isolation on Materials, Recipes, and Stock API Services'
       variance_pct: -20,
       reason: 'Selisih'
     })).rejects.toThrow(/branch_id aktif/i);
+  });
+
+  it('mencadangkan semua cabang tenant Owner meski cabang BSD sedang aktif', async () => {
+    api.setSessionData('tenant-1', 'owner-1', 0.05, null, null, false, 'branch-bsd-uuid', 'Owner');
+    const bsd = { id: 1, tenant_id: 'tenant-1', branch_id: 'branch-bsd-uuid' };
+    const central = { id: 2, tenant_id: 'tenant-1', branch_id: 'branch-central-uuid' };
+    const unrelated = { id: 3, tenant_id: 'tenant-2', branch_id: 'branch-other-uuid' };
+    mockRowsByTable.set('materials', [bsd, central, unrelated]);
+    mockRowsByTable.set('material_location_costs', [{ ...central, id: 10, material_id: central.id }]);
+    const upload = vi.fn(async (path) => ({ data: { path }, error: null }));
+    supabase.storage.from.mockReturnValueOnce({ upload });
+
+    try {
+      const result = await api.createBackup();
+      const archive = JSON.parse(result.dataJson);
+      expect(archive.materials).toEqual([bsd, central]);
+      expect(archive.material_location_costs).toEqual([{ ...central, id: 10, material_id: central.id }]);
+      const materialsReads = mockBuilderOps.filter(({ table }) => table === 'materials');
+      expect(materialsReads).toHaveLength(2);
+      for (const { chain } of materialsReads) expect(chain._eqs).toEqual([['tenant_id', 'tenant-1']]);
+      expect(upload).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^tenant-1\//), expect.any(Blob));
+      expect(globalThis.window.__activeBranchId).toBe('branch-bsd-uuid');
+    } finally {
+      mockRowsByTable.clear();
+    }
+  });
+
+  it('menolak pembuatan arsip tenant oleh Head Bar sebelum pembacaan lintas cabang', async () => {
+    api.setSessionData('tenant-1', 'head-1', 0.05, null, null, false, 'branch-bsd-uuid', 'Head Bar');
+    await expect(api.createBackup()).rejects.toThrow(/hanya owner/i);
+    expect(mockBuilderOps).toHaveLength(0);
   });
 
   it('menolak override lintas cabang bagi pengguna non-admin', async () => {

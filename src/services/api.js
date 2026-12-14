@@ -1,6 +1,7 @@
 // UMATIS Serverless API Service Client for Supabase Backend Integration
 import { supabase, isAdminRole } from '../lib/supabase';
 import { materialsRepo } from '../data/materialsRepo';
+import { resolveInternalRole } from './modules/internalRoles';
 import { parsePackSize, calculateIngredientCost, getUnitPrice, getPackUnitInfo, computeRecipeCosts, convertQtyToStockUnit, DEFAULT_ROUNDING_DIRECTION, DEFAULT_ROUNDING_INCREMENT, DEFAULT_PRICE_ADJUSTMENT } from './costUtils';
 // NOTE: DEFAULT_FIX_COST_PCT intentionally NOT imported here — per PRD §4.2
 // Opsi B, a new recipe's fix_cost_pct falls back to the tenant's existing
@@ -4919,6 +4920,9 @@ export const api = {
 
   createBackup: async () => {
     const tenantId = await requireTenantId();
+    if (resolveInternalRole({ role: getEffectiveUserRole() }) !== 'Admin / Owner') {
+      throw new Error('Hanya Owner yang dapat membuat arsip tenant.');
+    }
     const tables = [
       'materials', 'recipes', 'recipe_ingredients', 'unit_conversions',
       'material_location_costs', 'purchase_entries', 'transactions', 'invoices', 'invoice_items',
@@ -4929,7 +4933,7 @@ export const api = {
       const rows = [];
       let cursor = null;
       for (;;) {
-        let query = supabase.from(table).select('*').eq('tenant_id', tenantId).order('id').limit(500);
+        let query = supabase.unscopedFrom(table).select('*').eq('tenant_id', tenantId).order('id').limit(500);
         if (cursor !== null) query = query.gt('id', cursor);
         const { data, error } = await query;
         if (error || !Array.isArray(data)) {
