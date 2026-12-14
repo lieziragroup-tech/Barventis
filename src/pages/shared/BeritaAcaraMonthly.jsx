@@ -1,5 +1,5 @@
 import { resolveInternalRole } from '../../services/modules/internalRoles';
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   FileText, Printer, Eye, EyeOff, Plus, Trash2, Save, RefreshCw,
   CheckCircle2, AlertTriangle, Camera, Users, Calendar
@@ -66,6 +66,8 @@ export default function BeritaAcaraMonthly() {
   const [sixMonthBreakageHistory, setSixMonthBreakageHistory] = useState([]);
 
   const isHeadBar = resolveInternalRole(activeUser) === 'Head Bar';
+  const activeTenantId = activeUser?.tenant_id;
+  const activeUserName = activeUser?.name;
 
   // Helper: tarik otomatis seluruh data Waste & Gelas Pecah bulan terpilih dari database
   const fetchLiveDatabaseRecap = useCallback(async (targetPeriod) => {
@@ -126,12 +128,11 @@ export default function BeritaAcaraMonthly() {
 
     // 2. Sumber: daily_inventory_items dengan waste_qty > 0 di bulan terpilih
     try {
-      const tenantId = activeUser?.tenant_id;
-      if (tenantId) {
+      if (activeTenantId) {
         let diQ = supabase
           .from('daily_inventory_items')
           .select('id, material_id, waste_qty, unit_cost_snapshot, notes, daily_inventories!inner(date, branch_id), materials(name, unit, full_pack, price, new_price)')
-          .eq('tenant_id', tenantId)
+          .eq('tenant_id', activeTenantId)
           .gt('waste_qty', 0)
           .gte('daily_inventories.date', startDate)
           .lte('daily_inventories.date', endDate);
@@ -180,12 +181,11 @@ export default function BeritaAcaraMonthly() {
 
     // 3. Sumber: asset_opname_items (SO Gelas & Alat Bar dengan adjustment_minus > 0)
     try {
-      const tenantId = activeUser?.tenant_id;
-      if (tenantId) {
+      if (activeTenantId) {
         let aoQ = supabase
           .from('asset_opname_items')
           .select('id, asset_id, adjustment_minus, keterangan, asset_items(name, unit)')
-          .eq('tenant_id', tenantId)
+          .eq('tenant_id', activeTenantId)
           .eq('period_year', yearNum)
           .eq('period_month', monthNum)
           .gt('adjustment_minus', 0);
@@ -199,7 +199,7 @@ export default function BeritaAcaraMonthly() {
             const qty = Number(r.adjustment_minus) || 1;
             syncedBreakage.push({
               id: `ao-b-${r.id}`,
-              nama_karyawan: activeUser?.name || 'Tim Bar',
+              nama_karyawan: activeUserName || 'Tim Bar',
               nama_barang: itemName,
               tanggal: endDate,
               jumlah: qty,
@@ -214,7 +214,7 @@ export default function BeritaAcaraMonthly() {
     }
 
     return { syncedWaste, syncedBreakage };
-  }, [activeBranchId, activeUser?.tenant_id, activeUser?.name, stock]);
+  }, [activeBranchId, activeTenantId, activeUserName, stock]);
 
   // Auto-load BA tersimpan + otomatis isi rekap dari database jika belum disimpan / masih kosong
   const loadSavedBaDocument = useCallback(async (targetPeriod) => {

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import { useState } from 'react';
 import {
   ArrowDownLeft, ArrowUpRight, Truck, Package, AlertTriangle,
   ArrowRightLeft, ShoppingCart, Search, Calendar, ClipboardCheck,
@@ -28,16 +28,13 @@ export function CentralDashboardView({
 }) {
   const [poSearch, setPoSearch] = useState('');
 
-  const filteredCentralPos = useMemo(() => {
-    const q = poSearch.trim().toLowerCase();
-    const list = centralMetrics?.centralPos || [];
-    if (!q) return list;
-    return list.filter((inv) =>
-      String(inv.invoice_no || '').toLowerCase().includes(q) ||
-      String(inv.supplier || '').toLowerCase().includes(q) ||
-      String(inv.workflow_status || inv.status || '').toLowerCase().includes(q)
-    );
-  }, [centralMetrics?.centralPos, poSearch]);
+  const query = poSearch.trim().toLowerCase();
+  const centralPos = centralMetrics?.centralPos || [];
+  const filteredCentralPos = query ? centralPos.filter((invoice) =>
+    String(invoice.invoice_no || '').toLowerCase().includes(query) ||
+    String(invoice.supplier || '').toLowerCase().includes(query) ||
+    String(invoice.workflow_status || invoice.status || '').toLowerCase().includes(query)
+  ) : centralPos;
 
   const pendingPoCount = centralMetrics?.pendingCentralPos?.length || 0;
   const lowStockCount = centralLowStockItems?.length || 0;

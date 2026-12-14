@@ -397,7 +397,7 @@ export default function CostControl() {
                 <FileText size={14} style={{ color: 'var(--danger)' }} /> PDF Lengkap (COGS + Opname)
               </button>
               <button className="btn btn-secondary" style={{ textAlign: 'left', justifyContent: 'flex-start', border: 'none', background: 'transparent' }} onClick={() => handleExportExcel('ALL')}>
-                <FileSpreadsheet size={14} style={{ color: '#2ecc71' }} /> Excel Lengkap (2 Sheet)
+                <FileSpreadsheet size={14} style={{ color: '#2ecc71' }} /> Excel Lengkap
               </button>
               
               <div style={{ height: '1px', background: 'var(--border)', margin: '4px 0' }}></div>

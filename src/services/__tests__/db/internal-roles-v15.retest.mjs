@@ -452,6 +452,104 @@ try {
     assert.equal((await one('SELECT count(*)::int AS n FROM purchase_entries WHERE invoice_id=$1',[poId])).n,1);
     assert.equal((await one('SELECT count(*)::int AS n FROM purchase_entries WHERE invoice_id=$1',[rejected])).n,0);
   });
+  await migration('20261214000001_guard_admin_actions.sql');
+  await run('TC-ADMIN-084-ATOMIC-BRANCH-DELETION', async () => {
+    const branchToDelete = id(220);
+    const actorToReassign = id(221);
+    await db.query(`INSERT INTO branches(id, tenant_id, name) VALUES ($1,$2,'Cabang disposable QA')`, [branchToDelete, tenant]);
+    await db.query(`INSERT INTO users(id, tenant_id, branch_id, role, name) VALUES ($1,$2,$3,'Bar','Staf disposable QA')`, [actorToReassign, tenant, branchToDelete]);
+    await db.query(`INSERT INTO materials(id, tenant_id, branch_id, name, unit) VALUES (919101,$1,$2,'Bahan disposable QA','pck')`, [tenant, branchToDelete]);
+    const remove = (tenantId) => one('SELECT delete_branch_cascade_v16($1,$2) AS result', [tenantId, branchToDelete]);
+    const before = () => one(`SELECT
+      (SELECT branch_id FROM users WHERE id=$1) AS staff_branch,
+      (SELECT count(*)::int FROM materials WHERE id IN (910001,910003,919101)) AS material_count,
+      (SELECT count(*)::int FROM branches WHERE id=$2) AS branch_count,
+      (SELECT count(*)::int FROM audit_logs WHERE action='DELETE_BRANCH' AND target_id=$2::text) AS audits`, [actorToReassign, branchToDelete]);
+    const opening = await before();
+    const anonymous = await one("SELECT has_function_privilege('anon','public.delete_branch_cascade_v16(uuid,uuid)','EXECUTE') AS allowed");
+    assert.equal(anonymous.allowed, false);
+    await auth(bar);
+    await assert.rejects(remove(tenant), { code: '42501' });
+    await auth(owner);
+    await assert.rejects(remove(id(222)), { code: '42501' });
+    await admin();
+    assert.deepEqual(await before(), opening);
+
+    await db.exec(`CREATE FUNCTION reject_fixture_branch_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+      IF OLD.name = 'Cabang disposable QA' THEN RAISE EXCEPTION 'QA rollback branch'; END IF;
+      RETURN OLD;
+    END; $$;
+    CREATE TRIGGER reject_fixture_branch_delete BEFORE DELETE ON branches FOR EACH ROW EXECUTE FUNCTION reject_fixture_branch_delete();`);
+    await auth(owner);
+    await assert.rejects(remove(tenant), /QA rollback branch/);
+    await admin();
+    assert.deepEqual(await before(), opening);
+    await db.exec('DROP TRIGGER reject_fixture_branch_delete ON branches; DROP FUNCTION reject_fixture_branch_delete();');
+    await auth(owner);
+    const { result } = await remove(tenant);
+    await admin();
+    const after = await before();
+    assert.equal(result.deleted_branch_id, branchToDelete);
+    assert.equal(after.branch_count, 0);
+    assert.equal(after.material_count, opening.material_count - 1);
+    assert.equal(after.staff_branch, result.reassigned_branch_id);
+    assert.equal(after.audits, 1);
+    return { status: 'PASS', refusedOtherTenant: true, rollbackRestoredSnapshot: true, auditRows: after.audits };
+  });
+  await run('TC-ADMIN-086-APPROVAL-SCOPE-AND-RETRY', async () => {
+    const servicedTenant = id(223);
+    const requestId = id(224);
+    await db.query(`INSERT INTO tenants(id,name) VALUES ($1,'Tenant disposable reset QA')`, [servicedTenant]);
+    await db.query(`INSERT INTO tenant_reset_requests(id,tenant_id,requested_by,reset_pos,status) VALUES ($1,$2,$3,true,'PENDING')`, [requestId, servicedTenant, owner]);
+    await db.query(`INSERT INTO pos_upload_logs(tenant_id,filename) VALUES ($1,'qa-target.xlsx'),($2,'qa-control.xlsx')`, [servicedTenant, tenant]);
+    const review = () => one('SELECT approve_tenant_reset($1,true,NULL) AS result', [requestId]);
+    const state = () => one(`SELECT
+      (SELECT status FROM tenant_reset_requests WHERE id=$1) AS status,
+      (SELECT count(*)::int FROM pos_upload_logs WHERE tenant_id=$2) AS target_rows,
+      (SELECT count(*)::int FROM pos_upload_logs WHERE tenant_id=$3 AND filename='qa-control.xlsx') AS control_rows,
+      (SELECT count(*)::int FROM audit_logs WHERE target_id=$1::text AND action='TENANT_RESET_APPROVED') AS audits`, [requestId, servicedTenant, tenant]);
+    await auth(owner);
+    await assert.rejects(review(), { code: '42501' });
+    await admin();
+    assert.deepEqual(await state(), { status: 'PENDING', target_rows: 1, control_rows: 1, audits: 0 });
+    await auth(superadmin);
+    assert.equal((await review()).result.status, 'COMPLETED');
+    await admin();
+    assert.deepEqual(await state(), { status: 'COMPLETED', target_rows: 0, control_rows: 1, audits: 1 });
+    await db.query(`INSERT INTO pos_upload_logs(tenant_id,filename) VALUES ($1,'qa-after-reset.xlsx')`, [servicedTenant]);
+    await auth(superadmin);
+    assert.equal((await review()).result.status, 'COMPLETED');
+    await admin();
+    assert.deepEqual(await state(), { status: 'COMPLETED', target_rows: 1, control_rows: 1, audits: 1 });
+    return { status: 'PASS', ownerApprovalDenied: true, otherTenantUnchanged: true, retryPreservedNewRows: true, auditRows: 1 };
+  });
+  await migration('20261214000002_private_tenant_backup_bucket.sql');
+  await run('TC-BACKUP-081-ARCHIVE-STORAGE-SCOPE', async () => {
+    const storageKey = `${tenant}/fixture.json`;
+    const otherTenant = id(223);
+    const otherKey = `${otherTenant}/fixture.json`;
+    await db.query(`INSERT INTO storage.objects(id,bucket_id,name) VALUES (gen_random_uuid(),'tenant-backups',$1)`, [otherKey]);
+    await db.query(`INSERT INTO backups(tenant_id,filename,storage_path) VALUES ($1,'other.json',$2)`, [otherTenant, otherKey]);
+    await db.exec('GRANT DELETE ON storage.objects TO authenticated');
+    const insert = (name) => db.query(`INSERT INTO storage.objects(id,bucket_id,name) VALUES (gen_random_uuid(),'tenant-backups',$1)`, [name]);
+    const bucket = await one("SELECT public, allowed_mime_types FROM storage.buckets WHERE id='tenant-backups'");
+    assert.equal(bucket.public, false);
+    assert.deepEqual(bucket.allowed_mime_types, ['application/json']);
+    await auth(bar);
+    await assert.rejects(insert(storageKey), { code: '42501' });
+    await auth(owner);
+    await assert.rejects(insert(otherKey), { code: '42501' });
+    await insert(storageKey);
+    const upload = await one(`INSERT INTO backups(tenant_id,filename,storage_path) VALUES ($1,'fixture.json',$2) RETURNING id`, [tenant, storageKey]);
+    assert.ok(upload.id);
+    assert.equal(await one('SELECT id FROM backups WHERE tenant_id=$1', [otherTenant]), undefined);
+    assert.equal(await one('SELECT name FROM storage.objects WHERE name=$1', [otherKey]), undefined);
+    assert.equal((await one('SELECT name FROM storage.objects WHERE name=$1', [storageKey])).name, storageKey);
+    await auth(bar);
+    assert.equal(await one('SELECT id FROM backups WHERE id=$1', [upload.id]), undefined);
+    assert.equal(await one('SELECT name FROM storage.objects WHERE name=$1', [storageKey]), undefined);
+    return { status: 'PASS', bucketPrivate: true, ownArchiveVisible: true, otherTenantAndBarDenied: true };
+  });
   console.log(JSON.stringify(results,null,2));
   if(Object.values(results).some(x=>x.status==='FAIL'))process.exitCode=1;
 } catch(err) {

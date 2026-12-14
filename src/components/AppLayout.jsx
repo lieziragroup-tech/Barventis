@@ -166,6 +166,7 @@ export default function DashboardLayout() {
   const navigate = useNavigate();
 
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [spotlightMode, setSpotlightMode] = useState('idle');
   const [isHovered, setIsHovered] = useState(false);
   const [isSidebarLocked, setIsSidebarLocked] = useState(() => {
     try {
@@ -179,7 +180,7 @@ export default function DashboardLayout() {
       const next = !prev;
       try {
         localStorage.setItem('bv_sidebar_locked_v1', next ? 'true' : 'false');
-      } catch {}
+      } catch { /* Browser storage can be unavailable. */ }
       return next;
     });
   };
@@ -211,7 +212,6 @@ export default function DashboardLayout() {
     }
   }, [loadingData, stock, activeUser]);
 
-  const [spotlightMode, setSpotlightMode] = useState('idle');
   const [isTabletViewport, setIsTabletViewport] = useState(() => {
     if (typeof window === 'undefined') return false;
     return window.innerWidth >= 768 && window.innerWidth < 1024;
@@ -425,7 +425,7 @@ export default function DashboardLayout() {
     return () => { active = false; };
   }, [activeUser?.tenant_id, activeBranchId, isSuperAdmin, role]);
 
-  const urgentRecap = useMemo(() => buildUrgentRecap({
+  const urgentRecap = buildUrgentRecap({
     poReminders,
     pendingHeadbarPos,
     pendingTransfers,
@@ -433,7 +433,7 @@ export default function DashboardLayout() {
     role,
     isHeadBarUser,
     basePath
-  }), [poReminders, pendingHeadbarPos, pendingTransfers, stock, role, isHeadBarUser, basePath]);
+  });
 
   // Auto-open Modal Rekap Urgent 1x saat login (wajib tunggu Panduan Spotlight selesai agar tidak pernah bertumpuk)
   useEffect(() => {
@@ -721,7 +721,10 @@ export default function DashboardLayout() {
         )}
       </AnimatePresence>
       {/* Mobile Sidebar (Slide-over) */}
-      <motion.div 
+      <motion.nav
+        id="mobile-sidebar"
+        aria-label="Menu Sidebar Mobile"
+        inert={!isSidebarOpen}
         className="fixed inset-y-0 left-0 w-[285px] max-w-[85vw] bg-[var(--bg-secondary)] shadow-2xl z-50 lg:hidden flex flex-col will-change-transform"
         drag="x"
         dragConstraints={{ left: -285, right: 0 }}
@@ -736,7 +739,7 @@ export default function DashboardLayout() {
             <img src={barventisIcon} alt="Barventis" className="w-8 h-8" />
             <span className="font-bold text-lg tracking-wide">BARVENTIS</span>
           </div>
-          <button onClick={() => setIsSidebarOpen(false)} className="text-[var(--text-muted)] hover:text-[var(--text-primary)] p-1">
+          <button type="button" aria-label="Tutup Menu Sidebar" onClick={() => setIsSidebarOpen(false)} className="text-[var(--text-muted)] hover:text-[var(--text-primary)] p-1">
             <X size={20} />
           </button>
         </div>
@@ -814,7 +817,7 @@ export default function DashboardLayout() {
             <span className="text-sm font-semibold">Keluar</span>
           </button>
         </div>
-      </motion.div>
+      </motion.nav>
 
       {/* Main Content Area */}
       <main className="flex-1 flex flex-col h-screen overflow-hidden bg-[var(--bg-primary)]">
@@ -827,6 +830,8 @@ export default function DashboardLayout() {
                 style={{ width: '36px', height: '36px', minHeight: '36px', padding: 0, borderRadius: '10px' }}
                 onClick={() => setIsSidebarOpen(true)}
                 aria-label="Buka Menu Sidebar"
+                aria-expanded={isSidebarOpen}
+                aria-controls="mobile-sidebar"
               >
                 <Menu size={17} />
               </button>
@@ -1583,14 +1588,14 @@ export default function DashboardLayout() {
           if (isMobile) setIsSidebarOpen(false);
           try {
             if (activeUser?.id) localStorage.setItem(`barventis_spotlight_done_${activeUser.id}`, 'true');
-          } catch {}
+          } catch { /* Browser storage can be unavailable. */ }
         }}
         onComplete={() => {
           setSpotlightMode('idle');
           if (isMobile) setIsSidebarOpen(false);
           try {
             if (activeUser?.id) localStorage.setItem(`barventis_spotlight_done_${activeUser.id}`, 'true');
-          } catch {}
+          } catch { /* Browser storage can be unavailable. */ }
         }}
       />
 

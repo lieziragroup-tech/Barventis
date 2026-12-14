@@ -53,8 +53,6 @@ export default function BackupCenter() {
     const confetti = await getConfetti();
     setActionLoading(true);
     try {
-      // api.createBackup() returns the backup record directly (id, filename, size_formatted, created_at, data_json)
-      // The old code accessed `res.backup` which was always undefined — bug BUG-BC-01.
       const res = await api.createBackup();
 
       // Trigger download automatically after creation
@@ -133,11 +131,11 @@ export default function BackupCenter() {
 
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
       const file = e.dataTransfer.files[0];
-      if (file.name.endsWith('.zip')) {
+      if (/\.(json|zip)$/i.test(file.name)) {
         setUploadedFile(file);
         triggerRestoreModal(file);
       } else {
-        toast.showWarning("File harus berformat ZIP cadangan sistem Barventis.");
+        toast.showWarning("File cadangan harus berformat JSON atau ZIP lama.");
       }
     }
   };
@@ -145,11 +143,11 @@ export default function BackupCenter() {
   const handleFileSelect = (e) => {
     if (e.target.files && e.target.files[0]) {
       const file = e.target.files[0];
-      if (file.name.endsWith('.zip')) {
+      if (/\.(json|zip)$/i.test(file.name)) {
         setUploadedFile(file);
         triggerRestoreModal(file);
       } else {
-        toast.showWarning("File harus berformat ZIP cadangan sistem Barventis.");
+        toast.showWarning("File cadangan harus berformat JSON atau ZIP lama.");
       }
     }
   };
@@ -173,18 +171,7 @@ export default function BackupCenter() {
       return;
     }
 
-    // BUG-BC-04 (merged from barventis-vercel-repo): restore from a Supabase
-    // JSON backup is a destructive multi-table operation that needs a
-    // server-side RPC (`restore_tenant_backup_atomic`) to be atomic and safe.
-    // That RPC does not exist yet in this project's database (confirmed
-    // against the current schema — not in sql_migrations/, not in the live
-    // schema dump). Calling api.restoreBackup() here would just throw at
-    // runtime. Surface a clear message instead of a broken/dangerous action.
-    toast.showInfo(
-      "Fitur Restore belum tersedia.\n" +
-      "Pemulihan dari backup JSON memerlukan fungsi RPC server-side agar atomik dan aman.\n" +
-      "Silakan hubungi administrator sistem untuk melakukan restore manual dari file backup yang telah diunduh."
-    );
+    toast.showInfo('Hubungi administrator untuk memulihkan dari backup Supabase. Arsip JSON bisa dipakai sebagai pembanding data operasional.');
     closeRestoreModal();
   };
 
@@ -221,7 +208,7 @@ export default function BackupCenter() {
           </div>
           <div className="kpi-value">{totalBackupsCount}</div>
           <div className="kpi-footer">
-            <span style={{ color: 'var(--text-secondary)' }}>ZIP SQLite per tenant</span>
+            <span style={{ color: 'var(--text-secondary)' }}>Arsip operasional JSON per tenant</span>
           </div>
         </div>
 
@@ -274,7 +261,7 @@ export default function BackupCenter() {
           <div>
             <h3 style={{ fontSize: '1.2rem', fontWeight: '700', marginBottom: '8px' }}>Buat Backup Baru</h3>
             <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', lineHeight: '1.5', marginBottom: '20px' }}>
-              Simpan arsip cadangan seluruh data sistem.
+              Ekspor data operasional, termasuk material, resep COGS, dan transaksi.
             </p>
             <div style={{
               background: 'var(--bg-tertiary)',
@@ -289,7 +276,7 @@ export default function BackupCenter() {
               alignItems: 'center'
             }}>
               <Info size={16} style={{ color: 'var(--accent)', flexShrink: 0 }} />
-              <span>Proses aman saat operasional tetap berjalan.</span>
+              <span>Buat arsip saat aktivitas input berhenti agar hasilnya bisa dibandingkan dengan pembacaan data sumber.</span>
             </div>
           </div>
           <button 
@@ -299,7 +286,7 @@ export default function BackupCenter() {
             style={{ width: '100%', padding: '12px', borderRadius: 'var(--radius-lg)', fontWeight: '700', display: 'flex', gap: '8px', justifyContent: 'center', alignItems: 'center' }}
           >
             <RefreshCw size={16} className={actionLoading ? 'animate-spin' : ''} style={{ animation: actionLoading ? 'spin 1s linear infinite' : 'none' }} />
-            {actionLoading ? 'Memproses...' : 'Buat Backup (ZIP)'}
+            {actionLoading ? 'Memproses...' : 'Buat Backup (JSON)'}
           </button>
         </div>
 
@@ -307,7 +294,7 @@ export default function BackupCenter() {
         <div className="glass-card" style={{ padding: '24px' }}>
           <h3 style={{ fontSize: '1.2rem', fontWeight: '700', marginBottom: '8px' }}>Pulihkan Data</h3>
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', lineHeight: '1.5', marginBottom: '16px' }}>
-            Unggah file backup ZIP untuk memulihkan data.
+            Pemulihan dilakukan oleh administrator dari backup Supabase.
           </p>
 
           <form 
@@ -329,13 +316,13 @@ export default function BackupCenter() {
             <input
               type="file"
               id="input-file-upload"
-              accept=".zip"
+              accept=".json,.zip"
               onChange={handleFileSelect}
               style={{ display: 'none' }}
             />
             <label htmlFor="input-file-upload" style={{ cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
               <UploadCloud size={32} style={{ color: 'var(--accent)', marginBottom: '4px' }} />
-              <span style={{ fontSize: '0.9rem', fontWeight: '600' }}>Tarik & lepas file backup ZIP</span>
+              <span style={{ fontSize: '0.9rem', fontWeight: '600' }}>Pilih arsip untuk informasi pemulihan</span>
               <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>atau klik untuk memilih file</span>
             </label>
           </form>

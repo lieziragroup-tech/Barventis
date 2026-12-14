@@ -13,6 +13,12 @@
 - Last updated: 2026-11-13
 - Updated by: Ayling / Izumi
 
+## Verifikasi rilis · 14 Desember 2026 WIB
+
+- Baseline staging yang dibaca `415e16346c51f062cb9bf775143437795e06fb53`. Kandidat lokal memperbarui gerbang pengujian, API Vercel, Olah Bahan, Cost Control, keamanan aksi admin dan ekspor cadangan.
+- Kandidat menunggu deploy staging. WBS-09 tetap terbuka. Staging belum menyimpan backup baru karena bucket belum tersedia pada saat uji. Data COGS dan material asli perlu cadangan yang direkonsiliasi sebelum uji destruktif.
+- Target produksi terpisah dan latihan pemulihan belum terverifikasi. Lihat `DEPLOY_STAGING_GO_LIVE.md` pada paket staging.
+
 ## Kandidat enam role — 11 Desember 2026
 
 - Tiga regresi dari laporan sebelumnya sudah selesai. Vitest 344/344, build produksi, dan enam pemeriksaan Chromium untuk dialog lulus lokal.

@@ -1777,7 +1777,7 @@ export const api = {
 
   // --- BETA TESTING SHORTCUTS & DUMMY SEEDER (RESTO UMATIS: BSD & KASUNA) ---
   getBetaTestingPresets: () => {
-    if (typeof import.meta !== 'undefined' && import.meta.env?.VITE_ENABLE_TRIAL_SHORTCUT === 'false') return [];
+    if (import.meta.env?.VITE_ENABLE_TRIAL_SHORTCUT !== 'true') return [];
     return [
     {
       key: 'OWNER_UMATIS',
@@ -2299,99 +2299,15 @@ export const api = {
     const tenantId = await requireTenantId();
     if (!branchId) throw new Error('ID cabang tidak valid.');
 
-    // Try server-side atomic RPC first
-    try {
-      const { data: rpcRes, error: rpcErr } = await supabase.rpc('delete_branch_cascade_v16', {
-        p_tenant_id: tenantId,
-        p_branch_id: branchId
-      });
-      if (!rpcErr && rpcRes) {
-        await logAudit('DELETE_BRANCH', `Menghapus cabang ${branchId} beserta seluruh data terkait.`);
-        return rpcRes;
-      }
-    } catch (e) {
-      console.warn('delete_branch_cascade_v16 RPC fallback to client cascade:', e);
+    const { data, error } = await supabase.rpc('delete_branch_cascade_v16', {
+      p_tenant_id: tenantId,
+      p_branch_id: branchId,
+    });
+    if (error) throw new Error('Gagal menghapus cabang: ' + error.message);
+    if (data?.status !== 'deleted' || data.deleted_branch_id !== branchId) {
+      throw new Error('Hasil penghapusan cabang tidak dapat dikonfirmasi.');
     }
-
-    // Fallback: Find another active branch in tenant to reassign users safely
-    const { data: otherBranches } = await supabase
-      .from('branches')
-      .select('id, is_active')
-      .eq('tenant_id', tenantId)
-      .neq('id', branchId);
-
-    if (!otherBranches || otherBranches.length === 0) {
-      throw new Error('Tidak dapat menghapus satu-satunya cabang di dalam sistem.');
-    }
-    const fallbackBranchId = (otherBranches.find(b => b.is_active !== false) || otherBranches[0]).id;
-
-    await supabase
-      .from('users')
-      .update({ branch_id: fallbackBranchId })
-      .eq('tenant_id', tenantId)
-      .eq('branch_id', branchId);
-
-    // Delete child records in strict FK dependency order
-    const branchScopedTables = [
-      'waste_logs',
-      'production_trimming_batches',
-      'production_run_items',
-      'production_runs',
-      'production_batch_ingredients',
-      'production_batches',
-      'material_lot_movements_v4',
-      'material_open_lot_state',
-      'daily_inventory_items',
-      'daily_inventories',
-      'material_batches',
-      'daily_stock_counts',
-      'inter_branch_transfer_items',
-      'inter_branch_transfers',
-      'stock_adjustments',
-      'usage_variance',
-      'expected_usage',
-      'market_list_items',
-      'market_lists',
-      'invoice_items',
-      'invoices',
-      'physical_check_items',
-      'physical_checks',
-      'pos_transaction_items',
-      'pos_transactions',
-      'pos_daily_aggregates',
-      'recipe_ingredients',
-      'recipes',
-      'stock_opname_items',
-      'stock_opnames',
-      'purchase_entries',
-      'transactions',
-      'material_location_costs',
-      'unit_conversions',
-      'area_role_mappings',
-      'materials',
-      'suppliers'
-    ];
-
-    for (const tbl of branchScopedTables) {
-      try {
-        await supabase.from(tbl).delete().eq('tenant_id', tenantId).eq('branch_id', branchId);
-      } catch (_err) {
-        // Ignore tables without branch_id or already empty
-      }
-    }
-
-    const { error: delBranchErr } = await supabase
-      .from('branches')
-      .delete()
-      .eq('tenant_id', tenantId)
-      .eq('id', branchId);
-
-    if (delBranchErr) {
-      throw new Error('Gagal menghapus cabang: ' + delBranchErr.message);
-    }
-
-    await logAudit('DELETE_BRANCH', `Menghapus cabang ${branchId} beserta seluruh data terkait.`);
-    return { status: 'deleted', branch_id: branchId, fallback_branch_id: fallbackBranchId };
+    return data;
   },
 
   adjustStock: async (id, arg2, arg3, arg4, arg5) => {
@@ -4995,68 +4911,59 @@ export const api = {
       .from('backups')
       .select('id, filename, size_bytes, size_formatted, created_at')
       .eq('tenant_id', tenantId)
-      ;
+      .order('created_at', { ascending: false });
 
     if (error) throw new Error("Gagal mengambil cadangan: " + error.message);
     return data;
   },
 
   createBackup: async () => {
-    const tenantId = await getActiveTenantId();
-
-    // 1. Fetch entire tenant tables
-    const { data: materials } = await supabase.from('materials').select('*').eq('tenant_id', tenantId);
-    const { data: recipes } = await supabase.from('recipes').select('*').eq('tenant_id', tenantId);
-    const { data: recipe_ingredients } = await supabase.from('recipe_ingredients').select('*, recipes(tenant_id)').filter('recipes.tenant_id', 'eq', tenantId);
-    const { data: transactions } = await supabase.from('transactions').select('*').eq('tenant_id', tenantId);
-    const { data: invoices } = await supabase.from('invoices').select('*').eq('tenant_id', tenantId);
-    const { data: invoice_items } = await supabase.from('invoice_items').select('*, invoices(tenant_id)').filter('invoices.tenant_id', 'eq', tenantId);
-    const { data: audit_logs } = await supabase.from('audit_logs').select('*').eq('tenant_id', tenantId);
-    const { data: pos_upload_logs } = await supabase.from('pos_upload_logs').select('*').eq('tenant_id', tenantId);
-    const { data: stock_opnames } = await supabase.from('stock_opnames').select('*').eq('tenant_id', tenantId);
-    const { data: stock_opname_items } = await supabase.from('stock_opname_items').select('*, stock_opnames(tenant_id)').filter('stock_opnames.tenant_id', 'eq', tenantId);
-
-    const backupPayload = {
-      materials: materials || [],
-      recipes: recipes || [],
-      recipe_ingredients: recipe_ingredients || [],
-      transactions: transactions || [],
-      invoices: invoices || [],
-      invoice_items: invoice_items || [],
-      audit_logs: audit_logs || [],
-      pos_upload_logs: pos_upload_logs || [],
-      stock_opnames: stock_opnames || [],
-      stock_opname_items: stock_opname_items || []
-    };
+    const tenantId = await requireTenantId();
+    const tables = [
+      'materials', 'recipes', 'recipe_ingredients', 'unit_conversions',
+      'material_location_costs', 'purchase_entries', 'transactions', 'invoices', 'invoice_items',
+      'audit_logs', 'pos_upload_logs', 'stock_opnames', 'stock_opname_items',
+    ];
+    const backupPayload = {};
+    for (const table of tables) {
+      const rows = [];
+      let cursor = null;
+      for (;;) {
+        let query = supabase.from(table).select('*').eq('tenant_id', tenantId).order('id').limit(500);
+        if (cursor !== null) query = query.gt('id', cursor);
+        const { data, error } = await query;
+        if (error || !Array.isArray(data)) {
+          throw new Error(`Gagal membaca ${table} untuk cadangan: ${error?.message || 'respons tidak lengkap'}.`);
+        }
+        if (data.length === 0) break;
+        rows.push(...data);
+        cursor = data.at(-1).id;
+      }
+      backupPayload[table] = rows;
+    }
 
     const dataJson = JSON.stringify(backupPayload);
-    const sizeBytes = dataJson.length;
-    const sizeFormatted = (sizeBytes / 1024).toFixed(2) + ' KB';
-    const filename = `umatis_backup_${Date.now()}.zip`; // Mocked zip extension for client side verification compatibility
-    const storageFilename = `backup_${tenantId}_${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
     const blob = new Blob([dataJson], { type: 'application/json' });
-
-    const { data: storageData, error: storageErr } = await supabase.storage
-      .from('tenant-backups')
-      .upload(`${tenantId}/${storageFilename}`, blob);
-
-    if (storageErr) throw new Error("Gagal mengunggah file cadangan: " + storageErr.message);
+    const sizeBytes = blob.size;
+    const sizeFormatted = (sizeBytes / 1024).toFixed(2) + ' KB';
+    const filename = `barventis-backup-${new Date().toISOString().replace(/[:.]/g, '-')}-${createRequestKey()}.json`;
+    const bucket = supabase.storage.from('tenant-backups');
+    const { data: storageData, error: storageError } = await bucket.upload(`${tenantId}/${filename}`, blob);
+    if (storageError) throw new Error('Gagal mengunggah file cadangan: ' + storageError.message);
 
     const { data: backup, error } = await supabase
       .from('backups')
-      .insert({
-        tenant_id: tenantId,
-        filename,
-        size_bytes: sizeBytes,
-        size_formatted: sizeFormatted,
-        storage_path: storageData.path
-      })
+      .insert({ tenant_id: tenantId, filename, size_bytes: sizeBytes, size_formatted: sizeFormatted, storage_path: storageData.path })
       .select('*')
       .single();
-
-    if (error) throw new Error("Gagal membuat file cadangan: " + error.message);
-    await logAudit('CREATE_BACKUP', `Berhasil membuat arsip database cadangan: "${filename}".`);
-
+    if (error) {
+      const { error: lookupError, data: existing } = await supabase.from('backups')
+        .select('*').eq('tenant_id', tenantId).eq('storage_path', storageData.path).maybeSingle();
+      if (!lookupError && existing) return { backup: existing, dataJson };
+      if (!lookupError) await bucket.remove([storageData.path]);
+      throw new Error('Gagal mencatat file cadangan: ' + error.message);
+    }
+    await logAudit('CREATE_BACKUP', `Berhasil membuat arsip data operasional: "${filename}".`);
     return { backup, dataJson };
   },
 
@@ -5070,81 +4977,32 @@ export const api = {
     return true;
   },
 
-  restoreBackup: async (formDataOrFilename) => {
-    const tenantId = await getActiveTenantId();
-    let backupPayload;
+  downloadBackup: async (id) => {
+    const tenantId = await requireTenantId();
+    const { data, error } = await supabase.from('backups')
+      .select('filename,storage_path,data_json').eq('id', id).eq('tenant_id', tenantId).single();
+    if (error || !data) throw new Error('Gagal mengunduh cadangan: ' + (error?.message || 'arsip tidak ditemukan'));
 
-    // 1. Resolve payload either from DB select or uploaded File text parsing
-    if (typeof formDataOrFilename === 'string') {
-      const { data, error } = await supabase
-        .from('backups')
-        .select('storage_path, filename')
-        .eq('filename', formDataOrFilename)
-        .eq('tenant_id', tenantId)
-        .single();
-
-      if (error || !data) throw new Error("Gagal memuat arsip pemulihan: " + error.message);
-
-      const { data: fileData, error: downloadError } = await supabase.storage
-        .from('tenant-backups')
-        .download(data.storage_path);
-
-      if (downloadError) throw new Error("Gagal mengunduh arsip dari storage: " + downloadError.message);
-
-      const text = await fileData.text();
-      backupPayload = JSON.parse(text);
-      await logAudit('RESTORE_BACKUP', `Melakukan restorasi database dari arsip internal: "${data.filename}".`);
+    let file;
+    if (data.storage_path) {
+      const { data: stored, error: downloadError } = await supabase.storage.from('tenant-backups').download(data.storage_path);
+      if (downloadError) throw new Error('Gagal mengunduh file dari penyimpanan: ' + downloadError.message);
+      file = stored;
+    } else if (data.data_json) {
+      file = new Blob([data.data_json], { type: 'application/json' });
     } else {
-      const file = formDataOrFilename.get('backup_file');
-      const text = await file.text();
-      backupPayload = JSON.parse(text);
-      await logAudit('RESTORE_BACKUP', `Melakukan restorasi database dari unggah file cadangan luar: "${file.name}".`);
+      throw new Error('Isi cadangan tidak ditemukan.');
     }
 
-    if (!backupPayload) throw new Error("Data pemulihan kosong atau rusak.");
-
-    // 2. Perform Atomic Tenant Data Wipe and Restore via RPC
-    const { error: rpcErr } = await supabase.rpc('restore_tenant_backup_atomic', {
-      p_tenant_id: tenantId,
-      p_payload: backupPayload
-    });
-
-    if (rpcErr) throw new Error("Gagal memulihkan database secara atomik: " + rpcErr.message);
-
-    await logAudit('RESTORE_COMPLETE', 'Database pemulihan berhasil dipasang penuh.');
-    return true;
-  },
-
-  downloadBackup: async (filename) => {
-    const tenantId = await getActiveTenantId();
-    // 1. Fetch file record from Supabase backups table
-    const { data, error } = await supabase
-      .from('backups')
-      .select('storage_path')
-      .eq('filename', filename)
-      .eq('tenant_id', tenantId)
-      .single();
-
-    if (error || !data) throw new Error("Gagal mengunduh backup: " + error.message);
-
-    const { data: fileData, error: downloadError } = await supabase.storage
-      .from('tenant-backups')
-      .download(data.storage_path);
-
-    if (downloadError) throw new Error("Gagal mengunduh file dari storage: " + downloadError.message);
-
-    const text = await fileData.text();
-
-    // 2. Trigger browser download of raw text representation (mocking a zip file extension)
-    const blob = new Blob([text], { type: 'application/octet-stream' });
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.URL.revokeObjectURL(url);
+    const filename = file.type.startsWith('application/json') ? data.filename.replace(/\.zip$/i, '.json') : data.filename;
+    const url = URL.createObjectURL(file);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
     await logAudit('DOWNLOAD_BACKUP', `Mengunduh berkas cadangan: "${filename}".`);
   },
 

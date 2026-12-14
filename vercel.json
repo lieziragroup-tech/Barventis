@@ -59,7 +59,7 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!assets/|sw\\.js|favicon\\.svg|icons\\.svg|images/).*)",
+      "source": "/((?!api(?:/|$)|assets/|sw\\.js|favicon\\.svg|icons\\.svg|images/).*)",
       "destination": "/index.html"
     }
   ]

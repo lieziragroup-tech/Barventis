@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { GlassWater, Plus, Save, AlertTriangle, Trash2, CheckCircle2, RefreshCw, Upload, Download, FileSpreadsheet, FileText } from 'lucide-react';
 import { exportWithAudit } from '../../services/export/exportAudit';
 import { exportToPDF } from '../../services/export/pdfExporter';
@@ -38,10 +38,8 @@ export default function SoGlassAndTool() {
   const [selectedMonth, setSelectedMonth] = useState(now.getMonth() + 1);
 
   const periodMonth = `${selectedYear}-${String(selectedMonth).padStart(2, '0')}`;
-  const yearOptions = useMemo(() => {
-    const base = now.getFullYear();
-    return [base + 1, base, base - 1, base - 2];
-  }, []);
+  const currentYear = now.getFullYear();
+  const yearOptions = [currentYear + 1, currentYear, currentYear - 1, currentYear - 2];
 
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -49,6 +47,7 @@ export default function SoGlassAndTool() {
   const [opnameDrafts, setOpnameDrafts] = useState({});
   const [staffList, setStaffList] = useState([]);
   const [breakageList, setBreakageList] = useState([]);
+  const totalBreakageNominal = breakageList.reduce((sum, row) => sum + (Number(row.total_harga) || 0), 0);
 
   // Form tambah gelas/alat bar baru
   const [newAsset, setNewAsset] = useState({ name: '', unit: 'pcs', qty_owned: 0 });
@@ -135,7 +134,8 @@ export default function SoGlassAndTool() {
     } finally {
       setLoading(false);
     }
-  }, [activeUser?.tenant_id, activeBranchId, selectedYear, selectedMonth, periodMonth, notify]);
+  }, [activeUser?.tenant_id, activeBranchId, selectedYear, selectedMonth, periodMonth, notify,
+    setLoading, setAssetItems, setOpnameDrafts, setStaffList, setBreakageList]);
 
   useEffect(() => {
     loadData();
@@ -471,11 +471,6 @@ Periode: ${monthLabel} ${selectedYear} | Total Item: ${assetItems.length} | Cata
       rows
     });
   };
-
-  const totalBreakageNominal = useMemo(
-    () => breakageList.reduce((sum, r) => sum + (Number(r.total_harga) || 0), 0),
-    [breakageList]
-  );
 
   return (
     <div className="fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>

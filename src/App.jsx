@@ -207,9 +207,9 @@ export default function App() {
             </ProtectedRoute>
           } />
 
-          {/* [8] Olah Bahan & Trimming (Khusus Owner, Bar [Batch Prep], & Kitchen [Trimming & Prep]) */}
+          {/* [8] Olah Bahan & Trimming */}
           <Route path="olah-bahan" element={
-            <ProtectedRoute allowedRoles={['Admin / Owner', 'Admin  Owner', 'Owner', 'Supervisor', 'Kitchen', 'Bar', 'Barista']}>
+            <ProtectedRoute allowedRoles={DAILY_INVENTORY_ROLES}>
               <RouteErrorBoundary><SimplePrep /></RouteErrorBoundary>
             </ProtectedRoute>
           } />

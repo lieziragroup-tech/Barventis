@@ -1,72 +1,100 @@
 import { test, expect } from '@playwright/test';
 
-const HEAD_BAR_EXCEL_MENUS = [
-  'MARKETLIST',
-  'Pembelian Harian',
-  'Pemakaian Harian',
-  'Daily Iventory Bahan',
-  'Daily Iventory Beer',
-  'SO Glass & Tool',
-  'STOCK OPNAME RESTO',
-  'STOCK OPNAME CENTRAL',
-  'Proses Produksi Bahan',
-  'MENU PRICING',
-  'COGS All Beverage',
-  'COST CONTROL',
-  'Berita Acara Waste & Pecah'
+const tenantId = '11111111-1111-4111-8111-111111111111';
+const branchId = '22222222-2222-4222-8222-222222222222';
+const userId = '33333333-3333-4333-8333-333333333333';
+const email = 'headbar@example.test';
+const password = 'qa-fixture-password';
+const appOrigin = 'http://127.0.0.1:3000';
+const fixtureOrigin = 'http://127.0.0.1:3311';
+const authUser = { id: userId, email, aud: 'authenticated', role: 'authenticated', user_metadata: {} };
+const profile = { id: userId, email, name: 'Head Bar QA', role: 'Bar', sub_role: 'HEAD_BAR', tenant_id: tenantId, branch_id: branchId };
+const branch = { id: branchId, tenant_id: tenantId, name: 'BSD QA', is_active: true };
+const tenant = { id: tenantId, name: 'barventis_qa', company_name: 'Barventis QA', status: 'active' };
+
+const headBarMenus = [
+  'Dashboard', 'Daily Inventory', 'Olah Bahan', 'Permintaan PO', 'Mutasi Gudang',
+  'Stock Ledger', 'Stock Opname', 'Gelas & Alat Bar', 'COGS & Menu Pricing',
+  'Upload Penjualan ESB', 'Cost Control', 'Berita Acara', 'Pengaturan',
 ];
 
-test.describe('Barventis v4.0 — Head Bar Sidebar & Stakeholder Core Flows', () => {
-  test('Login Head Barista (Irpan) menampilkan seluruh 12 menu Excel + Berita Acara tanpa sub-menu', async ({ page, isMobile }) => {
-    await page.goto('/login');
-    const headBarBtn = page.getByRole('button', { name: /Head Barista.*Irpan/i });
-    await expect(headBarBtn).toBeVisible();
-    await headBarBtn.click();
+test.beforeEach(async ({ page, context }) => {
+  await page.addInitScript((id) => {
+    localStorage.setItem(`barventis_spotlight_done_${id}`, 'true');
+    sessionStorage.setItem(`bv_urgent_seen_${id}`, 'true');
+  }, userId);
 
-    await expect(page).toHaveURL(/\/dashboard/);
-
-    if (isMobile) {
-      const menuBtn = page.getByRole('button', { name: /menu/i }).first();
-      if (await menuBtn.isVisible()) await menuBtn.click();
+  await context.route('**/*', async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin === appOrigin) return route.continue();
+    if (url.origin !== fixtureOrigin) return route.abort();
+    if (url.pathname === '/auth/v1/token' && request.method() === 'POST') {
+      expect(request.postDataJSON()).toMatchObject({ email, password });
+      return route.fulfill({ json: {
+        user: authUser, access_token: 'qa-local-access-token', refresh_token: 'qa-local-refresh-token',
+        token_type: 'bearer', expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600,
+      } });
     }
+    if (url.pathname === '/auth/v1/user') return route.fulfill({ json: authUser });
+    if (request.method() !== 'GET') return route.fulfill({ status: 405, json: { message: 'Fixture ini hanya untuk baca.' } });
 
-    for (const label of HEAD_BAR_EXCEL_MENUS) {
-      await expect(page.getByRole('link', { name: label, exact: true }).first()).toBeVisible();
-    }
+    const table = url.pathname.split('/').at(-1);
+    const rows = table === 'users' ? [profile]
+      : table === 'tenants' ? [tenant]
+        : table === 'branches' ? [branch]
+          : [];
+    const single = request.headers().accept?.includes('pgrst.object');
+    return route.fulfill({ json: single ? rows[0] ?? null : rows });
   });
 
-  test('Berita Acara Bulanan (Waste & Gelas Pecah) menampilkan data resmi Umatis dan tombol 1-Page Print Mode', async ({ page }) => {
-    await page.goto('/login');
-    await page.getByRole('button', { name: /Head Barista.*Irpan/i }).click();
-    await expect(page).toHaveURL(/\/dashboard/);
+  await page.goto('/login');
+  await expect(page.getByText('Shortcut Beta Testing', { exact: true })).toHaveCount(0);
+  await page.getByPlaceholder('nama@perusahaan.com').fill(email);
+  await page.locator('input[type=password]').fill(password);
+  await page.getByRole('button', { name: 'Masuk Sekarang' }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+});
 
-    await page.goto('/dashboard/excel-berita-acara');
-    await expect(page.getByText('BERITA ACARA BARANG KADALUARSA/WASTE')).toBeVisible();
-    await expect(page.getByText('BERITA ACARA GELAS PECAH')).toBeVisible();
-    await expect(page.getByRole('button', { name: /Mode Cetak 1 Lembar/i })).toBeVisible();
-    await expect(page.getByText(/Rp\.\s*212\.000/)).toBeVisible();
+test('Head Bar melihat menu operasional yang ditetapkan', async ({ page, isMobile }) => {
+  const sidebar = isMobile ? page.getByRole('navigation', { name: 'Menu Sidebar Mobile' }) : page;
+  if (isMobile) {
+    await expect(sidebar).toHaveCount(0);
+    await page.getByRole('button', { name: 'Buka Menu Sidebar' }).click();
+    await expect(sidebar).toBeInViewport();
+  }
+  for (const label of headBarMenus) {
+    await expect(sidebar.getByRole('link', { name: label, exact: true }).first()).toBeVisible();
+  }
+  await sidebar.getByRole('link', { name: 'Olah Bahan', exact: true }).click();
+  await expect(page).toHaveURL(/\/dashboard\/olah-bahan$/);
+  await expect(page.getByRole('heading', { name: 'Olah Bahan', exact: true, level: 2 })).toBeVisible();
+});
+
+test('Berita Acara menampilkan bagian waste, gelas pecah, dan mode cetak', async ({ page }) => {
+  await page.goto('/dashboard/excel-berita-acara');
+  await expect(page.getByRole('heading', { name: 'BERITA ACARA BARANG KADALUARSA/WASTE' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'BERITA ACARA GELAS PECAH' })).toBeVisible();
+  const compact = page.getByRole('button', { name: /Mode Cetak 1 Lembar/i });
+  await expect(compact).toBeVisible();
+  await compact.click();
+  await expect(page.getByRole('button', { name: /Mode PDF Lengkap/i })).toBeVisible();
+});
+
+test('Preset olah bahan dan perbandingan Cost Control bekerja tanpa dialog native', async ({ page }) => {
+  const dialogs: string[] = [];
+  page.on('dialog', async (dialog) => {
+    dialogs.push(dialog.type());
+    await dialog.dismiss();
   });
+  await page.goto('/dashboard/excel-split-bahan');
+  await expect(page.getByRole('heading', { name: 'Urgent Cutting Portion', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: /Muat Contoh Riil: Kelapa Urgent/i }).click();
+  await expect(page.getByRole('spinbutton').first()).toHaveValue('10');
 
-  test('Zero-Waste Split (Kasus Kelapa Urgent) & Cost Control Dual-Mode berjalan tanpa native alert', async ({ page }) => {
-    let nativeDialogTriggered = false;
-    page.on('dialog', async (dialog) => {
-      nativeDialogTriggered = true;
-      await dialog.dismiss();
-    });
-
-    await page.goto('/login');
-    await page.getByRole('button', { name: /Head Barista.*Irpan/i }).click();
-    await expect(page).toHaveURL(/\/dashboard/);
-
-    await page.goto('/dashboard/excel-split-bahan');
-    await expect(page.getByText(/Split Bahan Zero-Waste/i)).toBeVisible();
-    await page.getByRole('button', { name: /Muat Contoh Riil: Kelapa Urgent/i }).click();
-
-    await page.goto('/dashboard/excel-cost-control');
-    await expect(page.getByText(/Komparasi 2 Metode Pemakaian/i)).toBeVisible();
-    await expect(page.getByText(/Pemakaian By Input Harian/i)).toBeVisible();
-    await expect(page.getByText(/Pemakaian By Data Stokan/i)).toBeVisible();
-
-    expect(nativeDialogTriggered).toBe(false);
-  });
+  await page.goto('/dashboard/excel-cost-control');
+  await expect(page.getByRole('heading', { name: /Komparasi 2 Metode Pemakaian/i })).toBeVisible();
+  await expect(page.getByText('Pemakaian By Input Harian (Daily Inventory)', { exact: true })).toBeVisible();
+  await expect(page.getByText(/^Pemakaian By Data Stokan/).first()).toBeVisible();
+  expect(dialogs).toEqual([]);
 });

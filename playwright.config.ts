@@ -1,5 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
+const appOrigin = 'http://127.0.0.1:3000';
+
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: true,
@@ -8,10 +10,11 @@ export default defineConfig({
   workers: process.env.CI ? 1 : undefined,
   reporter: [['html', { open: 'never' }], ['list']],
   use: {
-    baseURL: process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:3000',
+    baseURL: appOrigin,
+    launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH },
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
-    video: 'retain-on-failure'
+    video: 'off'
   },
   projects: [
     {
@@ -24,9 +27,15 @@ export default defineConfig({
     }
   ],
   webServer: {
-    command: 'npm run dev',
-    url: 'http://localhost:3000',
-    reuseExistingServer: !process.env.CI,
+    command: 'node --import tsx server.ts',
+    url: appOrigin,
+    reuseExistingServer: false,
+    env: {
+      VITE_SUPABASE_URL: 'http://127.0.0.1:3311',
+      VITE_SUPABASE_ANON_KEY: 'qa-local-placeholder',
+      VITE_ENABLE_TRIAL_SHORTCUT: 'false',
+      GEMINI_API_KEY: '',
+    },
     timeout: 120 * 1000
   }
 });

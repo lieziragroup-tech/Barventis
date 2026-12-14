@@ -45,3 +45,10 @@ Allowed classifications: `OBSERVED`, `SOURCE-BACKED`, `INFERRED`, `ASSUMPTION`, 
 - OBSERVED. Suite integrasi lokal memverifikasi penomoran lintas cabang, dua tenant, rollback item, bukti privat, isolasi, satu posting dan penutupan ulang. Bukti per skenario ada pada `BARVENTIS_LAPORAN_DAN_RUNBOOK_PO_V17.md`.
 - OBSERVED. McCabe classic mengukur 102 fungsi/callback di atas 20 dari 5.040, dibandingkan 105 dari 5.022 pada baseline `11ca8b9`.
 - NOT RUN. Blackbox langsung atas deployment v17, integrasi HTTP Supabase Storage staging, serta penerbitan nomor dari dua transaksi PostgreSQL independen.
+
+
+## Verifikasi rilis · 14 Desember 2026 WIB
+
+- OBSERVED staging. Head Bar BSD diarahkan ke `/unauthorized` dari menu Olah Bahan. `/api/health` memberikan HTML. Backup Owner gagal dengan `Bucket not found`.
+- OBSERVED staging. Fixture `MAT-5793` muncul dua baris di BSD Desember dan nol baris di BSD November atau Kasuna Desember setelah ditarik ulang.
+- OBSERVED lokal. PostgreSQL fixture membuktikan rollback penghapusan cabang, batas tenant, retry reset dan audit tunggal. Storage backup mengizinkan Owner tenant sendiri dan menolak Bar serta tenant lain.

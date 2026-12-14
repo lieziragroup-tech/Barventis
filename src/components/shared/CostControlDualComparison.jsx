@@ -1,7 +1,8 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { costControlAdjustmentService } from '../../services/modules/stakeholderV4Service';
 import { Scale, Plus, Trash2, Info, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { formatIDR } from '../../services/costUtils';
+import { useToast } from '../../contexts/ToastContext';
 
 const DEFAULT_CC_ADJUSTMENTS = [];
 
@@ -17,6 +18,7 @@ export default function CostControlDualComparison({
   totalSalesBeverage = 0,
   canEdit = false
 }) {
+  const toast = useToast();
   const [adjustments, setAdjustments] = useState(() => {
     try {
       const raw = localStorage.getItem(`bv_cc_adj_${branchId || 'default'}_${period}`);
@@ -45,12 +47,7 @@ export default function CostControlDualComparison({
     notes: ''
   });
 
-  // Fallback realistic daily input figure if actualDailyUsageCost is 0 in seed
-  const effectiveDailyInputUsage = useMemo(() => {
-    if (Number(actualDailyUsageCost) > 0) return Number(actualDailyUsageCost);
-    if (Number(pemakaianByStokan) > 0) return Math.round(Number(pemakaianByStokan) * 0.94);
-    return 0;
-  }, [actualDailyUsageCost, pemakaianByStokan]);
+  const effectiveDailyInputUsage = Number(actualDailyUsageCost) || 0;
 
   const effectiveStokanUsage = useMemo(() => {
     if (Number(pemakaianByStokan) > 0) return Number(pemakaianByStokan);
@@ -99,7 +96,14 @@ export default function CostControlDualComparison({
   };
 
   const handleRemoveAdjustment = async (id) => {
-    if (id && !String(id).startsWith('adj-')) { try { await costControlAdjustmentService.remove(id); } catch {} }
+    if (id && !String(id).startsWith('adj-')) {
+      try {
+        await costControlAdjustmentService.remove(id);
+      } catch {
+        toast?.showError('Penyesuaian gagal dihapus. Silakan coba lagi.');
+        return;
+      }
+    }
     const next = adjustments.filter((a) => a.id !== id);
     setAdjustments(next);
     try {
@@ -293,6 +297,7 @@ export default function CostControlDualComparison({
                       type="button"
                       className="btn"
                       style={{ padding: '4px', color: 'var(--danger)', background: 'transparent' }}
+                      aria-label={`Hapus penyesuaian ${a.title}`}
                       onClick={() => handleRemoveAdjustment(a.id)}
                     >
                       <Trash2 size={14} />

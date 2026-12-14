@@ -204,3 +204,9 @@ Append one section per meaningful decision. Keep proposed and approved decisions
 - Gunakan referensi object permanen pada PO dan signed URL hanya untuk tampilan. Upload ditolak sebelum checklist dianggap tersimpan. Referensi historis yang sudah tercatat dipertahankan.
 - Pertahankan `CLOSED_REJECTED` sebagai workflow terminal meskipun status dasar historis `SENT`. Daftar, detail, filter, ekspor, dan KPI membaca nilai kanonis yang sesuai.
 - Alokasikan nomor bisnis tenant/tanggal WIB dalam RPC pembuatan PO. Jangan mengganti nomor historis. Sediakan rollback aplikasi sambil mempertahankan bukti dan counter yang sudah digunakan.
+
+
+## Pemisahan pilot, staging, dan data asli · 14 Desember 2026 WIB
+
+- Data dummy dapat dipakai untuk verifikasi. COGS, material, dan data asli lain dicadangkan sebelum uji yang dapat mengubahnya. Asumsi pengujian lokal memakai fixture disposable dan tidak menyentuh stok staging.
+- Fitur shortcut demo aktif hanya melalui flag build staging. Hasil staging dan bukti recovery diperlukan sebelum go-live bisnis.

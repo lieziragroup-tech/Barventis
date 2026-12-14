@@ -64,11 +64,8 @@ export default function RoleSpotlightGuide({
 
   // Sync mobile drawer visibility: open on sidebar menu steps, close on in-page feature steps
   useEffect(() => {
-    if (typeof onMobileSidebarVisibility !== 'function') return;
-    if (mode === 'tour' && currentStep) {
+    if (mode === 'tour' && currentStep && typeof onMobileSidebarVisibility === 'function') {
       onMobileSidebarVisibility(currentStep.targetKind === 'sidebar');
-    } else {
-      onMobileSidebarVisibility(false);
     }
   }, [mode, currentStep, onMobileSidebarVisibility]);
 
