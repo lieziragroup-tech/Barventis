@@ -1,4 +1,3 @@
-
 -- =============================================================================
 -- BARVENTIS ERP v2 — FINAL CONSOLIDATED DATABASE MIGRATION & SCHEMA SYNC (v15)
 -- Target Database: Supabase PostgreSQL (100% Self-Contained: Kosong maupun Eksisting)
