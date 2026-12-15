@@ -200,11 +200,13 @@ describe('White-Box Verification Suite: Barventis v2 (Kei E2E Findings FT-01.2..
   });
 
   // =========================================================================
-  // 10. Nia Mobile UI/UX Audit (P0 - P2): Root-level Beta Switcher & Mobile KPI 2-Column Grid
+  // Keep mobile controls large while keeping demo credentials out of the production application.
   // =========================================================================
-  it('[WB-10 | Nia Mobile P0-P2] AppLayout renders Beta Switcher at root level outside backdrop-blur header and index.css enforces 2-col mobile KPI grid & 16px inputs', () => {
+  it('[WB-10 | Nia Mobile P0-P2] mobile grids and inputs remain usable without the demo account switcher', () => {
     const layoutCode = readSrc('components/AppLayout.jsx');
-    expect(layoutCode).toContain('Root-Level Viewport-Safe Shortcut Beta Testing Modal / Bottom Sheet');
+    expect(layoutCode).not.toContain('loginWithBetaShortcut');
+    expect(readSrc('pages/auth/AuthScreen.jsx')).not.toContain('getBetaTestingPresets');
+    expect(readSrc('services/api.js')).not.toContain('prepare_trial_signup_v19');
     const cssCode = readSrc('index.css');
     expect(cssCode).toContain('NIA MOBILE-FRIENDLY UI/UX ENHANCEMENTS');
     expect(cssCode).toContain('grid-template-columns: repeat(2, minmax(0, 1fr)) !important;');

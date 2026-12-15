@@ -1,8 +1,7 @@
-import React, { useEffect, useState, useCallback } from 'react';
-import { BarChart, Bar, Cell, LabelList, ReferenceLine, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
-import { CHART_COLORS, formatAxisShortRp, formatBarLabelRp, ModernChartTooltip } from '../shared/ChartDesignSystem';
-import { Calendar, Building2, FileCheck2, AlertTriangle, ArrowUpRight } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { CHART_COLORS } from '../shared/ChartDesignSystem';
 import { beritaAcaraService, costControlAdjustmentService } from '../../services/modules/stakeholderV4Service';
+import { DashboardAction, DashboardMessage, DashboardMetricStrip, DashboardPanel, DashboardWorkspace } from './DashboardWorkspace';
 
 // Pure McCabe-safe helpers (V(G) <= 6)
 export function computeOwnerProfitSummary(revenue, actualExpense, theoreticalCogs) {
@@ -59,198 +58,164 @@ async function fetchExecutiveSnapshot(period, branchId) {
   return { pendingBaCount, varianceNotes };
 }
 
-function OwnerKpiStrip({ summary }) {
-  const profitColor = summary.netProfit >= 0 ? 'text-emerald-700' : 'text-red-700';
-  const varColor = summary.varianceAmount <= 0 ? 'text-emerald-700' : 'text-amber-700';
-  const varLabel = summary.varianceAmount > 0 ? 'Pemakaian di atas teoritis' : 'Dalam batas wajar';
-  return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-      <div className="glass-card p-5">
-        <div className="text-sm font-semibold text-[var(--text-muted)]">Omzet (ESB)</div>
-        <div className="text-2xl sm:text-[26px] font-extrabold text-[var(--text-primary)] mt-1.5 tabular-nums">{formatRpCompact(summary.rev)}</div>
-        <div className="text-xs sm:text-sm text-[var(--text-secondary)] mt-1.5">Sumber: Upload Head Bar</div>
-      </div>
-      <div className="glass-card p-5">
-        <div className="text-sm font-semibold text-[var(--text-muted)]">Pengeluaran Aktual</div>
-        <div className="text-2xl sm:text-[26px] font-extrabold text-[var(--text-primary)] mt-1.5 tabular-nums">{formatRpCompact(summary.exp)}</div>
-        <div className="text-xs sm:text-sm text-[var(--text-secondary)] mt-1.5">Rasio biaya: <strong>{summary.costRatioPct.toFixed(1)}%</strong></div>
-      </div>
-      <div className="glass-card p-5">
-        <div className="text-sm font-semibold text-[var(--text-muted)]">Estimasi Keuntungan</div>
-        <div className={`text-2xl sm:text-[26px] font-extrabold mt-1.5 tabular-nums ${profitColor}`}>{formatRpCompact(summary.netProfit)}</div>
-        <div className="text-xs sm:text-sm text-[var(--text-secondary)] mt-1.5">Margin: <strong>{summary.profitMarginPct.toFixed(1)}%</strong></div>
-      </div>
-      <div className="glass-card p-5">
-        <div className="text-sm font-semibold text-[var(--text-muted)]">Selisih Aktual vs COGS ESB</div>
-        <div className={`text-2xl sm:text-[26px] font-extrabold mt-1.5 tabular-nums ${varColor}`}>{formatRpCompact(summary.varianceAmount)}</div>
-        <div className="text-xs sm:text-sm text-[var(--text-secondary)] mt-1.5">{varLabel}</div>
-      </div>
-    </div>
-  );
+function OwnerKpiStrip({ summary, loading }) {
+  const display = (value) => loading ? 'Memuat…' : formatRpCompact(value);
+  const metrics = [
+    { label: 'Omzet ESB', value: display(summary.rev), detail: 'Penjualan dari impor ESB' },
+    { label: 'Pengeluaran aktual', value: display(summary.exp), detail: !loading && summary.rev > 0 ? `${summary.costRatioPct.toFixed(1)}% dari omzet` : undefined },
+    { label: summary.netProfit < 0 && !loading ? 'Estimasi rugi' : 'Estimasi laba', value: display(summary.netProfit), tone: !loading && summary.netProfit < 0 ? 'negative' : 'neutral', detail: !loading && summary.rev > 0 ? `Margin ${summary.profitMarginPct.toFixed(1)}%` : undefined },
+    { label: 'Selisih aktual vs COGS ESB', value: display(summary.varianceAmount), tone: !loading && summary.varianceAmount > 0 ? 'warning' : 'neutral', detail: 'Pengeluaran aktual dikurangi COGS ESB' },
+  ];
+
+  return <DashboardMetricStrip label="Ringkasan keuangan Owner" metrics={metrics} />;
 }
 
-function HeadBarNotesCard({ varianceNotes }) {
+function OwnerComparison({ summary }) {
+  const series = buildProfitComparisonSeries(summary);
+  const values = series.map((entry) => entry.nilai);
+  const minimum = Math.min(0, ...values);
+  const maximum = Math.max(0, ...values);
+  const span = Math.max(maximum - minimum, 1);
+  const zero = -minimum / span * 100;
+
   return (
-    <div className="glass-card p-6 lg:col-span-5 flex flex-col gap-3.5">
-      <div className="flex items-center justify-between">
-        <h3 className="text-base sm:text-lg font-bold text-[var(--text-primary)] m-0 inline-flex items-center gap-2">
-          <AlertTriangle size={18} className="text-amber-600" /> Catatan Selisih Head Bar
-        </h3>
-        <span className="text-sm font-semibold text-[var(--text-muted)]">{varianceNotes.length}</span>
-      </div>
-      {varianceNotes.length === 0 ? (
-        <p className="text-sm text-[var(--text-muted)] m-0 py-8 text-center">Belum ada catatan selisih untuk periode ini.</p>
-      ) : (
-        <div className="flex flex-col gap-3 max-h-[250px] overflow-y-auto">
-          {varianceNotes.map((item) => (
-            <div key={item.id} className="p-3.5 rounded-xl bg-[var(--bg-tertiary)] border border-[var(--border)]">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-bold text-[var(--text-primary)]">{item.title}</span>
-                <span className="text-xs text-[var(--text-muted)]">{item.date}</span>
-              </div>
-              {item.notes && <p className="text-sm text-[var(--text-secondary)] mt-1.5 mb-0">{item.notes}</p>}
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
+    <ul className="dashboard-comparison" aria-label="Perbandingan nominal dalam rupiah">
+      {series.map((entry) => (
+        <li key={entry.label}>
+          <div className="dashboard-comparison__amount">
+            <span>{entry.label}</span>
+            <strong>{formatRpCompact(entry.nilai)}</strong>
+          </div>
+          <div className="dashboard-comparison__track" aria-hidden="true" style={{ '--chart-zero': `${zero}%` }}>
+            <div
+              className="dashboard-comparison__bar"
+              style={{
+                width: `${Math.abs(entry.nilai) / span * 100}%`,
+                left: `${(Math.min(0, entry.nilai) - minimum) / span * 100}%`,
+                backgroundColor: entry.fill,
+              }}
+            />
+          </div>
+        </li>
+      ))}
+    </ul>
   );
 }
 
 function BranchScopeSwitcher({ canSwitchBranch, branches, activeBranch, branchScope, setBranchScope, onSwitchBranch }) {
   if (!canSwitchBranch || branches.length <= 1) return null;
-  const selectedVal = branchScope === 'ALL' ? 'ALL' : String(activeBranch?.id || '');
+  const selected = branchScope === 'ALL' ? 'ALL' : String(activeBranch?.id || '');
 
-  const handleSelectBranch = (val) => {
-    if (val === 'ALL') {
+  function handleSelectBranch(value) {
+    if (value === 'ALL') {
       setBranchScope('ALL');
       return;
     }
     setBranchScope('ACTIVE');
-    if (typeof onSwitchBranch === 'function' && val && val !== String(activeBranch?.id || '')) {
-      onSwitchBranch(val);
-    }
-  };
+    if (value && value !== String(activeBranch?.id || '')) onSwitchBranch?.(value);
+  }
 
   return (
-    <div className="flex items-center gap-2.5 w-full sm:w-auto">
-      <Building2 size={18} className="text-[var(--accent)] shrink-0" />
-      <select
-        aria-label="Pilih Cabang"
-        className="form-control w-full sm:w-[220px] text-sm font-semibold"
-        style={{ minHeight: '42px', padding: '8px 12px' }}
-        value={selectedVal}
-        onChange={(e) => handleSelectBranch(e.target.value)}
-      >
+    <label>
+      Cabang
+      <select value={selected} onChange={(event) => handleSelectBranch(event.target.value)}>
         <option value="ALL">Semua Cabang ({branches.length})</option>
-        {branches.map((b) => (
-          <option key={b.id} value={String(b.id)}>Cabang {b.name}</option>
-        ))}
+        {branches.map((branch) => <option key={branch.id} value={String(branch.id)}>{branch.name}</option>)}
       </select>
-    </div>
+    </label>
   );
 }
 
-export default function OwnerExecutiveDashboard({
-  period,
-  setPeriod,
-  periodOptions = [],
-  branches = [],
-  activeBranch,
-  branchScope,
-  setBranchScope,
-  canSwitchBranch,
-  onSwitchBranch,
-  revenueEsb = 0,
-  actualExpense = 0,
-  theoreticalCogs = 0,
-  wasteLoss = 0,
-  onNavigate
-}) {
-  const [pendingBaCount, setPendingBaCount] = useState(0);
-  const [varianceNotes, setVarianceNotes] = useState([]);
-
-  const targetBranchId = branchScope === 'ALL' ? null : (activeBranch?.id || null);
-  const summary = computeOwnerProfitSummary(revenueEsb, actualExpense + wasteLoss, theoreticalCogs);
-  const chartData = buildProfitComparisonSeries(summary);
-
-  const loadExecutiveData = useCallback(async () => {
-    try {
-      const snap = await fetchExecutiveSnapshot(period, targetBranchId);
-      setPendingBaCount(snap.pendingBaCount);
-      setVarianceNotes(snap.varianceNotes);
-    } catch {
-      setPendingBaCount(0);
-      setVarianceNotes([]);
-    }
-  }, [period, targetBranchId]);
-
-  useEffect(() => { loadExecutiveData(); }, [loadExecutiveData]);
-
-  const baNotice = pendingBaCount > 0
-    ? `${pendingBaCount} dokumen dari Head Bar menunggu persetujuan Anda (Setujui, Edit, atau Tolak).`
-    : 'Tidak ada Berita Acara yang menunggu persetujuan pada periode ini.';
+function HeadBarNotes({ snapshot }) {
+  if (!snapshot) return <DashboardMessage loading>Memuat catatan Head Bar…</DashboardMessage>;
+  if (snapshot.error) return <DashboardMessage error>Catatan Head Bar gagal dimuat.</DashboardMessage>;
+  if (snapshot.varianceNotes.length === 0) {
+    return <DashboardMessage>Belum ada catatan selisih untuk periode ini.</DashboardMessage>;
+  }
 
   return (
-    <div className="fade-in flex flex-col gap-6">
-      <div className="glass-card p-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
-        <div className="flex items-center gap-3">
-          <Calendar size={18} className="text-[var(--accent)] shrink-0" />
-          <select className="form-control sm:w-[210px] text-sm font-semibold" style={{ minHeight: '42px', padding: '8px 12px' }} value={period} onChange={(e) => setPeriod(e.target.value)}>
-            {periodOptions.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
-          </select>
-        </div>
-        <BranchScopeSwitcher canSwitchBranch={canSwitchBranch} branches={branches} activeBranch={activeBranch} branchScope={branchScope} setBranchScope={setBranchScope} onSwitchBranch={onSwitchBranch} />
-      </div>
+    <ul className="dashboard-notes">
+      {snapshot.varianceNotes.map((item) => (
+        <li key={item.id}>
+          <div><strong>{item.title}</strong><span>{item.date}</span></div>
+          {item.notes && <p>{item.notes}</p>}
+        </li>
+      ))}
+    </ul>
+  );
+}
 
-      <OwnerKpiStrip summary={summary} />
+function OwnerDocumentStatus({ snapshot }) {
+  if (!snapshot) return <DashboardMessage loading>Memuat status Berita Acara…</DashboardMessage>;
+  if (snapshot.error) return <DashboardMessage error>Status Berita Acara gagal dimuat.</DashboardMessage>;
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="glass-card p-6 lg:col-span-7">
-          <div className="flex items-center justify-between gap-2 mb-5">
-            <h3 className="text-base sm:text-lg font-bold text-[var(--text-primary)] m-0">Keuntungan vs Pengeluaran</h3>
-            <button type="button" onClick={() => onNavigate('/dashboard/cost-report')} className="text-sm font-semibold text-[var(--accent)] inline-flex items-center gap-1 cursor-pointer bg-transparent border-0">
-              Buka Cost Control <ArrowUpRight size={16} />
-            </button>
-          </div>
-          <div className="flex flex-wrap items-center gap-4 mb-4 text-xs font-semibold text-[var(--text-secondary)]">
-            <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full" style={{ background: CHART_COLORS.revenue }} /> Omzet</span>
-            <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full" style={{ background: summary.exp > summary.rev ? CHART_COLORS.expenseOver : CHART_COLORS.expenseNormal }} /> Pengeluaran</span>
-            <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full" style={{ background: summary.netProfit < 0 ? CHART_COLORS.profitNegative : CHART_COLORS.profitPositive }} /> {summary.netProfit < 0 ? 'Rugi' : 'Laba'}</span>
-          </div>
-          <div style={{ width: '100%', height: 285 }}>
-            <ResponsiveContainer>
-              <BarChart data={chartData} margin={{ top: 26, right: 16, left: 4, bottom: 8 }} barCategoryGap="28%">
-                <CartesianGrid vertical={false} strokeDasharray="3 3" stroke={CHART_COLORS.grid} />
-                <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fontSize: 13, fill: '#1E293B', fontWeight: 600 }} dy={6} />
-                <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 12, fill: '#64748B' }} tickFormatter={formatAxisShortRp} width={54} />
-                <ReferenceLine y={0} stroke={CHART_COLORS.zeroLine} strokeWidth={1.5} />
-                <Tooltip cursor={{ fill: 'rgba(15, 23, 42, 0.04)' }} content={<ModernChartTooltip />} />
-                <Bar dataKey="nilai" radius={[8, 8, 8, 8]} maxBarSize={68}>
-                  {chartData.map((entry) => (
-                    <Cell key={entry.label} fill={entry.fill} />
-                  ))}
-                  <LabelList dataKey="nilai" position="top" formatter={formatBarLabelRp} style={{ fontSize: 12, fontWeight: 700, fill: '#0F172A' }} />
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-        <HeadBarNotesCard varianceNotes={varianceNotes} />
-      </div>
+  const message = snapshot.pendingBaCount > 0
+    ? `${snapshot.pendingBaCount} dokumen menunggu persetujuan.`
+    : 'Tidak ada dokumen yang menunggu persetujuan pada periode ini.';
 
-      <div className="glass-card p-5 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-start gap-3">
-          <FileCheck2 size={22} className="text-[var(--accent)] shrink-0 mt-0.5" />
-          <div>
-            <h3 className="text-base font-bold text-[var(--text-primary)] m-0">Berita Acara Waste &amp; Breakage</h3>
-            <p className="text-sm text-[var(--text-secondary)] mt-1 mb-0">{baNotice}</p>
-          </div>
+  return <DashboardMessage>{message}</DashboardMessage>;
+}
+
+export default function OwnerExecutiveDashboard({
+  period, setPeriod, periodOptions = [], branches = [], activeBranch, branchScope, setBranchScope,
+  canSwitchBranch, onSwitchBranch, revenueEsb = 0, actualExpense = 0, theoreticalCogs = 0,
+  wasteLoss = 0, loadingMetrics = false, onNavigate,
+}) {
+  const [snapshot, setSnapshot] = useState(null);
+  const targetBranchId = branchScope === 'ALL' ? null : (activeBranch?.id || null);
+  const snapshotKey = `${period}:${targetBranchId || ''}`;
+  const scopedSnapshot = snapshot?.key === snapshotKey ? snapshot : null;
+  const summary = computeOwnerProfitSummary(revenueEsb, actualExpense + wasteLoss, theoreticalCogs);
+  const scopeLabel = branchScope === 'ALL' ? 'Semua Cabang' : activeBranch?.name;
+
+  useEffect(() => {
+    let active = true;
+    fetchExecutiveSnapshot(period, targetBranchId)
+      .then((data) => { if (active) setSnapshot({ ...data, key: snapshotKey }); })
+      .catch(() => { if (active) setSnapshot({ error: true, key: snapshotKey }); });
+    return () => { active = false; };
+  }, [period, targetBranchId, snapshotKey]);
+
+  return (
+    <DashboardWorkspace
+      title="Laporan Owner"
+      context={scopeLabel}
+      controls={
+        <>
+          <label>
+            Periode
+            <select value={period} onChange={(event) => setPeriod(event.target.value)}>
+              {periodOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+          </label>
+          <BranchScopeSwitcher
+            canSwitchBranch={canSwitchBranch} branches={branches} activeBranch={activeBranch}
+            branchScope={branchScope} setBranchScope={setBranchScope} onSwitchBranch={onSwitchBranch}
+          />
+        </>
+      }
+      actions={<DashboardAction onClick={() => onNavigate('/dashboard/kelola-akun')}>Kelola Akun</DashboardAction>}
+    >
+      <OwnerKpiStrip summary={summary} loading={loadingMetrics} />
+      <div className="dashboard-split dashboard-split--owner">
+        <DashboardPanel
+          title="Omzet, biaya, dan hasil"
+          action={<DashboardAction onClick={() => onNavigate('/dashboard/cost-report')}>Buka Cost Control</DashboardAction>}
+        >
+          {loadingMetrics
+            ? <DashboardMessage loading>Memuat ringkasan keuangan…</DashboardMessage>
+            : <OwnerComparison summary={summary} />}
+        </DashboardPanel>
+        <div className="dashboard-report-rail">
+          <DashboardPanel title="Berita Acara Waste dan Breakage">
+            <OwnerDocumentStatus snapshot={scopedSnapshot} />
+            <DashboardAction onClick={() => onNavigate('/dashboard/excel-berita-acara')}>Tinjau Berita Acara</DashboardAction>
+          </DashboardPanel>
+          <DashboardPanel title="Catatan Selisih Head Bar">
+            <HeadBarNotes snapshot={scopedSnapshot} />
+          </DashboardPanel>
         </div>
-        <button type="button" onClick={() => onNavigate('/dashboard/excel-berita-acara')} className="btn btn-primary text-sm px-5 min-h-[44px] inline-flex items-center justify-center gap-1.5 shrink-0">
-          Tinjau Berita Acara <ArrowUpRight size={16} />
-        </button>
       </div>
-    </div>
+    </DashboardWorkspace>
   );
 }

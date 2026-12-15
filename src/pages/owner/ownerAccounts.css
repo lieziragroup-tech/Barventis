@@ -1,0 +1,136 @@
+.owner-accounts {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.owner-accounts__overview,
+.owner-accounts__panel {
+  padding: clamp(1rem, 2.5vw, 1.6rem);
+}
+
+.owner-accounts__overview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem 1.5rem;
+}
+
+.owner-accounts h2,
+.owner-accounts h3 {
+  margin: 0 0 .35rem;
+  font-weight: 750;
+}
+
+.owner-accounts__overview p,
+.owner-accounts__panel p {
+  color: var(--text-secondary);
+}
+
+.owner-accounts__metrics {
+  display: flex;
+  gap: clamp(.9rem, 3vw, 2rem);
+  margin: 0;
+}
+
+.owner-accounts__metrics dt {
+  color: var(--text-secondary);
+  font-size: .78rem;
+}
+
+.owner-accounts__metrics dd {
+  font-size: 1.45rem;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+.owner-accounts__fields,
+.owner-accounts__filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: .8rem;
+  align-items: end;
+  margin-block: .9rem;
+}
+
+.owner-accounts label {
+  display: grid;
+  gap: .35rem;
+  min-width: 0;
+}
+
+.owner-accounts label > span {
+  font-size: .83rem;
+  font-weight: 650;
+}
+
+.owner-accounts .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .45rem;
+  min-height: 44px;
+}
+
+.owner-accounts__panel > .btn {
+  margin: .65rem .45rem 0 0;
+}
+
+.owner-accounts__error {
+  color: var(--danger);
+  font-weight: 650;
+}
+
+.owner-accounts__table-scroll {
+  overflow-x: auto;
+}
+
+.owner-accounts table {
+  width: 100%;
+  text-align: start;
+  border-collapse: collapse;
+}
+
+.owner-accounts td,
+.owner-accounts th {
+  padding: .7rem .65rem;
+  text-align: start;
+  border-bottom: 1px solid var(--border);
+}
+
+.owner-accounts th[scope="row"] span {
+  display: block;
+  margin-top: .2rem;
+  color: var(--text-secondary);
+  font-size: .78rem;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.owner-accounts__actions {
+  display: flex;
+  gap: .4rem;
+  flex-wrap: wrap;
+}
+
+.owner-accounts__active,
+.owner-accounts__inactive {
+  border: 1px solid var(--border);
+  border-radius: .4rem;
+  padding: .18rem .45rem;
+  white-space: nowrap;
+}
+
+.owner-accounts__active { color: var(--text-primary); }
+.owner-accounts__inactive { color: var(--text-secondary); }
+
+@media (max-width: 640px) {
+  .owner-accounts__overview > .btn {
+    width: 100%;
+  }
+
+  .owner-accounts table {
+    min-width: 34rem;
+  }
+}

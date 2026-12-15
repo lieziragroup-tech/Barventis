@@ -6,7 +6,7 @@ import {
   LogOut, Bell, X, RefreshCw, Menu,
   LayoutDashboard, ClipboardList, UploadCloud,
   Tag, ShoppingCart, Boxes, Package,
-  Calculator, Settings, Wrench, Building2, Layout, Edit, MonitorSmartphone, BookOpen, Clock, Box, Scissors, FileSpreadsheet, Warehouse, Trash2, ArrowRightLeft, Store, Pin, PinOff
+  Calculator, Settings, Wrench, Building2, Layout, Edit, MonitorSmartphone, BookOpen, Clock, Box, Scissors, FileSpreadsheet, Warehouse, Trash2, ArrowRightLeft, Store, Pin, PinOff, Users
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useData } from '../contexts/DataContext';
@@ -157,7 +157,7 @@ const NavGroup = ({ title, children, isFirst, isHovered }) => {
 
 
 export default function DashboardLayout() {
-  const { activeUser, tenantName, logout, checkCurrentAuth } = useAuth();
+  const { activeUser, tenantName, logout } = useAuth();
   const {
     loadingData, stock, refreshData, currentTenant, showToast,
     branches, activeBranch, activeBranchId, canSwitchBranch, switchBranch
@@ -236,13 +236,9 @@ export default function DashboardLayout() {
   const [isUpdatingProfile, setIsUpdatingProfile] = useState(false);
   
   const [showNotifications, setShowNotifications] = useState(false);
-  const [showBetaMenu, setShowBetaMenu] = useState(false);
-  const [betaSwitchingKey, setBetaSwitchingKey] = useState('');
-  const [seedingDummy, setSeedingDummy] = useState(false);
 
   const userMenuRef = useRef(null);
   const notifRef = useRef(null);
-  const betaMenuRef = useRef(null);
 
   useEffect(() => {
     const handleClickOutside = (event) => {
@@ -251,9 +247,6 @@ export default function DashboardLayout() {
       }
       if (notifRef.current && !notifRef.current.contains(event.target)) {
         setShowNotifications(false);
-      }
-      if (betaMenuRef.current && !betaMenuRef.current.contains(event.target)) {
-        setShowBetaMenu(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -284,7 +277,7 @@ export default function DashboardLayout() {
   const isHeadBarUser = !isRekanBarExplicit && (subRoleUpper === 'HEAD_BAR' || rawRoleLower === 'head bar');
   const role = (rawRole === 'SuperAdmin' || rawRoleLower === 'super admin')
     ? 'Super Admin'
-    : (rawRole === 'Admin  Owner' || rawRoleLower.includes('owner'))
+    : (rawRole === 'Admin  Owner' || ['owner', 'admin', 'admin / owner'].includes(rawRoleLower))
       ? 'Admin / Owner'
       : (rawRoleLower === 'barista' || rawRoleLower === 'bar' || rawRoleLower === 'head bar' || rawRoleLower === 'rekan bar')
         ? 'Bar'
@@ -452,40 +445,6 @@ export default function DashboardLayout() {
       // ignore storage errors
     }
   }, [loadingData, activeUser?.id, isSuperAdmin, spotlightMode, urgentRecap.totalCount]);
-
-  const betaPresets = typeof api.getBetaTestingPresets === 'function' ? api.getBetaTestingPresets() : [];
-
-  const handleQuickSwitchBeta = async (preset) => {
-    if (!preset || betaSwitchingKey || seedingDummy) return;
-    setBetaSwitchingKey(preset.key);
-    try {
-      await api.loginWithBetaShortcut(preset.key);
-      await checkCurrentAuth();
-      await refreshData();
-      setShowBetaMenu(false);
-      navigate('/dashboard');
-      showToast(`Berpindah ke akun ${preset.label} (${preset.branchCode})`, 'success');
-    } catch (err) {
-      showToast(err?.message || 'Gagal berpindah akun Beta Testing', 'error');
-    } finally {
-      setBetaSwitchingKey('');
-    }
-  };
-
-  const handleSeedDummyData = async () => {
-    if (seedingDummy || betaSwitchingKey) return;
-    setSeedingDummy(true);
-    try {
-      await api.seedBetaTestingDummyData();
-      await refreshData();
-      setShowBetaMenu(false);
-      showToast('Data demo Beta Testing berhasil dimuat ulang!', 'success');
-    } catch (err) {
-      showToast(err?.message || 'Gagal memuat ulang data dummy Beta Testing', 'error');
-    } finally {
-      setSeedingDummy(false);
-    }
-  };
 
   // ==========================================
   // SUPERADMIN NOTIFICATIONS (Reset Requests)
@@ -889,39 +848,6 @@ export default function DashboardLayout() {
               )}
 
 
-              {/* Tombol Shortcut Beta Testing (Viewport-Safe di Mobile & Desktop) */}
-              {betaPresets.length > 0 && (
-                <div className="relative" ref={betaMenuRef}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowBetaMenu(!showBetaMenu);
-                      setShowNotifications(false);
-                    }}
-                    title="Shortcut Ganti Akun & Data Dummy Beta Testing"
-                    aria-label="Shortcut Beta Testing"
-                    className="btn hover:opacity-90 transition-opacity flex items-center justify-center gap-1.5"
-                    style={{
-                      background: showBetaMenu ? 'var(--accent)' : 'rgba(16, 185, 129, 0.12)',
-                      border: '1px solid rgba(16, 185, 129, 0.45)',
-                      borderRadius: '10px',
-                      padding: '6px 10px',
-                      minHeight: '38px',
-                      color: showBetaMenu ? '#ffffff' : '#059669',
-                      fontSize: '0.78rem',
-                      fontWeight: 700,
-                      flexShrink: 0
-                    }}
-                  >
-                    <Store size={15} />
-                    <span className="inline sm:hidden text-[11px] font-bold">Beta</span>
-                    <span className="hidden sm:inline">Shortcut Beta</span>
-                  </button>
-
-{/* Panel Shortcut Beta Testing dirender di level root agar bebas dari clipping backdrop-blur header (Nia P0 Fix) */}
-                </div>
-              )}
-
               {/* Tombol Panduan Desktop/Tablet (>= 640px) */}
               <button
                 className="hidden sm:flex btn hover:opacity-85 transition-opacity items-center justify-center gap-1.5"
@@ -960,7 +886,6 @@ export default function DashboardLayout() {
                   className="btn hover:bg-[var(--bg-tertiary)] transition-colors flex items-center justify-center relative"
                   onClick={() => {
                     if (isSuperAdmin) { setShowNotifications(!showNotifications); } else { setShowUrgentModal(true); }
-                    setShowBetaMenu(false);
                   }}
                   title="Notifikasi Sistem"
                   aria-label="Notifikasi Sistem"
@@ -1128,112 +1053,6 @@ export default function DashboardLayout() {
           </AnimatePresence>
         </section>
       </main>
-
-      {/* Root-Level Viewport-Safe Shortcut Beta Testing Modal / Bottom Sheet (Nia P0 Fix — Zero Left Clipping) */}
-      {showBetaMenu && betaPresets.length > 0 && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(15, 23, 42, 0.45)',
-            backdropFilter: 'blur(3px)',
-            zIndex: 9998,
-            display: 'flex',
-            alignItems: isMobile ? 'flex-end' : 'flex-start',
-            justifyContent: isMobile ? 'center' : 'flex-end',
-            padding: isMobile ? '12px 12px 78px 12px' : '68px 24px 24px 24px'
-          }}
-          onClick={() => setShowBetaMenu(false)}
-        >
-          <div
-            ref={betaMenuRef}
-            style={{
-              width: '100%',
-              maxWidth: isMobile ? '440px' : '360px',
-              background: 'var(--bg-secondary)',
-              border: '1px solid var(--border)',
-              borderRadius: '20px',
-              boxShadow: '0 24px 48px rgba(0, 0, 0, 0.28)',
-              padding: '16px',
-              zIndex: 9999
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between pb-3 mb-3 border-b border-[var(--border)]">
-              <div>
-                <div className="text-xs font-extrabold text-[var(--text-primary)] uppercase tracking-wide">
-                  Shortcut Beta Testing
-                </div>
-                <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
-                  {currentTenant?.company_name || 'Barventis'} • Multi-Cabang
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowBetaMenu(false)}
-                aria-label="Tutup Shortcut Beta"
-                className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)]"
-              >
-                <X size={17} />
-              </button>
-            </div>
-
-            <div className="flex flex-col gap-2 max-h-[52vh] overflow-y-auto pr-0.5">
-              {betaPresets.map((p) => {
-                const isCurrent =
-                  activeUser?.preset_key === p.key ||
-                  (activeUser?.email?.toLowerCase() === p.email.toLowerCase() &&
-                    String(activeUser?.role || '').toLowerCase() === String(p.role || '').toLowerCase());
-                const isBusy = betaSwitchingKey === p.key;
-                return (
-                  <button
-                    key={p.key}
-                    type="button"
-                    disabled={Boolean(betaSwitchingKey) || seedingDummy}
-                    onClick={() => handleQuickSwitchBeta(p)}
-                    className={`w-full text-left px-3.5 py-2.5 rounded-xl border transition-all flex items-center justify-between gap-2.5 ${
-                      isCurrent
-                        ? 'border-[var(--accent)] bg-[var(--accent-glow)]'
-                        : 'border-[var(--border)] bg-[var(--bg-primary)] hover:bg-[var(--bg-tertiary)]'
-                    }`}
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-xs font-bold text-[var(--text-primary)]">
-                          {p.label}
-                        </span>
-                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[var(--bg-secondary)] text-[var(--accent)] border border-[var(--border)]">
-                          {p.branchCode}
-                        </span>
-                      </div>
-                      {p.sublabel && (
-                        <div className="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">
-                          {p.sublabel}
-                        </div>
-                      )}
-                    </div>
-                    <span className="text-[11px] font-bold px-3 py-1.5 rounded-lg bg-[var(--accent)] text-[var(--text-inverse)] shrink-0">
-                      {isBusy ? 'Masuk...' : isCurrent ? 'Aktif' : 'Masuk'}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="mt-3 pt-3 border-t border-[var(--border)]">
-              <button
-                type="button"
-                disabled={seedingDummy || Boolean(betaSwitchingKey)}
-                onClick={handleSeedDummyData}
-                className="w-full py-2.5 px-3 rounded-xl text-xs font-bold border border-[var(--accent)] bg-[var(--accent-glow)] text-[var(--accent)] hover:opacity-90 transition-opacity flex items-center justify-center gap-1.5"
-              >
-                <RefreshCw size={13} className={seedingDummy ? 'animate-spin' : ''} />
-                {seedingDummy ? 'Memuat Data Dummy...' : 'Muat / Reset Data Dummy (BSD & Kasuna)'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       <ContextualFloatingNav isSidebarOpen={isSidebarOpen} />
 
@@ -1526,6 +1345,12 @@ export default function DashboardLayout() {
           
           {isTenant && hasAccess(['Owner', 'Bar', 'Staff']) && (
             <NavLink onClick={() => document.getElementById('mobile-more-menu').classList.add('hidden')} to={`${basePath}/cost-report`} className="p-4 rounded-xl bg-[var(--bg-primary)] flex items-center gap-3"><Calculator size={20} /> Cost Control</NavLink>
+          )}
+          {isTenant && role === 'Admin / Owner' && (
+            <NavLink onClick={() => document.getElementById('mobile-more-menu').classList.add('hidden')}
+              to={`${basePath}/kelola-akun`} className="p-4 rounded-xl bg-[var(--bg-primary)] flex items-center gap-3">
+              <Users size={20} /> Kelola Akun
+            </NavLink>
           )}
           {isTenant && hasAccess(['Owner']) && (
             <NavLink onClick={() => document.getElementById('mobile-more-menu').classList.add('hidden')} to={`${basePath}/sistem`} className="p-4 rounded-xl bg-[var(--bg-primary)] flex items-center gap-3"><Settings size={20} /> Pengaturan & Sistem</NavLink>

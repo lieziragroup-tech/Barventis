@@ -12,6 +12,7 @@ import {
   Settings,
   Building2,
   AlertCircle,
+  Users,
   Tag
 } from 'lucide-react';
 
@@ -162,6 +163,7 @@ export function getSidebarGroupsForRole({
     items: [
       { to: basePath, exact: true, label: 'Dashboard', subtitle: 'Keuntungan vs pengeluaran & ringkasan bisnis', icon: LayoutDashboard },
       { to: `${basePath}/cost-report`, label: 'Cost Control', subtitle: 'ESB vs aktual & catatan selisih Head Bar', icon: BarChart3 },
+      ...(['Admin / Owner', 'Owner', 'Admin'].includes(role) ? [{ to: `${basePath}/kelola-akun`, label: 'Kelola Akun', subtitle: 'Undangan dan penugasan akun operasional', icon: Users }] : []),
       { to: `${basePath}/pantauan`, label: 'Pantauan', subtitle: 'Stok, PO, mutasi & olah bahan (baca saja)', icon: PackageCheck },
       { to: `${basePath}/excel-berita-acara`, label: 'Berita Acara', subtitle: 'Konfirmasi waste/breakage & arsip PDF', icon: FileCheck2 }
     ]

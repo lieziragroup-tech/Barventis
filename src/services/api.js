@@ -1262,52 +1262,15 @@ export const api = {
     }
 
     // 2. Fetch user profile
-    let { data: userProfile, error: profileErr } = await supabase
+    const { data: userProfile, error: profileErr } = await supabase
       .from('users')
       .select('*')
       .eq('id', authData.user.id)
       .maybeSingle();
 
-    if (!userProfile) {
-      // Auto-recover for missing profile (e.g., registered via Supabase dashboard or RPC failure)
-      const meta = authData.user.user_metadata || {};
-      const name = meta.name || authData.user.email?.split('@')[0] || 'Admin';
-      const role = meta.role || 'Admin / Owner';
-      const tenantName = meta.tenant_name || ('resto_' + Math.floor(Math.random() * 10000));
-      const companyName = meta.company_name || 'My Resto';
-
-      let tenantId;
-      const { data: existingTenant } = await supabase.from('tenants').select('id').eq('name', tenantName).maybeSingle();
-      
-      if (existingTenant) {
-        tenantId = existingTenant.id;
-      } else {
-        const { data: newTenant } = await supabase.from('tenants').insert({ name: tenantName, company_name: companyName }).select('id').maybeSingle();
-        if (newTenant) tenantId = newTenant.id;
-      }
-
-      if (tenantId) {
-        const { data: newProfile } = await supabase.from('users').insert({
-          id: authData.user.id,
-          tenant_id: tenantId,
-          name: name,
-          email: authData.user.email,
-          role: role
-        }).select('*').maybeSingle();
-        
-        if (newProfile) {
-          userProfile = newProfile;
-        }
-      }
-
-      if (!userProfile) {
-        throw new Error("Profile pengguna tidak ditemukan. Database RLS mungkin memblokir auto-recovery. Silakan jalankan script SQL setup atau daftar ulang.");
-      }
-    }
-
-    if (profileErr || !userProfile) {
+    if (profileErr || !userProfile || userProfile.is_active === false) {
       await supabase.auth.signOut();
-      throw new Error('Profil user tidak ditemukan: ' + (profileErr?.message || 'Data kosong dan gagal dipulihkan otomatis.'));
+      throw new Error('Akses akun tidak tersedia. Hubungi pengelola restoran.');
     }
 
     let tenant;
@@ -1365,124 +1328,19 @@ export const api = {
     };
   },
 
-  register: async (name, companyName, adminName, email, password) => {
-    const formattedTenantName = name.toLowerCase().replace(/[^a-z0-9]/g, '');
-
-    // 1. Cek duplikasi tenant terlebih dahulu
-    const { data: existingTenant } = await supabase
-      .from('tenants')
-      .select('id')
-      .eq('name', formattedTenantName)
-      .maybeSingle();
-
-    if (existingTenant) {
-      throw new Error('Nama ID Resto / Tenant ini sudah digunakan. Coba nama lain.');
-    }
-
-    // 2. Buat akun Auth DULU! (mencegah unauthenticated table pollution - SEC-002)
-    const { data: authData, error: signupErr } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        data: {
-          name: adminName,
-          tenant_name: formattedTenantName,
-          company_name: companyName,
-          role: 'Admin / Owner'
-        }
-      }
-    });
-
-    if (signupErr || !authData.user) {
-      throw new Error('Gagal mendaftarkan admin: ' + (signupErr?.message || 'Menunggu verifikasi email'));
-    }
-
-    // 3. Panggil RPC untuk membentuk Tenant dan menautkan Profile (atomic operation)
-    const { data: rpcData, error: rpcErr } = await supabase.rpc('register_new_tenant_with_profile', {
-      p_name: formattedTenantName,
-      p_company_name: companyName,
-      p_admin_name: adminName
-    });
-
-    if (rpcErr) {
-      throw new Error('Auth berhasil, tetapi gagal setup data Resto: ' + rpcErr.message + '. Anda mungkin butuh eksekusi script FEATURE_register_tenant_rpc.sql di server.');
-    }
-
-    try { await logAudit('REGISTER', `Pendaftaran akun resto baru ${companyName} berhasil oleh ${adminName}.`); } catch { /* ignore: best-effort */ }
-
-    return {
-      token: authData.session?.access_token,
-      tenant: { name: rpcData.tenant_name, company_name: rpcData.company_name },
-      user: { id: rpcData.user_id, name: adminName, email: email, role: 'Admin / Owner', tenant_id: rpcData.tenant_id, tenant_name: rpcData.tenant_name }
-    };
-  },
-
   registerWithToken: async (name, email, password, token) => {
-    // 1. Re-validate the invitation server-side (client SDK) right before using it,
-    //    and grab tenant_id + branch_id so we can assign the user's branch.
-    const { data: invite, error: inviteErr } = await supabase
-      .from('invitations')
-      .select('id, tenant_id, branch_id, is_used, expires_at, invite_role')
-      .eq('token', token)
-      .single();
-
-    if (inviteErr || !invite) {
-      throw new Error('Undangan tidak ditemukan atau tidak valid.');
-    }
-    if (invite.is_used) {
-      throw new Error('Undangan ini sudah pernah dipakai.');
-    }
-    if (new Date(invite.expires_at) < new Date()) {
-      throw new Error('Undangan ini sudah kadaluarsa.');
-    }
-
-    const assignedRole = invite.invite_role || 'Staff';
-    const assignedBranchId = invite.branch_id || null;
-
-    // 2. Create the Supabase Auth user
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
       options: {
-        data: {
-          name: name,
-          tenant_id: invite.tenant_id,
-          branch_id: assignedBranchId,
-          role: assignedRole,
-          invite_token: token,
-        }
-      }
+        data: { name, invite_token: token },
+        emailRedirectTo: new URL('/login', window.location.origin).href,
+      },
     });
-    if (error || !data.user) {
-      console.error("Detailed Supabase signUp error:", error);
-      throw new Error(
-        error?.message ||
-        'Terjadi kesalahan internal (500) di Supabase atau menunggu verifikasi email.'
-      );
+    if (error || !data?.user) {
+      throw new Error('Pendaftaran gagal. Periksa email, kata sandi, dan apakah undangan masih berlaku.');
     }
-
-    // 3. Fallback / ensure branch_id is persisted on public.users
-    const { data: profileCheck } = await supabase.from('users').select('id, branch_id').eq('id', data.user.id).maybeSingle();
-    if (!profileCheck) {
-      const { error: insertErr } = await supabase.from('users').insert({
-        id: data.user.id,
-        tenant_id: invite.tenant_id,
-        branch_id: assignedBranchId,
-        name: name,
-        email: email,
-        role: assignedRole
-      });
-      if (insertErr) {
-        throw new Error('Akun berhasil dibuat, tapi gagal menyimpan profil: ' + insertErr.message);
-      }
-    } else if (assignedBranchId && !profileCheck.branch_id) {
-      await supabase.from('users').update({ branch_id: assignedBranchId }).eq('id', data.user.id);
-    }
-
-    // 4. Mark the invitation as used so the same link can't be reused
-    await supabase.from('invitations').update({ is_used: true }).eq('id', invite.id);
-
-    return data.user;
+    return Boolean(data.session);
   },
 
   logout: async () => {
@@ -1556,13 +1414,13 @@ export const api = {
     // 1. Ambil profil user murni tanpa JOIN relasional yang berisiko 400 Bad Request
     const { data: userProfile, error } = await supabase
       .from('users')
-      .select('id, tenant_id, branch_id, name, email, role, sub_role, nip')
+      .select('id, tenant_id, branch_id, name, email, role, sub_role, nip, is_active')
       .eq('id', session.user.id)
       .maybeSingle();
 
-    if (error || !userProfile) {
-      console.error('[API] User fetch error:', error);
-      throw new Error('Profil tidak ditemukan.');
+    if (error) throw error;
+    if (!userProfile || userProfile.is_active === false) {
+      throw Object.assign(new Error('Akses akun tidak tersedia.'), { code: 'ACCOUNT_ACCESS_DENIED' });
     }
 
     let tenantName = '';
@@ -1573,15 +1431,8 @@ export const api = {
     let lockedUntilMonth = null;
     let lockedUntilYear = null;
 
-    let effectiveRole = userProfile.role;
-    let effectiveName = userProfile.name;
-    let activePresetKey = null;
-
-    // v4.3: Tidak ada lagi spoofing role via sessionStorage; role, sub_role, dan branch_id
-    // selalu dibaca murni dari akun Supabase Auth & public.users masing-masing.
-    if (typeof sessionStorage !== 'undefined') {
-      sessionStorage.removeItem('bv_beta_role_override');
-    }
+    const effectiveRole = userProfile.role;
+    const effectiveName = userProfile.name;
 
     const roleLower = (effectiveRole || '').toLowerCase().replace(/\s+/g, '');
     const isSuper = roleLower === 'superadmin' || roleLower === 'super admin';
@@ -1617,10 +1468,10 @@ export const api = {
       branch_id: userProfile.branch_id,
       name: effectiveName,
       email: userProfile.email,
+      is_active: userProfile.is_active !== false,
       role: effectiveRole,
       sub_role: userProfile.sub_role || null,
       nip: userProfile.nip || '-',
-      preset_key: activePresetKey,
       tenant_name: tenantName,
       company_name: companyName,
       is_pos_enabled: isPosEnabled,
@@ -1653,215 +1504,6 @@ export const api = {
     return fullProfile;
   },
 
-  // --- BETA TESTING SHORTCUTS & DUMMY SEEDER (RESTO UMATIS: BSD & KASUNA) ---
-  getBetaTestingPresets: () => {
-    if (import.meta.env?.VITE_ENABLE_TRIAL_SHORTCUT !== 'true') return [];
-    return [
-    {
-      key: 'OWNER_UMATIS',
-      label: 'Owner Resto Umatis',
-      sublabel: 'Akses Penuh Multi-Cabang (BSD, Kasuna & Central)',
-      email: 'owner.umatis@umatis.id',
-      password: 'UmatisTrial2026!',
-      name: 'Owner Resto Umatis',
-      role: 'Owner',
-      subRole: 'OWNER',
-      branchCode: 'BSD',
-      badge: 'OWNER • MULTI-CABANG'
-    },
-    {
-      key: 'CENTRAL_UMATIS',
-      label: 'Gudang Central Umatis',
-      sublabel: 'Dashboard Central, Mutasi ke Cabang (Rp 0), PO Central & Stok',
-      email: 'central.umatis@umatis.id',
-      password: 'UmatisTrial2026!',
-      name: 'Staf Gudang Central',
-      role: 'Central',
-      subRole: 'CENTRAL',
-      branchCode: 'CENTRAL',
-      badge: 'CENTRAL • GUDANG PUSAT'
-    },
-    {
-      key: 'PURCHASING_UMATIS',
-      label: 'Purchasing & PO Umatis',
-      sublabel: 'Pembuatan PO, Komparasi Harga, Matriks Tgl 1–31 & Supplier',
-      email: 'purchasing.umatis@umatis.id',
-      password: 'UmatisTrial2026!',
-      name: 'Staf Purchasing & PO',
-      role: 'Purchasing',
-      subRole: 'PURCHASING',
-      branchCode: 'BSD',
-      badge: 'PURCHASING • PO'
-    },
-    {
-      key: 'HEAD_BAR_BSD',
-      label: 'Head Bar BSD (Irpan)',
-      sublabel: 'Daily Inventory, Stock Opname, ACC Order Central, Cost Control & BA',
-      email: 'headbar.bsd@umatis.id',
-      password: 'UmatisTrial2026!',
-      name: 'Irpan (Head Bar BSD)',
-      role: 'Bar',
-      subRole: 'HEAD_BAR',
-      branchCode: 'BSD',
-      badge: 'HEAD BAR • BSD'
-    },
-    {
-      key: 'BAR_BSD',
-      label: 'Bar BSD (Ayat)',
-      sublabel: 'Daily Inventory, olah bahan, dan penerimaan barang BSD',
-      email: 'bar.bsd@umatis.id',
-      password: 'UmatisTrial2026!',
-      name: 'Ayat (Bar BSD)',
-      role: 'Bar',
-      subRole: 'REKAN_BAR',
-      branchCode: 'BSD',
-      badge: 'BAR • BSD'
-    },
-    {
-      key: 'HEAD_BAR_KASUNA',
-      label: 'Head Bar Kasuna',
-      sublabel: 'Operasional Head Bar, Opname, Cost Control & BA Cabang Kasuna',
-      email: 'headbar.kasuna@umatis.id',
-      password: 'UmatisTrial2026!',
-      name: 'Head Bar Kasuna',
-      role: 'Bar',
-      subRole: 'HEAD_BAR',
-      branchCode: 'KASUNA',
-      badge: 'HEAD BAR • KASUNA'
-    },
-    {
-      key: 'BAR_KASUNA',
-      label: 'Bar Kasuna',
-      sublabel: 'Daily Inventory, Produksi, PO Bar & Mutasi Cabang Kasuna',
-      email: 'bar.kasuna@umatis.id',
-      password: 'UmatisTrial2026!',
-      name: 'Bar Kasuna',
-      role: 'Bar',
-      subRole: 'REKAN_BAR',
-      branchCode: 'KASUNA',
-      badge: 'BAR • KASUNA'
-    }
-    ];
-  },
-
-  loginWithBetaShortcut: async (presetKey) => {
-    const presets = api.getBetaTestingPresets();
-    const preset = presets.find(p => p.key === presetKey) || presets[0];
-    if (!preset) throw new Error('Preset akun trial tidak ditemukan.');
-
-    if (typeof sessionStorage !== 'undefined') {
-      sessionStorage.removeItem('bv_cached_profile');
-      sessionStorage.removeItem('bv_beta_role_override');
-      sessionStorage.setItem('bv_preferred_branch_code', preset.branchCode);
-    }
-    activeTenantId = null;
-    activeUserId = null;
-    activeBranchId = null;
-    activeUserRole = null;
-
-    // Bersihkan sesi akun sebelumnya agar benar-benar login sebagai user_id terpisah
-    await supabase.auth.signOut().catch(() => {});
-
-    // 1. Login langsung ke akun Supabase Auth masing-masing
-    let { data: authData, error: authErr } = await supabase.auth.signInWithPassword({
-      email: preset.email,
-      password: preset.password
-    });
-
-    // 2. Self-healing provisioning via RPC v19 jika akun belum dibuat di Supabase Auth
-    if (authErr || !authData?.user) {
-      try {
-        await supabase.rpc('prepare_trial_signup_v19', { p_email: preset.email });
-      } catch {
-        // Fallback jika RPC belum dijalankan
-      }
-
-      const { data: signUpData, error: signUpErr } = await supabase.auth.signUp({
-        email: preset.email,
-        password: preset.password,
-        options: {
-          data: {
-            name: preset.name,
-            role: preset.role,
-            sub_role: preset.subRole,
-            company_name: 'Resto Umatis'
-          }
-        }
-      });
-
-      if (signUpData?.user?.id) {
-        try {
-          await supabase.rpc('bind_trial_user_profile_v19', {
-            p_user_id: signUpData.user.id,
-            p_preset_key: preset.key,
-            p_email: preset.email,
-            p_name: preset.name
-          });
-        } catch (bindErr) {
-          console.warn('[TrialShortcut] bind_trial_user_profile_v19 warning:', bindErr);
-        }
-      }
-
-      if (signUpData?.session?.user) {
-        authData = signUpData;
-        authErr = null;
-      } else {
-        const retry = await supabase.auth.signInWithPassword({
-          email: preset.email,
-          password: preset.password
-        });
-        authData = retry.data;
-        authErr = retry.error;
-        if (authErr && signUpErr) {
-          throw new Error(
-            'Gagal masuk akun trial (' + preset.email + '): ' +
-            (authErr.message || signUpErr.message) +
-            '. Jalankan file Barventis_v4.3_Trial_Accounts_RPC.sql di Supabase SQL Editor terlebih dahulu.'
-          );
-        }
-      }
-    } else if (authData?.user?.id) {
-      // Pastikan profil public.users selalu sinkron dengan role, sub_role, dan branch_id asli
-      try {
-        await supabase.rpc('bind_trial_user_profile_v19', {
-          p_user_id: authData.user.id,
-          p_preset_key: preset.key,
-          p_email: preset.email,
-          p_name: preset.name
-        });
-      } catch {
-        // Ignore if already bound
-      }
-    }
-
-    if (!authData?.user?.id) {
-      throw new Error('Gagal menginisialisasi sesi akun trial. Jalankan Barventis_v4.3_Trial_Accounts_RPC.sql terlebih dahulu.');
-    }
-
-    // Sinkronkan role dan nama akun demo tanpa mengganti tenant atau cabang profil.
-    try {
-      await supabase
-        .from('users')
-        .update({ role: preset.role, name: preset.name })
-        .eq('id', authData.user.id);
-    } catch {
-      // ignore if RLS blocks direct role update; sessionStorage override handles it
-    }
-
-    const profile = await api.revalidateProfile();
-    if (profile?.branch_id) {
-      api.setActiveBranch(profile.branch_id);
-    }
-    return profile;
-  },
-
-  seedBetaTestingDummyData: async () => {
-    const { data, error } = await supabase.rpc('seed_beta_testing_dummy_data_v13');
-    if (error) {
-      throw new Error('Gagal memuat data dummy Beta Testing: ' + error.message);
-    }
-    return data;
-  },
   // 1.5 Tenant Invitations
   generateTenantInvite: async (tenantId, role = 'Admin / Owner', branchId = null) => {
     const expiresAt = new Date();
@@ -1888,7 +1530,7 @@ export const api = {
 
     // Return full URL
     const baseUrl = window.location.origin;
-    return `${baseUrl}/login?token=${data.token}`;
+    return `${baseUrl}/login?invite=${data.token}`;
   },
 
   // --- LEDGER TRANSACTIONS ---
@@ -7085,7 +6727,7 @@ export const api = {
   },
 
   // --- MULTI-BRANCH MANAGEMENT & CLONING ---
-  getBranches: async () => {
+  getBranches: async ({ throwOnError = false } = {}) => {
     const tenantId = await getActiveTenantId();
     if (!tenantId) return [];
     const fromFn = supabase.unscopedFrom ? supabase.unscopedFrom : supabase.from;
@@ -7095,6 +6737,7 @@ export const api = {
       .order('is_central', { ascending: false })
       .order('created_at', { ascending: true });
     if (error) {
+      if (throwOnError) throw new Error('Daftar cabang gagal dimuat.');
       console.warn('Error fetching branches:', error.message);
       return [];
     }

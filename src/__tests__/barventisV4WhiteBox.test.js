@@ -27,7 +27,7 @@ describe('Barventis v4.0 White-Box Hardening Verification (DEF-01 .. DEF-10)', (
 
   it('DEF-06: api.js revalidateProfile memuat kolom sub_role dan nip', () => {
     const api = readSrc('src/services/api.js');
-    expect(api).toContain(".select('id, tenant_id, branch_id, name, email, role, sub_role, nip')");
+    expect(api).toContain(".select('id, tenant_id, branch_id, name, email, role, sub_role, nip, is_active')");
   });
 
   it('DEF-07: Nol pemanggilan native alert() dan window.prompt() pada seluruh halaman operasional', () => {

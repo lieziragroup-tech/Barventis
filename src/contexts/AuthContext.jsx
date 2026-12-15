@@ -8,17 +8,6 @@ const AuthContext = createContext();
 
 export const useAuth = () => useContext(AuthContext);
 
-// Read instant profile from cache to render UI immediately (< 50ms)
-const getInitialProfile = () => {
-  if (typeof sessionStorage === 'undefined') return null;
-  try {
-    const raw = sessionStorage.getItem('bv_cached_profile');
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
-};
-
 // Clear stale or corrupted Supabase refresh tokens from localStorage when 400 refresh_token occurs
 const purgeCorruptSupabaseTokens = () => {
   if (typeof localStorage === 'undefined') return;
@@ -37,17 +26,14 @@ const purgeCorruptSupabaseTokens = () => {
 };
 
 export const AuthProvider = ({ children }) => {
-  const initialCached = getInitialProfile();
-  const [activeUser, setActiveUser] = useState(initialCached);
-  const [isAuthenticated, setIsAuthenticated] = useState(!!initialCached);
-  const [tenantName, setTenantName] = useState(initialCached?.tenant_name || '');
-  // If cache exists, set loading=false immediately! Zero-wait for user.
-  const [loading, setLoading] = useState(!initialCached);
-  
-  const isFetchingProfileRef = useRef(false);
+  const [activeUser, setActiveUser] = useState(null);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [tenantName, setTenantName] = useState('');
+  const [loading, setLoading] = useState(true);
+  const profileCheckRef = useRef(0);
 
   const applyProfile = useCallback((profile) => {
-    if (!profile) return;
+    if (!profile || profile.is_active === false) return;
     setActiveUser(profile);
     setTenantName(profile.tenant_name || '');
     setIsAuthenticated(true);
@@ -66,6 +52,7 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   const clearAuth = useCallback(() => {
+    profileCheckRef.current += 1;
     setIsAuthenticated(false);
     setActiveUser(null);
     setTenantName('');
@@ -77,107 +64,56 @@ export const AuthProvider = ({ children }) => {
     stopAutoFlush();
   }, []);
 
-  // Exposed checkCurrentAuth so Beta Shortcut switcher & AuthScreen can refresh profile state without "ie is not a function"
   const checkCurrentAuth = useCallback(async () => {
+    const request = ++profileCheckRef.current;
     try {
       const { data, error } = await supabase.auth.getSession();
-      if (error) {
-        const msg = String(error.message || '').toLowerCase();
-        if (msg.includes('refresh token') || msg.includes('invalid') || error.status === 400) {
-          purgeCorruptSupabaseTokens();
-          await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
-        }
+      if (request !== profileCheckRef.current) return null;
+      if (error) throw error;
+      if (!data?.session?.user) {
         clearAuth();
         return null;
       }
-
-      const session = data?.session;
-      if (session?.user) {
-        if (isFetchingProfileRef.current) return null;
-        isFetchingProfileRef.current = true;
-        try {
-          const profile = await api.revalidateProfile();
-          if (profile) {
-            applyProfile(profile);
-            return profile;
-          }
-        } catch (err) {
-          console.error('[Auth Flow] Profile error:', err);
-          const fallbackCached = getInitialProfile();
-          if (fallbackCached) {
-            applyProfile(fallbackCached);
-            return fallbackCached;
-          }
-          clearAuth();
-        } finally {
-          isFetchingProfileRef.current = false;
-        }
-      } else {
-        const fallbackCached = getInitialProfile();
-        if (fallbackCached && fallbackCached.is_beta_shortcut) {
-          applyProfile(fallbackCached);
-          return fallbackCached;
-        }
-        clearAuth();
-      }
-    } catch (e) {
-      console.warn('[Auth Flow] Session check exception:', e);
-      const fallbackCached = getInitialProfile();
-      if (fallbackCached && fallbackCached.is_beta_shortcut) {
-        applyProfile(fallbackCached);
-        return fallbackCached;
-      }
+      const profile = await api.revalidateProfile();
+      if (request !== profileCheckRef.current) return null;
+      applyProfile(profile);
+      return profile;
+    } catch (error) {
+      if (request !== profileCheckRef.current) return null;
+      const message = String(error.message || '').toLowerCase();
+      const invalidSession = message.includes('refresh token') || error.status === 400;
+      const deniedAccount = ['ACCOUNT_ACCESS_DENIED', '42501'].includes(error.code);
+      if (invalidSession) purgeCorruptSupabaseTokens();
       clearAuth();
-    } finally {
-      setLoading(false);
+      if (invalidSession || deniedAccount) {
+        await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+      }
+      return null;
     }
-    return null;
   }, [applyProfile, clearAuth]);
 
-  // Fast direct session check on mount (bypass onAuthStateChange delay)
   useEffect(() => {
-    let isMounted = true;
-
-    // Safety timeout: Never hang loading more than 2 seconds under any circumstance
-    const safetyTimer = setTimeout(() => {
-      if (isMounted) setLoading(false);
-    }, 2000);
-
-    checkCurrentAuth();
-
-    // Listener for login/logout events
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
-      if (event === 'TOKEN_REFRESHED' && !session) {
-        purgeCorruptSupabaseTokens();
-      }
-      if (event === 'SIGNED_OUT' || !session) {
-        const fallbackCached = getInitialProfile();
-        if (fallbackCached && fallbackCached.is_beta_shortcut) {
-          if (isMounted) applyProfile(fallbackCached);
-          return;
-        }
-        if (isMounted) clearAuth();
-      } else if (event === 'SIGNED_IN') {
-        if (isMounted && !isFetchingProfileRef.current) {
-          isFetchingProfileRef.current = true;
-          try {
-            const profile = await api.revalidateProfile();
-            if (isMounted && profile) applyProfile(profile);
-          } catch (e) {
-            console.error('[Auth Flow] Signed in profile error:', e);
-          } finally {
-            isFetchingProfileRef.current = false;
-          }
-        }
+    void checkCurrentAuth();
+    let refreshTimer;
+    const refreshProfile = () => { void checkCurrentAuth(); };
+    window.addEventListener('focus', refreshProfile);
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_OUT') {
+        clearTimeout(refreshTimer);
+        clearAuth();
+      } else if (session && (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED')) {
+        // Supabase auth callbacks must finish before querying the profile again.
+        clearTimeout(refreshTimer);
+        refreshTimer = setTimeout(refreshProfile, 0);
       }
     });
 
     return () => {
-      isMounted = false;
-      clearTimeout(safetyTimer);
+      clearTimeout(refreshTimer);
+      window.removeEventListener('focus', refreshProfile);
       subscription.unsubscribe();
     };
-  }, [applyProfile, clearAuth, checkCurrentAuth]);
+  }, [clearAuth, checkCurrentAuth]);
 
   const logout = useCallback(async () => {
     try {

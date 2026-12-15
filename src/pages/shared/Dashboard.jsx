@@ -21,10 +21,10 @@ import {
 } from '../../services/modules/roleBoundaryUtils';
 import { FocalActionBanner, StatusPill } from '../../components/dashboard/DashboardPrimitives';
 import OwnerExecutiveDashboard from '../../components/dashboard/OwnerExecutiveDashboard';
+import HeadBarDashboard from '../../components/dashboard/HeadBarDashboard';
 import { CHART_COLORS, ModernChartTooltip } from '../../components/shared/ChartDesignSystem';
 import {
   CentralDashboardView,
-  HeadBarDashboardView,
   RekanBarDashboardView,
 } from '../../components/dashboard/RoleOperationalDashboards';
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, PieChart, Pie, Cell } from 'recharts';
@@ -47,7 +47,7 @@ function summarizeOwnerPeriodMetrics(transactions = [], period = '') {
 export default function Dashboard() {
   const navigate = useNavigate();
   const { activeUser } = useAuth();
-  const { stock, unitConversionMap, branches, activeBranch, canSwitchBranch, switchBranch } = useData();
+  const { stock, unitConversionMap, branches, activeBranch, canSwitchBranch, switchBranch, loadingData } = useData();
 
   const dashboardRole = resolveDashboardRole(activeUser);
   const isOwnerRole = dashboardRole === DASHBOARD_ROLES.OWNER;
@@ -543,18 +543,27 @@ export default function Dashboard() {
   }
 
   if (isHeadBarRole) {
-    const branchLowStockItems = (stock || []).filter(item => Number(item.qty_resto || 0) < Number(item.min_stock || 15));
-    const branchPos = filterInvoicesForRole(invoicesList, DASHBOARD_ROLES.HEAD_BAR, activeBranch?.id);
-    const incomingTransfers = (shipmentsList || []).filter(
-      s => (!activeBranch?.id || String(s.to_branch_id) === String(activeBranch.id)) && !['RECEIVED', 'COMPLETED', 'CANCELLED'].includes(String(s.status || '').toUpperCase())
+    const headBarBranchId = activeUser?.branch_id;
+    const headBarBranchName = branches.find(branch => branch.id === headBarBranchId)?.name;
+    const belongsToBranch = (branchId) => Boolean(headBarBranchId) && branchId === headBarBranchId;
+    const branchStockItems = stock.filter(item => belongsToBranch(item.branch_id));
+    const branchLowStockItems = branchStockItems.filter(item => Number(item.qty_resto || 0) < Number(item.min_stock ?? 15));
+    const branchPos = filterInvoicesForRole(
+      invoicesList.filter(invoice => belongsToBranch(invoice.branch_id)), DASHBOARD_ROLES.HEAD_BAR, headBarBranchId,
+    );
+    const incomingTransfers = shipmentsList.filter(shipment =>
+      belongsToBranch(shipment.to_branch_id) && !['RECEIVED', 'COMPLETED', 'CANCELLED'].includes(String(shipment.status || '').toUpperCase()),
     );
     return (
-      <HeadBarDashboardView
-        activeBranchName={activeBranch?.name || 'Aktif'}
-        branchStockItems={stock || []}
+      <HeadBarDashboard
+        activeBranchName={headBarBranchName}
+        branchAssigned={Boolean(headBarBranchId)}
+        branchStockItems={branchStockItems}
         branchLowStockItems={branchLowStockItems}
         branchPos={branchPos}
         incomingTransfers={incomingTransfers}
+        loadingStock={loadingData}
+        loadingRoleData={loadingRoleData}
         navigate={navigate}
       />
     );
@@ -1016,6 +1025,7 @@ export default function Dashboard() {
         actualExpense={actualExpenseVal}
         theoreticalCogs={realCogsCost}
         wasteLoss={isAllBranches ? 0 : singleMetrics.wasteLoss}
+        loadingMetrics={isAllBranches ? loadingMultiBranch : isLoadingTx}
         onNavigate={navigate}
       />
     );

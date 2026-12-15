@@ -40,6 +40,7 @@ const InterBranchTransfer = lazyWithRetry(() => import('./pages/shared/InterBran
 const WasteLogs = lazyWithRetry(() => import('./pages/shared/WasteLogs'));
 const UsageRecap = lazyWithRetry(() => import('./pages/shared/UsageRecap'));
 const BeritaAcaraMonthly = lazyWithRetry(() => import('./pages/shared/BeritaAcaraMonthly'));
+const OwnerAccounts = lazyWithRetry(() => import('./pages/owner/OwnerAccounts'));
 const OwnerMonitorHub = lazyWithRetry(() => import('./pages/shared/OwnerMonitorHub'));
 const PosUpload = lazyWithRetry(() => import('./pages/shared/PosUpload'));
 const SoGlassAndTool = lazyWithRetry(() => import('./pages/shared/SoGlassAndTool'));
@@ -100,7 +101,7 @@ const AuthRoute = ({ children }) => {
   const { isAuthenticated, loading } = useAuth();
   const location = useLocation();
   const searchParams = new URLSearchParams(location.search || '');
-  const hasInviteToken = Boolean(searchParams.get('invite') || searchParams.get('token'));
+  const hasInviteToken = Boolean(searchParams.get('invite') || searchParams.get('token') || searchParams.get('managed_invite'));
 
   if (loading) return <LoadingSpinner />;
   if (isAuthenticated && !hasInviteToken) return <RootRedirect />;
@@ -234,6 +235,7 @@ export default function App() {
           <Route path="excel-cogs-beverage" element={<ProtectedRoute allowedRoles={PRICING_COGS_ROLES}><RouteErrorBoundary><Recipes /></RouteErrorBoundary></ProtectedRoute>} />
           <Route path="excel-cost-control" element={<ProtectedRoute allowedRoles={COST_REPORT_ROLES}><RouteErrorBoundary><CostControl /></RouteErrorBoundary></ProtectedRoute>} />
           <Route path="excel-berita-acara" element={<ProtectedRoute allowedRoles={COST_REPORT_ROLES}><RouteErrorBoundary><BeritaAcaraMonthly /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="kelola-akun" element={<ProtectedRoute allowedRoles={ADMIN_ROLES}><RouteErrorBoundary><OwnerAccounts /></RouteErrorBoundary></ProtectedRoute>} />
           <Route path="pantauan" element={<ProtectedRoute allowedRoles={['Admin / Owner', 'Admin  Owner', 'Owner', 'Super Admin', 'SuperAdmin']}><RouteErrorBoundary><OwnerMonitorHub /></RouteErrorBoundary></ProtectedRoute>} />
           <Route path="pos-upload" element={<ProtectedRoute allowedRoles={['Head Bar']}><RouteErrorBoundary><PosUpload /></RouteErrorBoundary></ProtectedRoute>} />
           <Route path="excel-split-bahan" element={<ProtectedRoute allowedRoles={DAILY_INVENTORY_ROLES}><RouteErrorBoundary><ZeroWasteSplitAndBarcode mode="SPLIT" /></RouteErrorBoundary></ProtectedRoute>} />

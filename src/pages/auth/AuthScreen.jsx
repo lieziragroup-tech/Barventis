@@ -1,18 +1,20 @@
 import { useState, useEffect } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../../services/api';
+import { staffAccounts } from '../../services/modules/staffAccounts';
 import { useAuth } from '../../contexts/AuthContext';
-import { Lock, Building, User, Mail, ShieldAlert, CheckCircle2, ArrowRight, Eye, EyeOff, Sparkles, Store, Zap, Database } from 'lucide-react';
+import { Lock, Building, User, Mail, ShieldAlert, CheckCircle2, ArrowRight, Eye, EyeOff } from 'lucide-react';
 import barventisIcon from '../../assets/barventis-icon.png';
 
 export default function AuthScreen() {
   const { checkCurrentAuth } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
+  const managedToken = new URLSearchParams(location.search).get('managed_invite');
   const [mode, setMode] = useState('login'); // 'login' | 'register' | 'invite'
   const [inviteToken, setInviteToken] = useState('');
+  const [managedInvite, setManagedInvite] = useState(null);
   const [loading, setLoading] = useState(false);
-  const [betaLoadingKey, setBetaLoadingKey] = useState('');
-  const [seedLoading, setSeedLoading] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
@@ -21,20 +23,35 @@ export default function AuthScreen() {
   const [loginData, setLoginData] = useState({ email: '', password: '' });
   const [inviteData, setInviteData] = useState({ name: '', email: '', password: '' });
 
-  const betaPresets = typeof api.getBetaTestingPresets === 'function' ? api.getBetaTestingPresets() : [];
-
   useEffect(() => {
     const params = new URLSearchParams(location.search);
-    const token = params.get('invite');
-    if (token) {
-      setInviteToken(token);
-      setMode('invite');
-    } else if (location.pathname === '/register') {
-      setMode('register');
-    } else {
-      setMode('login');
+    const token = params.get('invite') || params.get('token') || '';
+    setInviteToken(token);
+    setMode(managedToken || token ? 'invite' : location.pathname === '/register' ? 'register' : 'login');
+  }, [location.pathname, location.search, managedToken]);
+
+  useEffect(() => {
+    if (!managedToken) return;
+    let current = true;
+    setManagedInvite(null);
+    setError('');
+    if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(managedToken)) {
+      setError('Tautan undangan tidak valid.');
+      return;
     }
-  }, [location]);
+    staffAccounts.inspectInvite(managedToken).then(invite => {
+      if (!current) return;
+      if (!invite?.email) {
+        setError('Undangan sudah dipakai, kedaluwarsa, atau tidak tersedia.');
+        return;
+      }
+      setManagedInvite(invite);
+      setInviteData(data => ({ ...data, email: invite.email }));
+    }).catch(() => {
+      if (current) setError('Status undangan gagal diperiksa.');
+    });
+    return () => { current = false; };
+  }, [managedToken]);
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -51,43 +68,27 @@ export default function AuthScreen() {
     }
   };
 
-  const handleBetaShortcutLogin = async (preset) => {
-    if (!preset || loading || betaLoadingKey) return;
-    setError('');
-    setSuccessMsg('');
-    setLoginData({ email: preset.email, password: preset.password });
-    setBetaLoadingKey(preset.key);
-    try {
-      await api.loginWithBetaShortcut(preset.key);
-      await checkCurrentAuth();
-    } catch (err) {
-      setError(err?.message || 'Gagal masuk dengan akun shortcut Beta Testing. Pastikan script SQL v13 sudah dijalankan di Supabase.');
-    } finally {
-      setBetaLoadingKey('');
-    }
-  };
-
-  const handleFillOnly = (preset, e) => {
-    e.stopPropagation();
-    setError('');
-    setLoginData({ email: preset.email, password: preset.password });
-    setSuccessMsg(`Kredensial ${preset.label} (${preset.email}) telah diisi ke form login.`);
-  };
-
-  const handleInviteRegister = async (e) => {
-    e.preventDefault();
+  const handleInviteRegister = async (event) => {
+    event.preventDefault();
+    if (managedToken && !managedInvite) return;
     setLoading(true);
     setError('');
     try {
-      if (inviteData.password.length < 6) throw new Error('Password minimal 6 karakter');
-      await api.registerWithToken(inviteData.name, inviteData.email, inviteData.password, inviteToken);
-      setSuccessMsg('Registrasi staf berhasil! Mengarahkan ke sistem...');
-      setTimeout(async () => {
-        await api.login(inviteData.email, inviteData.password);
-        await checkCurrentAuth();
-      }, 1500);
+      if (inviteData.password.length < 6) throw new Error('Kata sandi minimal 6 karakter.');
+      const signedIn = managedToken
+        ? await staffAccounts.register({ ...inviteData, email: managedInvite.email, token: managedToken })
+        : await api.registerWithToken(inviteData.name, inviteData.email, inviteData.password, inviteToken);
+      if (!signedIn) {
+        setSuccessMsg('Registrasi berhasil. Periksa email verifikasi sebelum masuk.');
+        setInviteData(data => ({ ...data, password: '' }));
+        navigate('/login', { replace: true });
+        return;
+      }
+      await checkCurrentAuth();
+      navigate('/', { replace: true });
     } catch (err) {
       setError(err.message);
+    } finally {
       setLoading(false);
     }
   };
@@ -229,150 +230,20 @@ export default function AuthScreen() {
 
               <button
                 type="submit"
-                disabled={loading || Boolean(betaLoadingKey)}
+                disabled={loading}
                 style={{
                   marginTop: '4px', width: '100%', padding: '11px',
                   background: 'var(--accent)', color: 'var(--text-inverse)',
                   border: 'none', borderRadius: 'var(--radius-md)',
-                  fontSize: '0.92rem', fontWeight: '700', cursor: (loading || betaLoadingKey) ? 'not-allowed' : 'pointer',
+                  fontSize: '0.92rem', fontWeight: '700', cursor: loading ? 'not-allowed' : 'pointer',
                   display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
-                  transition: 'all 0.2s', opacity: (loading || betaLoadingKey) ? 0.7 : 1
+                  transition: 'all 0.2s', opacity: loading ? 0.7 : 1
                 }}
               >
                 {loading ? 'Memverifikasi...' : <>Masuk Sekarang <ArrowRight size={18} /></>}
               </button>
             </form>
 
-            {/* BETA TESTING 1-CLICK LOGIN SHORTCUT PANEL */}
-            {betaPresets.length > 0 && (
-              <div style={{
-                marginTop: '22px',
-                padding: '16px',
-                borderRadius: 'var(--radius-lg)',
-                background: 'var(--bg-primary)',
-                border: '1px solid var(--border)'
-              }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px', gap: '8px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
-                    <Zap size={15} style={{ color: 'var(--accent)', flexShrink: 0 }} />
-                    <span style={{ fontSize: '0.78rem', fontWeight: '800', letterSpacing: '0.03em', textTransform: 'uppercase', color: 'var(--text-primary)' }}>
-                      Shortcut Login Trial (Mode Pengujian)
-                    </span>
-                  </div>
-                  <span style={{
-                    fontSize: '0.68rem',
-                    fontWeight: '700',
-                    padding: '2px 8px',
-                    borderRadius: '999px',
-                    background: 'var(--accent-glow)',
-                    color: 'var(--accent)',
-                    border: '1px solid var(--accent)'
-                  }}>
-                    BSD & Kasuna
-                  </span>
-                </div>
-
-                <p style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', marginBottom: '12px', lineHeight: '1.45' }}>
-                  Klik salah satu akun sementara di bawah untuk langsung masuk (1-Klik) sesuai role dan cabang pengujian:
-                </p>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  {betaPresets.map((preset) => {
-                    const isThisLoading = betaLoadingKey === preset.key;
-                    return (
-                      <div
-                        key={preset.key}
-                        onClick={() => handleBetaShortcutLogin(preset)}
-                        role="button"
-                        tabIndex={0}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            handleBetaShortcutLogin(preset);
-                          }
-                        }}
-                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-xl transition-all"
-                        style={{
-                          border: isThisLoading ? '1px solid var(--accent)' : '1px solid var(--border)',
-                          background: isThisLoading ? 'var(--accent-glow)' : 'var(--bg-secondary)',
-                          cursor: (loading || betaLoadingKey) ? 'wait' : 'pointer'
-                        }}
-                      >
-                        <div style={{ minWidth: 0, flex: 1 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                            <span style={{ fontSize: '0.84rem', fontWeight: '700', color: 'var(--text-primary)' }}>
-                              {preset.label}
-                            </span>
-                            <span style={{
-                              fontSize: '0.65rem',
-                              fontWeight: '700',
-                              padding: '1px 6px',
-                              borderRadius: '6px',
-                              background: 'var(--bg-tertiary)',
-                              color: 'var(--accent)',
-                              border: '1px solid var(--border)'
-                            }}>
-                              {preset.badge}
-                            </span>
-                          </div>
-                          <div style={{ fontSize: '0.73rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                            {preset.sublabel} • <code style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{preset.email}</code>
-                          </div>
-                        </div>
-
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-                          <button
-                            type="button"
-                            onClick={(e) => handleFillOnly(preset, e)}
-                            disabled={loading || Boolean(betaLoadingKey)}
-                            title="Isi form email & password saja"
-                            style={{
-                              padding: '5px 8px',
-                              fontSize: '0.7rem',
-                              fontWeight: '600',
-                              borderRadius: '6px',
-                              border: '1px solid var(--border)',
-                              background: 'var(--bg-primary)',
-                              color: 'var(--text-secondary)',
-                              cursor: 'pointer'
-                            }}
-                          >
-                            Isi Form
-                          </button>
-                          <span style={{
-                            padding: '5px 10px',
-                            fontSize: '0.72rem',
-                            fontWeight: '700',
-                            borderRadius: '6px',
-                            background: 'var(--accent)',
-                            color: 'var(--text-inverse)',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '4px'
-                          }}>
-                            {isThisLoading ? 'Masuk...' : <>Masuk <ArrowRight size={13} /></>}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                <div style={{
-                  marginTop: '10px',
-                  paddingTop: '8px',
-                  borderTop: '1px dashed var(--border)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  fontSize: '0.71rem',
-                  color: 'var(--text-muted)'
-                }}>
-                  <span>Password seragam: <strong>UmatisTrial2026!</strong></span>
-                  <span>Data Dummy: <strong>BSD & Kasuna</strong></span>
-                </div>
-              </div>
-            )}
           </>
         )}
 
@@ -391,7 +262,7 @@ export default function AuthScreen() {
               </h3>
               <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: '1.6', margin: 0 }}>
                 Pembuatan akun bisnis / restoran baru dikelola langsung oleh tim Barventis.
-                Silakan hubungi Administrator untuk mendapatkan akses workspace restoran Anda, atau gunakan <strong>Shortcut Beta Testing</strong> pada halaman Login.
+                Hubungi pengelola restoran untuk menerima undangan akses.
               </p>
             </div>
             <button
@@ -413,7 +284,7 @@ export default function AuthScreen() {
         {mode === 'invite' && (
           <form onSubmit={handleInviteRegister} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             <div style={{ padding: '12px', background: 'var(--bg-primary)', borderRadius: 'var(--radius-md)', border: '1px dashed var(--accent)', fontSize: '0.8rem', color: 'var(--text-secondary)', textAlign: 'center' }}>
-              Anda diundang untuk bergabung sebagai Staf Operasional. Silakan lengkapi profil Anda.
+              {managedInvite?.role ? `Undangan untuk role ${managedInvite.role}. Lengkapi nama dan kata sandi.` : 'Lengkapi profil untuk menerima undangan operasional.'}
             </div>
 
             <div>
@@ -448,6 +319,7 @@ export default function AuthScreen() {
                   required
                   placeholder="staf@restoran.com"
                   value={inviteData.email}
+                  readOnly={Boolean(managedToken)}
                   onChange={(e) => setInviteData({ ...inviteData, email: e.target.value })}
                   style={{
                     width: '100%', padding: '10px 14px 10px 42px',
@@ -494,7 +366,7 @@ export default function AuthScreen() {
 
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || Boolean(managedToken && !managedInvite)}
               style={{
                 marginTop: '8px', width: '100%', padding: '12px',
                 background: 'var(--accent)', color: 'var(--text-inverse)',
