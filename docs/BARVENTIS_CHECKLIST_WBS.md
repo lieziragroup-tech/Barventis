@@ -200,6 +200,16 @@ Bukti live satu log ada di `BARVENTIS_RETEST_STAGING_WASTE_075_REPORT_078.md`. B
 - [ ] Verifikasi rencana rollback app/schema dan dokumentasikan migrasi serta perubahan perilaku per TC. Dapatkan sign-off QA, pemilik proses, dan maintainer.
 - [ ] **Gerbang** Kandidat memiliki sign-off, bukti P0, dan langkah pemulihan yang sudah diuji.
 
+## Kandidat P0 Oktober 2026 · ESB, satuan, GAP dan lot
+
+- [x] **WBS-06 · Mapping dan hasil simpan lokal.** Chromium dengan workbook asli memverifikasi Head Bar, pilihan ID, nama sebagai lookup bila kode kosong, tanda terima, dan retry. PostgreSQL lokal membuktikan transaksi atomik dan stok fisik tetap.
+- [x] **WBS-05/06 · Paritas satuan dan HPP lokal.** Dua mode master baru tersedia. EOD OUT, POS, Resep dan Menu Pricing memakai konversi bersama. Tes mencakup 1 g, 250 g, 250 ml/750 ml, faktor konflik, dan biaya bahan langsung.
+- [x] **WBS-07 · GAP harian lokal.** Aktual Kasuna 2 pcs, teori 1 pcs, GAP +1 pcs. GAP nol terverifikasi dipisah dari teori yang tidak diketahui.
+- [x] **WBS-02 · Atomic closing FEFO lokal.** Penerimaan membentuk lot resmi. OUT menurunkan master dan lot dari 3 ke 1 pcs, satu ledger −2. Kegagalan alokasi mengembalikan draft, saldo, lot dan ledger ke snapshot awal.
+- [ ] **WBS-02/05 · Selaraskan Waste dan Produksi dengan lot.** RPC Waste lama terbukti menurunkan master 3→2,5 sementara lot tetap 3 pcs. Closing menolak dan menjaga draft. Perbaiki posting serta pembatalan dan uji ulang kedua lokasi.
+- [ ] **WBS-09 · Penerimaan staging kandidat.** Kandidat lokal 14 PASS / 2 PARTIAL dari 16 TC. Verifikasi build, lima migrasi, dua sesi independen dan kontrak ekspor. Tutup OCT-11 setelah Latte Kasuna memiliki dasar master sah, dan OCT-16 setelah kebijakan mismatch outlet disepakati.
+- [ ] **WBS-09 · Sign-off lintas modul.** Retest cakupan di luar P0 dalam matriks 86 TC dan verifikasi pemulihan staging.
+
 ## Kartu review per PR
 
 - [ ] Tujuan tunggal, ID WBS/TC, branch, file yang disentuh, serta oracle yang telah disetujui.

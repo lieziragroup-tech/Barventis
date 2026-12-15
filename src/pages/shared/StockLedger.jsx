@@ -9,6 +9,7 @@ import {
 import BulkImport from '../../components/BulkImport';
 import Pagination from '../../components/shared/Pagination';
 import { TableSkeletonRows, TableLoadingOverlay } from '../../components/shared/TableSkeleton';
+import TwoTierConversionEditor from '../../components/shared/TwoTierConversionEditor';
 
 import { useData } from '../../contexts/DataContext';
 import ExportButton from '../../components/shared/ExportButton';
@@ -1147,7 +1148,7 @@ function StockLedgerInner({ readOnly = false }) {
                 </label>
               </div>
               <div className="form-group">
-                <label className="form-label">Stok Minimum</label>
+                <label className="form-label">Stok Minimum ({editItem.unit})</label>
                 <input type="number" className="form-control" value={editItem.min_stock || 15} onChange={e => setEditItem({ ...editItem, min_stock: parseInt(e.target.value) || 15 })} />
               </div>
               
@@ -1217,37 +1218,19 @@ function StockLedgerInner({ readOnly = false }) {
                   {suppliers.map(s => <option key={s.id} value={s.name}>{s.name}</option>)}
                 </datalist>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
-                <div className="form-group">
-                  <label className="form-label">Satuan Pack</label>
-                  <input
-                    type="text" list="pack-unit-list-add" className="form-control"
-                    placeholder="mis. Carton, pck, kaleng"
-                    value={newItem.unit}
-                    onChange={e => {
-                      const newUnit = e.target.value;
-                      const structured = parseStructuredFullPack(newItem.full_pack);
-                      const newFullPack = structured
-                        ? `${newUnit} = ${structured.contentQty}${structured.contentUnit ? ' ' + structured.contentUnit : ''}`
-                        : newItem.full_pack;
-                      setNewItem({ ...newItem, unit: newUnit, full_pack: newFullPack });
-                    }}
-                  />
-                  <datalist id="pack-unit-list-add">
-                    {['pck', 'Btl', 'Carton', 'kaleng', 'pcs', 'Galon', 'Kg', 'gr', 'ml'].map(u => <option key={u} value={u} />)}
-                  </datalist>
-                </div>
-                <div className="form-group">
-                  <label className="form-label">Isi Kemasan</label>
-                  <input type="text" className="form-control" placeholder="contoh: 1000 gr" value={newItem.full_pack} onChange={e => setNewItem({ ...newItem, full_pack: e.target.value })} />
-                </div>
-              </div>
-              <KonversiSatuanFields
-                packUnit={newItem.unit}
+              <TwoTierConversionEditor
+                allowDirect
+                unit={newItem.unit}
                 fullPack={newItem.full_pack}
                 price={newItem.price}
-                onChangeFullPack={fp => setNewItem({ ...newItem, full_pack: fp })}
-                instanceId="add"
+                onChange={({ unit, full_pack, directMode }) => setNewItem(current => ({
+                  ...current, unit, full_pack,
+                  ...(directMode === undefined ? {} : {
+                    price: '', initial_qty_resto: 0, initial_qty_central: 0,
+                    broken_tracking_enabled: !directMode,
+                  }),
+                }))}
+                instanceId="ledger-add"
               />
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 my-3">
                 <label className="flex items-start gap-2 rounded-lg border p-3" style={{ borderColor: 'var(--border)' }}>
@@ -1261,12 +1244,12 @@ function StockLedgerInner({ readOnly = false }) {
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
                 <div className="form-group">
-                  <label className="form-label">Stok Minimum</label>
+                  <label className="form-label">Stok Minimum ({newItem.unit})</label>
                   <input type="number" className="form-control" value={newItem.min_stock} onChange={e => setNewItem({ ...newItem, min_stock: parseInt(e.target.value) || 15 })} />
                 </div>
                 <div className="form-group">
-                  <label className="form-label">Harga (IDR)</label>
-                  <input type="number" className="form-control" placeholder="Harga beli" value={newItem.price || ''} onChange={e => setNewItem({ ...newItem, price: parseInt(e.target.value) || 0 })} />
+                  <label className="form-label">Harga beli per {newItem.unit} (Rp)</label>
+                  <input type="number" min="0" step="0.01" className="form-control" placeholder="Harga beli" value={newItem.price ?? ''} onChange={e => setNewItem({ ...newItem, price: e.target.value })} />
                 </div>
               </div>
 
@@ -1274,13 +1257,13 @@ function StockLedgerInner({ readOnly = false }) {
                 <h4 style={{ fontSize: '0.85rem', fontWeight: 700, marginBottom: '12px', color: 'var(--text-primary)' }}>Stok Awal (Opsional)</h4>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
                   <div className="form-group mb-0">
-                    <label className="form-label" style={{fontSize: '0.75rem'}}>Stok Resto Bar</label>
+                    <label className="form-label" style={{fontSize: '0.75rem'}}>Stok Resto Bar ({newItem.unit})</label>
                     <input type="number" step="any" className="form-control"
                       value={newItem.initial_qty_resto}
                       onChange={e => setNewItem({ ...newItem, initial_qty_resto: parseFloat(e.target.value) || 0 })} />
                   </div>
                   <div className="form-group mb-0">
-                    <label className="form-label" style={{fontSize: '0.75rem'}}>Stok Central</label>
+                    <label className="form-label" style={{fontSize: '0.75rem'}}>Stok Central ({newItem.unit})</label>
                     <input type="number" step="any" className="form-control"
                       value={newItem.initial_qty_central}
                       onChange={e => setNewItem({ ...newItem, initial_qty_central: parseFloat(e.target.value) || 0 })} />

@@ -2,7 +2,10 @@
 import { supabase, isAdminRole } from '../lib/supabase';
 import { materialsRepo } from '../data/materialsRepo';
 import { resolveInternalRole } from './modules/internalRoles';
-import { parsePackSize, calculateIngredientCost, getUnitPrice, getPackUnitInfo, computeRecipeCosts, convertQtyToStockUnit, DEFAULT_ROUNDING_DIRECTION, DEFAULT_ROUNDING_INCREMENT, DEFAULT_PRICE_ADJUSTMENT } from './costUtils';
+import { buildESBProjections, esbDatasetHash, esbMenuKey, normalizeESBSales } from './modules/esbImport';
+import { parsePackSize, calculateIngredientCost, calculateIngredientCostResult, getRecipeCost, getUnitPrice, getPackUnitInfo, computeRecipeCosts, convertQtyToStockUnit, DEFAULT_ROUNDING_DIRECTION, DEFAULT_ROUNDING_INCREMENT, DEFAULT_PRICE_ADJUSTMENT } from './costUtils';
+import { indexUnitConversions } from './unitConversionMap';
+import { normalizeQuantityUnit } from './quantityUnits';
 // NOTE: DEFAULT_FIX_COST_PCT intentionally NOT imported here — per PRD §4.2
 // Opsi B, a new recipe's fix_cost_pct falls back to the tenant's existing
 // `overhead_pct` setting (activeOverheadPct below), not a hardcoded 5%.
@@ -13,7 +16,8 @@ import { isPrivatePoReceiptReference, resolvePoReceiptPhoto, uploadPoReceiptProo
 import { packPoNotes, unpackPoNotes } from './modules/poNotes';
 import { storeLog } from './activityLogService';
 import { calculateUsageVariance } from './varianceCalculator';
-import { getLocalDateISO, calculateInferredFullFromBroken, isBrokenTrackingEnabled } from './dailyInventoryMath';
+import { getJakartaDayBounds, hasComparableExpectedQuantity, summarizeExpectedUsage } from './expectedUsageCoverage';
+import { getLocalDateISO, calculateInferredFullFromBroken, getBrokenUnitLabel, isBrokenTrackingEnabled } from './dailyInventoryMath';
 
 let activeTenantId = null;
 let activeUserId = null;
@@ -409,6 +413,84 @@ function parsePoMeta(inv) {
   };
 }
 
+async function fetchExpectedUsageRange(tenantId, branchId, startDate, endDate) {
+  const { data, error } = await supabase.rpc('get_expected_usage_for_range_v18', {
+    p_tenant_id: tenantId,
+    p_branch_id: branchId,
+    p_start_date: startDate,
+    p_end_date: endDate,
+  });
+  if (error) throw new Error('Gagal memuat teori POS: ' + error.message);
+  return data || [];
+}
+
+async function getInternalPosTheory(tenantId, branchId, date, materials) {
+  const bounds = getJakartaDayBounds(date);
+  const current = await supabase.from('pos_order_items')
+    .select('qty, recipe_id, pos_orders!inner(tenant_id, branch_id, created_at)')
+    .eq('branch_id', branchId)
+    .eq('pos_orders.tenant_id', tenantId)
+    .eq('pos_orders.branch_id', branchId)
+    .gte('pos_orders.created_at', bounds.start)
+    .lt('pos_orders.created_at', bounds.end);
+  if (current.error) throw new Error('Gagal memuat penjualan POS internal: ' + current.error.message);
+  let sales = current.data || [];
+  if (!sales.length) {
+    const legacy = await supabase.from('pos_transaction_items')
+      .select('menu_name, qty, recipe_id, pos_transactions!inner(tenant_id, branch_id, created_at, status)')
+      .eq('tenant_id', tenantId)
+      .eq('branch_id', branchId)
+      .eq('pos_transactions.tenant_id', tenantId)
+      .eq('pos_transactions.branch_id', branchId)
+      .gte('pos_transactions.created_at', bounds.start)
+      .lt('pos_transactions.created_at', bounds.end);
+    if (legacy.error) throw new Error('Gagal memuat riwayat POS internal: ' + legacy.error.message);
+    sales = (legacy.data || []).filter(sale => !['cancelled', 'canceled', 'void', 'refunded'].includes(
+      String(sale.pos_transactions?.status || '').toLowerCase()
+    ));
+  }
+  if (!sales.length) return {};
+
+  const [recipes, unitConversionMap] = await Promise.all([
+    api.getRecipes(branchId),
+    api._loadUnitConversionMap(tenantId, branchId),
+  ]);
+  const materialsById = new Map(materials.map(material => [Number(material.id), material]));
+  const recipesById = new Map(recipes.map(recipe => [String(recipe.id), recipe]));
+  const normalizeMenu = name => String(name || '').trim().toLowerCase();
+  const recipesByName = new Map(recipes.map(recipe => [normalizeMenu(recipe.menu_name), recipe]));
+  const result = {};
+
+  for (const sale of sales) {
+    const recipe = recipesById.get(String(sale.recipe_id)) || recipesByName.get(normalizeMenu(sale.menu_name));
+    const sold = Number(sale.qty);
+    if (!recipe || !(sold > 0)) continue;
+    for (const ingredient of recipe.ingredients || []) {
+      const material = materialsById.get(Number(ingredient.material_id));
+      if (!material) continue;
+      const converted = convertQtyToStockUnit(material, sold * Number(ingredient.qty_in_use), ingredient.unit || material.unit, unitConversionMap);
+      if (!converted.resolved) continue;
+
+      const row = result[material.id] || {
+        material_id: material.id,
+        theoretical_recipe_qty: 0,
+        theoretical_stock_qty: 0,
+        recipe_unit: material.unit,
+        stock_unit: material.unit,
+        menus_sold_count: 0,
+        menu_breakdown: [],
+        coverage: 'exact',
+      };
+      row.theoretical_recipe_qty += converted.qty;
+      row.theoretical_stock_qty += converted.qty;
+      row.menus_sold_count += sold;
+      row.menu_breakdown.push({ menu_name: recipe.menu_name || sale.menu_name, qty_sold: sold });
+      result[material.id] = row;
+    }
+  }
+  return result;
+}
+
 export const api = {
   // Daily Inventory
   // Get header/items for a given date
@@ -752,23 +834,22 @@ export const api = {
       const availableLotQty = materialBatches.reduce((sum, batch) => sum + Number(batch.availableQty || 0), 0);
       const locationStockQty = Number(location === 'CENTRAL' ? m.qty_central : (m.qty_resto ?? m.stock)) || 0;
       const hasUnverifiedLot = materialBatches.some(batch => batch.lot_qty_verified !== true);
-      // Waste and production input have already decreased material master balances; in legacy
-      // rows the lot quantities may not yet have been decremented until EOD. Compare on a common
-      // pre-consumption basis to avoid a false mismatch for today's recorded activity.
-      const lotComparisonStock = locationStockQty + (Number(txWasteMap[m.id]) || 0) + (Number(productionUsageMap[m.id]) || 0);
-      const lotBalanceMismatch = Math.abs(availableLotQty - lotComparisonStock) > 0.0001;
+      // Compare current balances at the same stage as the closing RPC. Legacy movements without a lot
+      // allocation remain visible as a mismatch and need reconciliation.
+      const lotBalanceMismatch = Math.abs(availableLotQty - locationStockQty) > 0.00005;
       invMap[m.id].active_open_lot_id = activeOpenLot?.id || null;
       invMap[m.id].opening_full_qty = invMap[m.id].opening_full_qty ?? previousOpeningPartsMap[m.id]?.full ?? null;
       invMap[m.id].opening_broken_qty = invMap[m.id].opening_broken_qty ?? previousOpeningPartsMap[m.id]?.broken ?? null;
+      invMap[m.id].opening_broken_unit = previousOpeningPartsMap[m.id]?.brokenUnit ?? null;
       // Late valid movements after a previous close can change the total opening balance.
       // Keep the prior broken weigh-in and recompute inferred FULL rather than showing stale parts.
       if (isBrokenTrackingEnabled(m) && invMap[m.id].opening_broken_qty !== null && invMap[m.id].opening_broken_qty !== undefined) {
-        const openingParts = calculateInferredFullFromBroken(m, Number(invMap[m.id].stok_awal) || 0, Number(invMap[m.id].opening_broken_qty));
+        const openingParts = calculateInferredFullFromBroken(m, Number(invMap[m.id].stok_awal) || 0, Number(invMap[m.id].opening_broken_qty), { brokenUnit: invMap[m.id].opening_broken_unit });
         invMap[m.id].opening_full_qty = openingParts.fullQty;
         if (!openingParts.valid) invMap[m.id].opening_parts_reconciliation_required = true;
       }
 
-      invMap[m.id].broken_unit = getPackContentUnitFromMaterial(m);
+      invMap[m.id].broken_unit = invMap[m.id].broken_unit || getBrokenUnitLabel(m);
       // Legacy EOD rows stored OUT in the tracked stock unit. Preserve that unit
       // while editing old drafts; new rows default to the content unit.
       if (!invMap[m.id].out_unit) {
@@ -931,270 +1012,59 @@ export const api = {
   // Recipe quantities are stored in expected_usage for theoretical comparison.
   processESBSalesImport: async (posDataArray, options = {}) => {
     const tenantId = await requireTenantId();
-    const branchId = await requireBranchId(options?.branchId || null);
-    const userId = await getActiveUserId();
+    const branchId = await requireBranchId(options.branchId || null, { requiredForAdmin: true });
     if (!Array.isArray(posDataArray) || posDataArray.length === 0) throw new Error('File ESB tidak berisi baris penjualan yang valid.');
 
-    let recQ = supabase.from('recipes')
-      .select('*, recipe_ingredients(material_id, qty_in_use, unit, unit_price, amount, materials(id, name, price, new_price, avg_cost, unit, full_pack))')
-      .eq('tenant_id', tenantId);
-    let matQ = supabase.from('materials').select('*').eq('tenant_id', tenantId);
-    if (branchId) {
-      recQ = recQ.eq('branch_id', branchId);
-      matQ = matQ.eq('branch_id', branchId);
+    const sales = normalizeESBSales(posDataArray, getLocalDateISO());
+    if (!sales.length) throw new Error('Tidak ada baris ESB yang bisa diproses setelah validasi.');
+    const dates = sales.map(item => item.salesDate).sort();
+    const hasMonth = options.periodMonth && options.periodYear;
+    const minDate = hasMonth ? `${options.periodYear}-${String(options.periodMonth).padStart(2, '0')}-01` : dates[0];
+    const maxDate = hasMonth ? getMonthEndYmd(options.periodYear, options.periodMonth) : dates.at(-1);
+    if (dates[0] < minDate || dates.at(-1) > maxDate) {
+      throw new Error('Tanggal penjualan melampaui periode yang dipilih. Pilih file untuk satu periode.');
     }
 
     const [{ data: recipes, error: recipesErr }, { data: materials, error: materialsErr }] = await Promise.all([
-      recQ,
-      matQ
+      supabase.from('recipes')
+        .select('id, menu_name, pos_code, category, recipe_ingredients(material_id, qty_in_use, unit, materials(id, tenant_id, branch_id, name, price, new_price, unit, full_pack, is_active))')
+        .eq('tenant_id', tenantId).eq('branch_id', branchId).is('deleted_at', null),
+      supabase.from('materials').select('id, tenant_id, branch_id, name, category, price, new_price, unit, full_pack')
+        .eq('tenant_id', tenantId).eq('branch_id', branchId).eq('is_active', true)
     ]);
     if (recipesErr) throw recipesErr;
     if (materialsErr) throw materialsErr;
-
-    const recipeMapByCode = new Map((recipes || []).filter(r => r.pos_code).map(r => [String(r.pos_code).toLowerCase().trim(), r]));
-    const recipeMapByName = new Map((recipes || []).map(r => [String(r.menu_name).toLowerCase().trim(), r]));
-    const materialMapByName = new Map((materials || []).map(m => [String(m.name).toLowerCase().trim(), m]));
     const unitConversionMap = await api._loadUnitConversionMap(tenantId, branchId);
-    const today = getLocalDateISO();
-    const cleanSales = posDataArray.map(item => ({
-      salesDate: String(item.salesDate || today).slice(0, 10),
-      menu_name: String(item.menu_name || '').trim(),
-      menu_code: String(item.menu_code || '').trim(),
-      qty: Number(item.qty) || 0,
-      total: Number(item.total) || 0,
-      category: String(item.category || 'ALL')
-    })).filter(item => item.menu_name && item.qty >= 0 && Number.isFinite(item.total));
-    if (!cleanSales.length) throw new Error('Tidak ada baris ESB yang bisa diproses setelah validasi.');
+    const hash = await esbDatasetHash(branchId, sales);
+    const sourceKeys = new Set(sales.map(esbMenuKey));
+    const decisions = Object.fromEntries(Object.entries(options.mappings || {}).filter(([key]) => sourceKeys.has(key)));
+    const projections = buildESBProjections(sales, recipes || [], materials || [], decisions, unitConversionMap);
 
-    const dates = cleanSales.map(row => row.salesDate).sort();
-    const minDataDate = dates[0];
-    const maxDataDate = dates[dates.length - 1];
-    let minDate = minDataDate;
-    let maxDate = maxDataDate;
-    if (options.periodMonth && options.periodYear) {
-      const month = String(options.periodMonth).padStart(2, '0');
-      const lastDay = new Date(Number(options.periodYear), Number(options.periodMonth), 0).getDate();
-      minDate = `${options.periodYear}-${month}-01`;
-      maxDate = `${options.periodYear}-${month}-${String(lastDay).padStart(2, '0')}`;
-    }
-
-    const canonicalPayload = JSON.stringify(cleanSales.slice().sort((a, b) =>
-      `${a.salesDate}|${a.menu_code}|${a.menu_name}|${a.qty}|${a.total}`.localeCompare(`${b.salesDate}|${b.menu_code}|${b.menu_name}|${b.qty}|${b.total}`)
-    ));
-    const deterministicHash = (value) => {
-      let h1 = 0x811c9dc5;
-      for (let i = 0; i < value.length; i++) {
-        h1 ^= value.charCodeAt(i);
-        h1 = Math.imul(h1, 0x01000193);
-      }
-      return `data-${(h1 >>> 0).toString(16).padStart(8, '0')}-${value.length}`;
-    };
-    const contentHash = options.fileHash || deterministicHash(canonicalPayload);
-
-    let priorUploadQ = supabase
-      .from('pos_upload_logs')
-      .select('id, filename, period, category_filter')
-      .eq('tenant_id', tenantId)
-      .eq('file_hash', contentHash);
-    if (branchId) priorUploadQ = priorUploadQ.eq('branch_id', branchId);
-    const { data: priorUpload, error: priorUploadErr } = await priorUploadQ
-      .limit(1)
-      .maybeSingle();
-    if (priorUploadErr && priorUploadErr.code !== 'PGRST116') throw priorUploadErr;
-    if (priorUpload && options.mode !== 'overwrite') {
-      return {
-        success: true,
-        duplicate: true,
-        duplicate_filename: priorUpload.filename,
-        deducted_materials: 0,
-        theoretical_materials: 0,
-        negative_warnings: [],
-        unmapped_items: [],
-        data_issues: [],
-        errors: [],
-        message: 'File ESB dengan hash yang sama sudah pernah diimpor; tidak ada penjualan atau pemakaian yang ditambahkan.'
-      };
-    }
-
-    // The ESB file is a period sales export, not a shift-level append feed. A
-    // different file covering already imported dates could repeat the same POS
-    // revenue. Block overlap by default; user must explicitly overwrite period.
-    // This also protects periods imported by the legacy POS sync path.
-    if (options.mode !== 'overwrite') {
-      let overlapQ = supabase
-        .from('transactions')
-        .select('id, date, source_module')
-        .eq('tenant_id', tenantId)
-        .eq('type', 'POS_SALE')
-        .gte('date', minDate)
-        .lte('date', maxDate);
-      if (branchId) overlapQ = overlapQ.eq('branch_id', branchId);
-      const { data: overlappingSales, error: overlapErr } = await overlapQ.limit(1);
-      if (overlapErr) throw new Error('Gagal memeriksa potensi duplikasi periode POS: ' + overlapErr.message);
-      if (overlappingSales?.length) {
-        throw new Error(`Periode ESB ${minDate} sampai ${maxDate} bersinggungan dengan penjualan yang sudah ada. Untuk mencegah omzet terhitung dua kali, pilih mode Timpa/Overwrite setelah memeriksa periode dan file sumber.`);
-      }
-    }
-
-    // Overwrite replaces the POS/theoretical dataset for the selected period.
-    // It does not reverse or remove old POS_DEDUCTION rows, since those may
-    // already be reflected in historical balances. Legacy deductions are surfaced.
-    if (options.mode === 'overwrite') {
-      let legacyQ = supabase
-        .from('transactions').select('id').eq('tenant_id', tenantId).eq('type', 'POS_DEDUCTION')
-        .gte('date', minDate).lte('date', maxDate);
-      if (branchId) legacyQ = legacyQ.eq('branch_id', branchId);
-      const { data: legacyDeductions, error: legacyErr } = await legacyQ.limit(1);
-      if (legacyErr) throw legacyErr;
-      let salesDelQ = supabase.from('transactions').delete()
-        .eq('tenant_id', tenantId).eq('type', 'POS_SALE').gte('date', minDate).lte('date', maxDate);
-      if (branchId) salesDelQ = salesDelQ.eq('branch_id', branchId);
-      const { error: salesDeleteErr } = await salesDelQ;
-      if (salesDeleteErr) throw new Error('Gagal mengganti data penjualan periode: ' + salesDeleteErr.message);
-      let expectedDelQ = supabase.from('expected_usage').delete()
-        .eq('tenant_id', tenantId).lte('week_start', maxDate).gte('week_end', minDate);
-      if (branchId) expectedDelQ = expectedDelQ.eq('branch_id', branchId);
-      const { error: expectedDeleteErr } = await expectedDelQ;
-      if (expectedDeleteErr) throw new Error('Gagal mengganti data theoretical usage periode: ' + expectedDeleteErr.message);
-      // Keep prior upload metadata except the same content hash, which is replaced below.
-      let logDelQ = supabase.from('pos_upload_logs').delete().eq('tenant_id', tenantId).eq('file_hash', contentHash);
-      if (branchId) logDelQ = logDelQ.eq('branch_id', branchId);
-      await logDelQ;
-      if (legacyDeductions?.length) {
-        console.warn('[ESB] Periode berisi POS_DEDUCTION historis; baris legacy tetap dipertahankan untuk melindungi saldo stok.', { minDate, maxDate });
-      }
-    }
-
-    const salesByDate = new Map();
-    const expectedByMaterial = new Map();
-    const unmappedItems = new Set();
-    const dataIssues = new Set();
-    const toFiniteNumber = (value, fallback = 0) => {
-      const n = Number(value);
-      return Number.isFinite(n) ? n : fallback;
-    };
-
-    for (const item of cleanSales) {
-      const sTotal = toFiniteNumber(item.total);
-      const qtySold = toFiniteNumber(item.qty);
-      salesByDate.set(item.salesDate, (salesByDate.get(item.salesDate) || 0) + sTotal);
-      if (qtySold <= 0) continue;
-      const nameKey = item.menu_name.toLowerCase().trim();
-      const codeKey = item.menu_code.toLowerCase().trim();
-      const recipe = recipeMapByCode.get(codeKey) || recipeMapByName.get(nameKey);
-
-      if (recipe?.recipe_ingredients?.length) {
-        for (const ingredient of recipe.recipe_ingredients) {
-          const material = ingredient.materials;
-          if (!material || !ingredient.material_id) {
-            dataIssues.add(`${item.menu_name}: ada bahan resep yang tidak terhubung ke master material.`);
-            continue;
-          }
-          const ingredientQty = toFiniteNumber(ingredient.qty_in_use, NaN);
-          if (!Number.isFinite(ingredientQty) || ingredientQty < 0) {
-            dataIssues.add(`${item.menu_name} → ${material.name}: qty resep tidak valid.`);
-            continue;
-          }
-          const ingredientUnit = ingredient.unit || material.unit;
-          const normalized = convertQtyToStockUnit(material, ingredientQty * qtySold, ingredientUnit);
-          if (!normalized.resolved) {
-            dataIssues.add(`${item.menu_name} → ${material.name}: satuan resep ${ingredientUnit} tidak bisa dikonversi ke satuan stok ${material.unit}; theoretical quantity dilewati.`);
-            continue;
-          }
-          const costingMaterial = { ...material, price: Number(material.new_price) > 0 ? material.new_price : material.price };
-          const cost = calculateIngredientCost(costingMaterial, ingredientQty * qtySold, ingredientUnit, unitConversionMap);
-          const current = expectedByMaterial.get(material.id) || { qty: 0, cost: 0, totalSold: 0, material };
-          current.qty += normalized.qty;
-          current.cost += toFiniteNumber(cost);
-          current.totalSold += qtySold;
-          expectedByMaterial.set(material.id, current);
-        }
-      } else {
-        const material = materialMapByName.get(nameKey);
-        if (material) {
-          const current = expectedByMaterial.get(material.id) || { qty: 0, cost: 0, totalSold: 0, material };
-          // Explicit 1:1 fallback for menu rows that are also a stock material.
-          current.qty += qtySold;
-          current.cost += toFiniteNumber(calculateIngredientCost({ ...material, price: Number(material.new_price) > 0 ? material.new_price : material.price }, qtySold, material.unit, unitConversionMap));
-          current.totalSold += qtySold;
-          expectedByMaterial.set(material.id, current);
-        } else {
-          unmappedItems.add(item.menu_name);
-        }
-      }
-    }
-
-    const saleRows = Array.from(salesByDate.entries()).filter(([, amount]) => Number.isFinite(amount)).map(([date, amount]) => ({
-      tenant_id: tenantId,
-      ...(branchId ? { branch_id: branchId } : {}),
-      date,
-      material_id: null,
-      type: 'POS_SALE',
-      location: 'RESTO',
-      qty: 1,
-      amount: toFiniteNumber(amount),
-      notes: `ESB Daily Sales Aggregation [${contentHash}]`,
-      created_by: userId,
-      source_module: 'pos_import',
-      source_record_id: contentHash,
-      idempotency_key: `pos-sale:${contentHash}:${date}`
-    }));
-
-    if (saleRows.length) {
-      const { error: saleInsertErr } = await supabase.from('transactions').upsert(saleRows, {
-        onConflict: 'tenant_id,idempotency_key',
-        ignoreDuplicates: true
-      });
-      if (saleInsertErr) throw new Error('Gagal menyimpan transaksi penjualan ESB: ' + saleInsertErr.message);
-    }
-
-    const expectedUsageRows = Array.from(expectedByMaterial.entries()).filter(([, data]) => data.qty > 0).map(([materialId, data]) => ({
-      tenant_id: tenantId,
-      ...(branchId ? { branch_id: branchId } : {}),
-      week_start: minDate,
-      week_end: maxDate,
-      material_id: materialId,
-      expected_qty: data.qty,
-      expected_cost_value: data.cost,
-      unit_cost_snapshot: data.qty > 0 ? data.cost / data.qty : 0,
-      source_file_hash: contentHash,
-      total_sold: Math.round(data.totalSold),
-      last_pos_filename: options.filename || 'ESB Upload',
-      created_by: userId
-    }));
-    if (expectedUsageRows.length) {
-      const { error: expectedInsertErr } = await supabase.from('expected_usage').upsert(expectedUsageRows, {
-        onConflict: 'tenant_id,source_file_hash,material_id',
-        ignoreDuplicates: true
-      });
-      if (expectedInsertErr) throw new Error('Gagal menyimpan theoretical usage: ' + expectedInsertErr.message);
-    }
-
-    const { error: uploadLogErr } = await supabase.from('pos_upload_logs').insert({
-      tenant_id: tenantId,
-      ...(branchId ? { branch_id: branchId } : {}),
-      filename: options.filename || 'ESB Upload',
-      file_hash: contentHash,
-      period: `${options.periodMonth || ''}/${options.periodYear || ''}`,
-      total_rows: cleanSales.length,
-      period_start: minDate,
-      period_end: maxDate,
-      category_filter: options.categoryFilter || 'ALL',
-      rows_inserted: saleRows.length
+    const { data: result, error } = await supabase.rpc('commit_esb_sales_import_v1', {
+      p_branch_id: branchId,
+      p_period_start: minDate,
+      p_period_end: maxDate,
+      p_mode: options.mode || 'append',
+      p_dataset_hash: hash,
+      p_legacy_hash: options.fileHash || null,
+      p_filename: options.filename || 'ESB Upload',
+      p_category_filter: options.categoryFilter || 'ALL',
+      p_source_rows: sales,
+      p_daily_theory: projections.expectedByDay,
+      p_decisions: decisions
     });
-    if (uploadLogErr) throw new Error('Penjualan tersimpan tetapi log impor ESB gagal disimpan: ' + uploadLogErr.message);
+    if (error) {
+      if (error.code === 'PGRST202') throw new Error('Migrasi impor ESB belum terpasang. File belum disimpan.');
+      throw error;
+    }
 
-    await logAudit('IMPORT_ESB_SALES', `Mengimpor ${cleanSales.length} baris ESB (${minDate}–${maxDate}); stok fisik tidak dipotong otomatis.`);
     return {
-      success: true,
-      duplicate: false,
+      ...result,
       deducted_materials: 0,
-      theoretical_materials: expectedUsageRows.length,
       negative_warnings: [],
-      unmapped_items: Array.from(unmappedItems),
-      data_issues: Array.from(dataIssues),
-      errors: [],
-      sales_dates: saleRows.length
+      unmapped_items: result.duplicate ? [] : projections.unmappedItems,
+      data_issues: result.duplicate ? [] : projections.dataIssues,
+      errors: []
     };
   },
 
@@ -1242,6 +1112,12 @@ export const api = {
     return api.processESBSalesImport(normalized, options);
   },
 
+  getExpectedUsageForRange: async (startDate, endDate, branchIdArg = null) => {
+    const tenantId = await requireTenantId();
+    const branchId = await requireBranchId(branchIdArg, { requiredForAdmin: true });
+    return fetchExpectedUsageRange(tenantId, branchId, startDate, endDate);
+  },
+
   // Theoretical usage variance calculation vs actual inputs
   getUsageVariance: async (month, year, branchIdArg = null) => {
     const tenantId = await getActiveTenantId();
@@ -1252,28 +1128,29 @@ export const api = {
     const lastDay = new Date(parseInt(year), parseInt(month), 0).getDate();
     const endDate = `${year}-${m}-${String(lastDay).padStart(2, '0')}`;
 
-    let euQ = supabase.from('expected_usage').select('*')
-      .eq('tenant_id', tenantId)
-      .gte('week_start', startDate).lte('week_end', endDate);
     let diQ = supabase.from('daily_inventories').select('*, daily_inventory_items(*)')
       .eq('tenant_id', tenantId)
+      .eq('location', 'RESTO').in('status', ['verified', 'closed'])
       .gte('date', startDate).lte('date', endDate);
     let matQ = supabase.from('materials').select('id, name, price, unit, full_pack').eq('tenant_id', tenantId);
     if (branchId) {
-      euQ = euQ.eq('branch_id', branchId);
       diQ = diQ.eq('branch_id', branchId);
       matQ = matQ.eq('branch_id', branchId);
     }
 
-    const [{ data: expectedUsageRows, error: euErr }, { data: dailyInventories, error: diErr }, { data: materials, error: matErr }] =
-      await Promise.all([euQ, diQ, matQ]);
+    const [expectedRows, { data: dailyInventories, error: diErr }, { data: materials, error: matErr }] =
+      await Promise.all([fetchExpectedUsageRange(tenantId, branchId, startDate, endDate), diQ, matQ]);
 
-    if (euErr) throw euErr;
     if (diErr) throw diErr;
     if (matErr) throw matErr;
 
+    const summaries = summarizeExpectedUsage(expectedRows, materials || []);
+    const expectedUsageRows = Object.entries(summaries)
+      .filter(([, entry]) => hasComparableExpectedQuantity(entry))
+      .map(([materialId, entry]) => ({ material_id: Number(materialId), expected_qty: entry.quantity }));
     const unitConversionMap = await api._loadUnitConversionMap(tenantId, branchId);
-    return calculateUsageVariance(expectedUsageRows || [], dailyInventories || [], materials || [], unitConversionMap);
+    return calculateUsageVariance(expectedUsageRows, dailyInventories || [], materials || [], unitConversionMap)
+      .filter(row => hasComparableExpectedQuantity(summaries[row.material_id]));
   },
 
   // Set memory cache to avoid async locks in browser
@@ -2842,16 +2719,17 @@ export const api = {
       if (matsErr) throw new Error("Gagal memuat bahan resep: " + matsErr.message);
       materials = fetchedMats || [];
     }
-    const materialsMap = new Map(materials.map(m => [m.id, m]));
+    const materialsMap = new Map(materials.map(m => [String(m.id), m]));
     const unitConversionMap = await api._loadUnitConversionMap(tenantId, branchId);
 
     for (const ing of (recipeData.ingredients || [])) {
-      const material = materialsMap.get(ing.material_id);
-      if (!material) continue;
+      const material = materialsMap.get(String(ing.material_id));
+      if (!material) throw new Error(`Bahan resep ${ing.material_id || ''} tidak ditemukan di cabang ini.`);
 
-      const unitPrice = parseFloat(material.avg_cost || material.new_price || material.price || 0);
-      material.price = unitPrice; // Override so calculateIngredientCost uses it
-      const amount = calculateIngredientCost(material, parseFloat(ing.qty_in_use), ing.unit, unitConversionMap);
+      const unitPrice = Number(material.new_price) > 0 ? Number(material.new_price) : Number(material.price || 0);
+      const cost = calculateIngredientCostResult(material, parseFloat(ing.qty_in_use), ing.unit, unitConversionMap);
+      if (!cost.resolved) throw new Error(`${material.name}: ${cost.reason}`);
+      const { amount } = cost;
       subtotal += amount;
 
       ingredientRows.push({
@@ -2943,32 +2821,38 @@ export const api = {
       if (matsErr) throw new Error("Gagal memuat bahan resep: " + matsErr.message);
       materials = fetchedMats || [];
     }
-    const materialsMap = new Map(materials.map(m => [m.id, m]));
+    const materialsMap = new Map(materials.map(m => [String(m.id), m]));
     const unitConversionMap = await api._loadUnitConversionMap(tenantId, branchId);
 
     const mergedMap = new Map();
     for (const ing of (recipeData.ingredients || [])) {
-      const material = materialsMap.get(ing.material_id);
-      if (!material) continue;
+      const material = materialsMap.get(String(ing.material_id));
+      if (!material) throw new Error(`Bahan resep ${ing.material_id || ''} tidak ditemukan di cabang ini.`);
 
-      const qtyInUse = parseFloat(ing.qty_in_use) || 0;
-      const key = `${ing.material_id}`;
+      const qtyInUse = parseFloat(ing.qty_in_use);
+      const unit = ing.unit || material.unit;
+      const key = String(ing.material_id);
       if (mergedMap.has(key)) {
-        mergedMap.get(key).qty_in_use += qtyInUse;
+        const existing = mergedMap.get(key);
+        if (normalizeQuantityUnit(existing.unit) !== normalizeQuantityUnit(unit)) {
+          throw new Error(`Gabungkan bahan ${material.name} dalam satu satuan resep sebelum menyimpan.`);
+        }
+        existing.qty_in_use += qtyInUse;
       } else {
         mergedMap.set(key, {
           material,
           material_id: ing.material_id,
           qty_in_use: qtyInUse,
-          unit: ing.unit || material.unit || 'gr',
+          unit,
         });
       }
     }
 
     for (const item of mergedMap.values()) {
-      const unitPrice = parseFloat(item.material.avg_cost || item.material.new_price || item.material.price || 0);
-      item.material.price = unitPrice;
-      const amount = Math.round(calculateIngredientCost(item.material, item.qty_in_use, item.unit, unitConversionMap));
+      const unitPrice = Number(item.material.new_price) > 0 ? Number(item.material.new_price) : Number(item.material.price || 0);
+      const cost = calculateIngredientCostResult(item.material, item.qty_in_use, item.unit, unitConversionMap);
+      if (!cost.resolved) throw new Error(`${item.material.name}: ${cost.reason}`);
+      const { amount } = cost;
       subtotal += amount;
 
       ingredientRows.push({
@@ -3103,14 +2987,13 @@ export const api = {
     const results = [];
     for (const r of (recipes || [])) {
       const ings = r.recipe_ingredients || [];
-      const subtotal = ings.reduce((sum, ing) => {
-        const mat = ing.materials;
-        const { contentUnit } = getPackUnitInfo(mat?.full_pack, mat?.unit);
-        const unit = ing.unit || contentUnit || mat?.unit || 'gr';
-        return sum + calculateIngredientCost(mat, parseFloat(ing.qty_in_use || 0), unit, unitConversionMap);
-      }, 0);
-
       const fixCostPct = r.fix_cost_pct != null ? parseFloat(r.fix_cost_pct) : activeOverheadPct;
+      const cost = getRecipeCost(ings, ingredient => ingredient.materials, unitConversionMap, fixCostPct);
+      if (!cost.resolved) {
+        results.push({ menu_name: r.menu_name, status: 'error', message: cost.reason });
+        continue;
+      }
+      const { subtotal } = cost;
       const roundingDirection = r.rounding_direction || DEFAULT_ROUNDING_DIRECTION;
       const roundingIncrement = r.rounding_increment != null ? parseFloat(r.rounding_increment) : DEFAULT_ROUNDING_INCREMENT;
       const priceAdjustment = r.price_adjustment != null ? parseFloat(r.price_adjustment) : DEFAULT_PRICE_ADJUSTMENT;
@@ -3438,31 +3321,19 @@ export const api = {
 
   // --- POS SYNCHRONIZATION ---
   checkPosSalesDuplicate: async (month, year) => {
-    const tenantId = await getActiveTenantId();
-    // Assuming transactions stores date, we can check if there's any POS_DEDUCTION in that month
-    const startDate = `${year}-${month.toString().padStart(2, '0')}-01`;
-    const endDate = getMonthEndYmd(year, parseInt(month, 10));
-    
-    // BUG-FIX 2026-07: this used to check for type='POS_DEDUCTION' — but the live
-    // sync function (processPOSSync) was deliberately redesigned to NEVER create
-    // POS_DEDUCTION transactions (see its header comment: qty_resto must only move
-    // from real physical counts, not theoretical POS usage). That silently made
-    // duplicate-upload detection dead — re-uploading the same file would never be
-    // flagged, double-counting POS_SALE revenue. Check POS_SALE instead, since
-    // that's what processPOSSync actually inserts.
-    const { count, error } = await supabase
-      .from('transactions')
-      .select('*', { count: 'exact', head: true })
-      .eq('tenant_id', tenantId)
-      .eq('type', 'POS_SALE')
-      .gte('date', startDate)
-      .lte('date', endDate);
-      
-    if (error) { console.error("DB Error:", error); throw error; }
-    if (count > 0) {
-      return { isDuplicate: true, message: `AI mendeteksi kemungkinan duplikat: Terdapat ${count} transaksi POS Sale pada periode ${month}/${year}. Apakah Anda yakin ingin mengunggah file ini (Data akan di-Append / Ditambahkan)?` };
-    }
-    return { isDuplicate: false };
+    const tenantId = await requireTenantId();
+    const branchId = await requireBranchId(null, { requiredForAdmin: true });
+    const startDate = `${year}-${String(month).padStart(2, '0')}-01`;
+    const endDate = getMonthEndYmd(year, month);
+    const { count, error } = await supabase.from('transactions')
+      .select('id', { count: 'exact', head: true })
+      .eq('tenant_id', tenantId).eq('branch_id', branchId)
+      .eq('type', 'POS_SALE').gte('date', startDate).lte('date', endDate);
+    if (error) throw error;
+    return {
+      isDuplicate: count > 0,
+      message: count > 0 ? `Sudah ada ${count} transaksi penjualan di cabang aktif pada periode ${month}/${year}. Periksa file dan pilih tindakan.` : null
+    };
   },
 
   // JANGAN DIPAKAI: dead code — no caller anywhere in the app (verified by
@@ -3753,7 +3624,7 @@ export const api = {
     const recipeIds = cartItems.map(item => item.id);
     let recQ = supabase
       .from('recipes')
-      .select('id, menu_name, selling_price, recipe_ingredients(material_id, qty_in_use, unit, materials(id, name, unit, full_pack, qty_resto, price, new_price))')
+      .select('id, menu_name, selling_price, recipe_ingredients(material_id, qty_in_use, unit, materials(id, tenant_id, branch_id, name, unit, full_pack, qty_resto, price, new_price))')
       .eq('tenant_id', tenantId)
       .in('id', recipeIds);
     if (branchId) recQ = recQ.eq('branch_id', branchId);
@@ -3793,6 +3664,7 @@ export const api = {
     // 2. Aggregate deductions & revenue
     const deductionMap = {};
     let totalSalesQty = 0;
+    const unitConversionMap = await api._loadUnitConversionMap(tenantId, branchId);
     
     for (const cartItem of cartItems) {
       totalSalesQty += cartItem.qty;
@@ -3803,7 +3675,9 @@ export const api = {
         const material = ing.materials;
         if (!material) continue;
 
-        const { qty: deductQty } = convertQtyToStockUnit(material, parseFloat(ing.qty_in_use) * cartItem.qty, ing.unit);
+        const conversion = convertQtyToStockUnit(material, parseFloat(ing.qty_in_use) * cartItem.qty, ing.unit, unitConversionMap);
+        if (!conversion.resolved) throw new Error(`Periksa satuan resep ${recipe.menu_name}: ${material.name}. ${conversion.reason || ''}`.trim());
+        const deductQty = conversion.qty;
         if (!deductionMap[material.id]) {
           deductionMap[material.id] = { material, totalDeduct: 0 };
         }
@@ -3815,7 +3689,6 @@ export const api = {
     const transactionRows = [];
     const deductionsPayload = [];
     const negativeWarnings = [];
-    const unitConversionMap = await api._loadUnitConversionMap(tenantId, branchId);
 
     // Revenue transaction
     transactionRows.push({
@@ -4293,16 +4166,10 @@ export const api = {
       return sum + ((Number(item.usage_variance_qty) || 0) * (Number(item.unit_cost_snapshot) || 0));
     }, 0);
 
-    let expUsageQ = supabase
-      .from('expected_usage')
-      .select('material_id, expected_qty, expected_cost_value, unit_cost_snapshot')
-      .eq('tenant_id', tenantId)
-      .lte('week_start', endDate)
-      .gte('week_end', startDate);
-    if (branchId) expUsageQ = expUsageQ.eq('branch_id', branchId);
-    const { data: rawExpectedUsageRows, error: expectedUsageErr } = await expUsageQ;
-    const expectedUsageRows = (rawExpectedUsageRows || []).map(r => ({ ...r, materials: materialsByIdForCc[r.material_id] || null }));
-    if (expectedUsageErr) throw new Error('Gagal memuat theoretical usage: ' + expectedUsageErr.message);
+    const rawExpectedUsageRows = await fetchExpectedUsageRange(tenantId, branchId, startDate, endDate);
+    const theoreticalRowsUnallocated = rawExpectedUsageRows.filter(row => row.coverage === 'legacy_unallocated').length;
+    const expectedUsageRows = rawExpectedUsageRows.filter(row => row.coverage !== 'legacy_unallocated')
+      .map(r => ({ ...r, materials: materialsByIdForCc[r.material_id] || null }));
     let theoreticalCogsCost = 0;
     let theoreticalRowsEstimated = 0;
     for (const row of (expectedUsageRows || [])) {
@@ -4463,6 +4330,7 @@ export const api = {
         theoretical_cogs_cost: parseFloat(theoreticalCogsCost.toFixed(2)),
         theoretical_usage_items: expectedUsageRows?.length || 0,
         theoretical_rows_estimated: theoreticalRowsEstimated,
+        theoretical_rows_unallocated: theoreticalRowsUnallocated,
         reconciliation_difference_after_usage_and_waste: parseFloat((totalCogs - actualDailyUsageCost - wasteValuation).toFixed(2)),
         closed_eod_sessions: closedEodHeaders?.length || 0,
         closed_eod_item_rows: closedEodItems.length,
@@ -5765,12 +5633,12 @@ export const api = {
   async _loadUnitConversionMap(tenantId, branchId = null) {
     let q = supabase
       .from('unit_conversions')
-      .select('material_id, factor')
+      .select('material_id, tenant_id, branch_id, from_unit, to_unit, factor')
       .eq('tenant_id', tenantId);
     if (branchId) q = q.eq('branch_id', branchId);
     const { data, error } = await q;
     if (error) { console.warn('Gagal memuat unit_conversions:', error.message); return new Map(); }
-    return new Map((data || []).map(c => [c.material_id, parseFloat(c.factor)]));
+    return indexUnitConversions(data || []);
   },
 
   upsertUnitConversion: async ({ id, material_id, from_unit, to_unit, factor, branch_id = null }) => {
@@ -6976,172 +6844,36 @@ export const api = {
   getDailyPosTheoreticalUsage: async (date, branchIdArg = null) => {
     const tenantId = await getActiveTenantId();
     if (!tenantId || !date) return {};
-    const branchId = await requireBranchId(branchIdArg);
+    const branchId = await requireBranchId(branchIdArg, { requiredForAdmin: true });
+    const [materialsList, expectedRows] = await Promise.all([
+      api.getMaterials(branchId),
+      api.getExpectedUsageForRange(date, date, branchId),
+    ]);
+    const materials = materialsList || [];
+    const expectedByMaterial = summarizeExpectedUsage(expectedRows, materials);
+    const hasDatedEsb = expectedRows.some(row => row.coverage === 'exact' && row.stock_unit);
+    const appPos = hasDatedEsb ? {} : await getInternalPosTheory(tenantId, branchId, date, materials);
 
-    const materialsList = await api.getMaterials(branchId);
-    const matById = Object.fromEntries((materialsList || []).map(m => [Number(m.id), m]));
+    return Object.fromEntries(materials.flatMap(material => {
+      const expected = expectedByMaterial[material.id];
+      const internal = appPos[material.id];
+      if (!expected && !internal) return [];
+      if (internal && !expected) return [[material.id, internal]];
 
-    const buildNormalizedResult = (rawList) => {
-      const map = {};
-      (rawList || []).forEach(entry => {
-        const matId = Number(entry.material_id);
-        const mat = matById[matId] || {
-          id: matId,
-          name: entry.material_name,
-          unit: entry.material_unit || 'pck',
-          full_pack: entry.full_pack || 'pck = 1000 gr'
-        };
-        const recipeQty = Number(entry.theoretical_recipe_qty) || 0;
-        const recipeUnit = entry.recipe_unit || getPackContentUnitFromMaterial(mat) || mat.unit || 'gr';
-        const conv = convertQtyToStockUnit(mat, recipeQty, recipeUnit);
-        const stockQty = typeof conv === 'object' && conv !== null ? Number(conv.qty) || 0 : Number(conv) || 0;
-        const normRecipeQty = Number(recipeQty.toFixed(2));
-        const normStockQty = Number(stockQty.toFixed(4));
-        map[matId] = {
-          material_id: matId,
-          theoretical_recipe_qty: normRecipeQty,
-          theoreticalRecipeQty: normRecipeQty,
-          recipe_unit: recipeUnit,
-          recipeUnit,
-          theoretical_stock_qty: normStockQty,
-          theoreticalStockQty: normStockQty,
-          stock_unit: mat.unit || 'pck',
-          stockUnit: mat.unit || 'pck',
-          menus_sold_count: Number(entry.menus_sold_count) || 0,
-          menusSoldCount: Number(entry.menus_sold_count) || 0,
-          menu_breakdown: Array.isArray(entry.menu_breakdown)
-            ? entry.menu_breakdown
-            : entry.menu_breakdown
-            ? [{ menu_name: String(entry.menu_breakdown), qty_sold: Number(entry.menus_sold_count) || 1 }]
-            : [],
-          menuBreakdown: entry.menu_breakdown || ''
-        };
-      });
-      return map;
-    };
-
-    try {
-      const { data: rpcRows, error: rpcErr } = await supabase.rpc('get_daily_pos_theoretical_usage_v9', {
-        p_tenant_id: tenantId,
-        p_date: date
-      });
-      if (!rpcErr && Array.isArray(rpcRows)) {
-        return buildNormalizedResult(rpcRows);
-      }
-    } catch {
-      // Fallback below
-    }
-
-    try {
-      const dayStart = `${date}T00:00:00.000Z`;
-      const dayEnd = `${date}T23:59:59.999Z`;
-      let posItemsQ = supabase
-        .from('pos_transaction_items')
-        .select('menu_name, qty, recipe_id, pos_transactions!inner(id, tenant_id, created_at)')
-        .eq('tenant_id', tenantId)
-        .gte('pos_transactions.created_at', dayStart)
-        .lte('pos_transactions.created_at', dayEnd);
-      let expUsageQ = supabase
-        .from('expected_usage')
-        .select('material_id, expected_qty, total_sold, week_start, week_end')
-        .eq('tenant_id', tenantId)
-        .lte('week_start', date)
-        .gte('week_end', date);
-      if (branchId) {
-        posItemsQ = posItemsQ.eq('branch_id', branchId);
-        expUsageQ = expUsageQ.eq('branch_id', branchId);
-      }
-      const [{ data: posRows }, { data: expRows }, recipesList] = await Promise.all([
-        posItemsQ,
-        expUsageQ,
-        api.getRecipes(branchId)
-      ]);
-
-      if ((!posRows || posRows.length === 0) && (!expRows || expRows.length === 0)) return {};
-      if ((!posRows || posRows.length === 0) && expRows && expRows.length > 0) {
-        const expMap = {};
-        expRows.forEach(er => {
-          const mId = Number(er.material_id);
-          const mat = matById[mId];
-          if (!mId || !mat) return;
-          const daysSpan = Math.max(1, Math.round((new Date(er.week_end) - new Date(er.week_start)) / 86400000) + 1);
-          const dailyStockQty = Number(((Number(er.expected_qty) || 0) / daysSpan).toFixed(4));
-          const dailySold = Math.max(1, Math.round((Number(er.total_sold) || 0) / daysSpan));
-          expMap[mId] = {
-            material_id: mId,
-            theoretical_recipe_qty: dailyStockQty,
-            theoreticalRecipeQty: dailyStockQty,
-            recipe_unit: mat.unit || 'pck',
-            recipeUnit: mat.unit || 'pck',
-            theoretical_stock_qty: dailyStockQty,
-            theoreticalStockQty: dailyStockQty,
-            stock_unit: mat.unit || 'pck',
-            stockUnit: mat.unit || 'pck',
-            menus_sold_count: dailySold,
-            menusSoldCount: dailySold,
-            menu_breakdown: [{ menu_name: 'Rekap POS ESB', qty_sold: dailySold }],
-            menuBreakdown: `Rekap POS ESB (${dailySold})`
-          };
-        });
-        return expMap;
-      }
-
-      const normalizeMenu = (str) =>
-        String(str || '')
-          .toLowerCase()
-          .replace(/\s*\((hot|ice|iced|dingin|panas|large|regular)\)\s*/gi, '')
-          .trim();
-
-      const recipeByExact = {};
-      const recipeByNorm = {};
-      (recipesList || []).forEach(r => {
-        const rawName = String(r.menu_name || r.name || '').toLowerCase().trim();
-        if (rawName) {
-          recipeByExact[rawName] = r;
-          recipeByNorm[normalizeMenu(rawName)] = r;
-        }
-      });
-
-      const aggByMat = {};
-      (posRows || []).forEach(sale => {
-        const soldQty = Number(sale.qty) || 0;
-        if (soldQty <= 0) return;
-        const saleMenuRaw = String(sale.menu_name || '').toLowerCase().trim();
-        const matchedRecipe = recipeByExact[saleMenuRaw] || recipeByNorm[normalizeMenu(saleMenuRaw)];
-        if (!matchedRecipe || !Array.isArray(matchedRecipe.ingredients)) return;
-
-        matchedRecipe.ingredients.forEach(ing => {
-          const matId = Number(ing.material_id || ing.id);
-          const ingQty = Number(ing.qty_in_use ?? ing.qty ?? 0);
-          if (!matId || ingQty <= 0) return;
-          if (!aggByMat[matId]) {
-            aggByMat[matId] = {
-              material_id: matId,
-              theoretical_recipe_qty: 0,
-              recipe_unit: ing.unit || 'gr',
-              menus_sold_count: 0,
-              menusMap: {}
-            };
-          }
-          aggByMat[matId].theoretical_recipe_qty += soldQty * ingQty;
-          aggByMat[matId].menus_sold_count += soldQty;
-          const label = matchedRecipe.menu_name || matchedRecipe.name || sale.menu_name;
-          aggByMat[matId].menusMap[label] = (aggByMat[matId].menusMap[label] || 0) + soldQty;
-        });
-      });
-
-      const fallbackRows = Object.values(aggByMat).map(item => ({
-        ...item,
-        menu_breakdown: Object.entries(item.menusMap).map(([mName, count]) => ({
-          menu_name: mName,
-          qty_sold: count
-        }))
-      }));
-      return buildNormalizedResult(fallbackRows);
-    } catch (err) {
-      console.warn('Fallback getDailyPosTheoreticalUsage warning:', err);
-      return {};
-    }
+      const qty = hasComparableExpectedQuantity(expected) ? expected.quantity : null;
+      const sold = expected?.sold || 0;
+      const breakdown = qty === null ? [] : [{ menu_name: 'Rekap POS ESB', qty_sold: sold }];
+      return [[material.id, {
+        material_id: material.id,
+        theoretical_recipe_qty: qty,
+        theoretical_stock_qty: qty,
+        recipe_unit: material.unit,
+        stock_unit: material.unit,
+        menus_sold_count: sold,
+        menu_breakdown: breakdown,
+        coverage: expected.coverage,
+      }]];
+    }));
   },
 
   getMonthlyQuotaSummary: async (period, branchIdArg = null) => {

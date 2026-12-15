@@ -3,14 +3,14 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { RefreshCw, Search, ArrowRight, Save, AlertTriangle, ExternalLink } from 'lucide-react';
 import Pagination from '../../components/shared/Pagination';
 import { useData } from '../../contexts/DataContext';
-import { calculateIngredientCost } from '../../services/costUtils';
+import { getRecipeCost } from '../../services/costUtils';
 import { supabase } from '../../lib/supabase';
 import { api } from '../../services/api';
 
 export default function MenuPricing() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { recipes: contextRecipes, stock, refreshData, unitConversionMap } = useData();
+  const { recipes: contextRecipes, stock, refreshData, unitConversionMap, activeBranchId } = useData();
   const [loading, setLoading] = useState(true);
   const [recipes, setRecipes] = useState([]);
   const [search, setSearch] = useState('');
@@ -38,23 +38,16 @@ export default function MenuPricing() {
 
   // Compute live HPP map per recipe from ingredients
   const liveCostMap = useMemo(() => {
-    const stockMapById = new Map((stock || []).map(s => [s.id, s]));
+    const stockMapById = new Map((stock || []).map(s => [String(s.id), s]));
     const stockMapByName = new Map((stock || []).map(s => [String(s.name || '').trim().toLowerCase(), s]));
 
-    const costMap = {};
-    (contextRecipes || []).forEach(r => {
-      const subtotal = (r.ingredients || []).reduce((acc, ing) => {
-        const mat = (ing.material_id && stockMapById.get(ing.material_id)) || stockMapByName.get(String(ing.item_name || '').trim().toLowerCase());
-        if (!mat) return acc + (Number(ing.amount) || 0);
-        const cost = calculateIngredientCost(mat, ing.qty_in_use, ing.unit, unitConversionMap);
-        return acc + cost;
-      }, 0);
-      const fixCostPct = r.fix_cost_pct != null ? parseFloat(r.fix_cost_pct) : 0.05;
-      const fixCost = Math.round(subtotal * fixCostPct);
-      const liveHpp = subtotal + fixCost;
-      costMap[r.id] = (liveHpp > 0 && liveHpp < 1000000) ? liveHpp : (Number(r.basic_cost) || liveHpp || 0);
-    });
-    return costMap;
+    const resolveMaterial = ingredient => ingredient.material_id
+      ? stockMapById.get(String(ingredient.material_id))
+      : stockMapByName.get(String(ingredient.item_name || '').trim().toLowerCase());
+    return Object.fromEntries((contextRecipes || []).map(recipe => [
+      recipe.id,
+      getRecipeCost(recipe.ingredients || [], resolveMaterial, unitConversionMap, recipe.fix_cost_pct ?? api.getOverheadPct())
+    ]));
   }, [contextRecipes, stock, unitConversionMap]);
 
   const fetchRecipes = useCallback(async () => {
@@ -62,12 +55,14 @@ export default function MenuPricing() {
     try {
       if (refreshData) await refreshData();
       const tenantId = await api.getActiveTenantId();
-      const { data, error } = await supabase
+      let query = supabase
         .from('recipes')
         .select('*')
         .eq('tenant_id', tenantId)
         .order('category')
         .order('menu_name');
+      if (activeBranchId) query = query.eq('branch_id', activeBranchId);
+      const { data, error } = await query;
 
       if (error) throw error;
       setRecipes(data || []);
@@ -83,7 +78,7 @@ export default function MenuPricing() {
     } finally {
       setLoading(false);
     }
-  }, [refreshData]);
+  }, [refreshData, activeBranchId]);
 
   useEffect(() => {
     fetchRecipes();
@@ -109,7 +104,9 @@ export default function MenuPricing() {
     if (newPrice === parseFloat(recipe.selling_price)) return;
     
     try {
-      const hpp = liveCostMap[recipe.id] ?? parseFloat(recipe.basic_cost);
+      const cost = liveCostMap[recipe.id];
+      if (!cost?.resolved) throw new Error(cost?.reason || 'HPP belum tersedia.');
+      const hpp = cost.basicCost;
       const newFoodCostPct = newPrice > 0 ? (hpp / newPrice) : 0;
 
       const { error } = await supabase
@@ -214,7 +211,8 @@ export default function MenuPricing() {
             </thead>
             <tbody>
               {paginatedRecipes.map(r => {
-                const hpp = liveCostMap[r.id] ?? parseFloat(r.basic_cost);
+                const cost = liveCostMap[r.id];
+                const hpp = cost?.resolved ? cost.basicCost : null;
                 const simPrice = simulatedPrices[r.id] || 0;
                 const simFc = simPrice > 0 ? (hpp / simPrice) * 100 : 0;
                 const isChanged = simPrice !== parseFloat(r.selling_price);
@@ -225,7 +223,7 @@ export default function MenuPricing() {
                   <tr key={r.id} style={{ background: isChanged ? 'rgba(16,185,129,0.05)' : 'transparent' }}>
                     <td style={{ fontWeight: 600 }}>{r.menu_name}</td>
                     <td style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{r.category || '-'}</td>
-                    <td style={{ textAlign: 'right', fontWeight: 600 }}>Rp {hpp.toLocaleString('id-ID')}</td>
+                    <td style={{ textAlign: 'right', fontWeight: 600 }} title={cost?.reason}>{hpp === null ? 'Perlu cek bahan' : `Rp ${hpp.toLocaleString('id-ID')}`}</td>
                     <td style={{ textAlign: 'right', color: 'var(--text-secondary)' }}>Rp {parseFloat(r.selling_price).toLocaleString('id-ID')}</td>
                     <td style={{ textAlign: 'right', fontWeight: 700, color: 'var(--accent)' }}>
                       {suggested > 0 ? (
@@ -245,7 +243,7 @@ export default function MenuPricing() {
                       {isChanged && <div style={{ fontSize: '0.65rem', color: 'var(--text-muted)', marginTop: '4px' }}>Lama: Rp {parseFloat(r.selling_price).toLocaleString('id-ID')}</div>}
                     </td>
                     <td style={{ textAlign: 'center', fontWeight: 700, color: isDanger ? 'var(--danger)' : 'var(--success)' }}>
-                      {simFc.toFixed(1)}%
+                      {hpp === null ? '—' : `${simFc.toFixed(1)}%`}
                       {isDanger && <AlertTriangle size={12} style={{ display: 'inline', marginLeft: '4px' }} />}
                     </td>
                     <td style={{ textAlign: 'center' }}>

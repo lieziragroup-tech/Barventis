@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parsePackSize, isPackUnitConsistent, getUnitPrice, calculateIngredientCost, getPackUnitInfo, convertQtyToStockUnit, resolvePackInfo } from '../costUtils';
+import { parsePackSize, isPackUnitConsistent, getUnitPrice, calculateIngredientCost, calculateIngredientCostResult, getPackUnitInfo, convertQtyToStockUnit, resolvePackInfo } from '../costUtils';
 
 describe('parsePackSize', () => {
   it('parses grams', () => {
@@ -73,8 +73,8 @@ describe('isPackUnitConsistent', () => {
     expect(isPackUnitConsistent('gr', '1000 gr')).toBe(true);
   });
 
-  it('accepts gr unit with ml full_pack (gr/ml cross-dimension is valid in F&B)', () => {
-    expect(isPackUnitConsistent('gr', '1000 ml')).toBe(true);
+  it('flags a gram master priced in milliliters without a conversion', () => {
+    expect(isPackUnitConsistent('gr', '1000 ml')).toBe(false);
   });
 
   it('accepts pck unit with gr full_pack (container with weight content)', () => {
@@ -185,23 +185,13 @@ describe('calculateIngredientCost', () => {
     expect(calculateIngredientCost(material, 500, 'gr')).toBe(25000);
   });
 
-  // Phase 2 fix: THE CRITICAL BUG — unit='gr' + full_pack='1000 ml' must NOT multiply 1000x
-  it('BUG-FIX Phase 2: unit=gr + full_pack=1000ml does NOT multiply qty by 1000 (Strawberry syrup case)', () => {
-    // Before fix: 10 * 1000 * (111000/1000) = 1_110_000. After fix: 10 * (111000/1000) = 1110
-    const material = { price: 111000, unit: 'gr', full_pack: '1000 ml' };
-    expect(calculateIngredientCost(material, 10, 'gr')).toBe(1110);
-  });
-
-  it('BUG-FIX Phase 2: Fresh Milk unit=gr + full_pack=1000ml, 160gr must NOT explode (Avocado Coffee case)', () => {
-    // Before fix: 160 * 1000 * (19000/1000) = 3_040_000. After fix: 160 * (19000/1000) = 3040
-    const material = { price: 19000, unit: 'gr', full_pack: '1000 ml' };
-    expect(calculateIngredientCost(material, 160, 'gr')).toBe(3040);
-  });
-
-  it('BUG-FIX Phase 2: Soda Water unit=gr + full_pack=1000ml, 90gr correct', () => {
-    // Before fix: 90 * 1000 * (7000/1000) = 630_000. After fix: 90 * (7000/1000) = 630
-    const material = { price: 7000, unit: 'gr', full_pack: '1000 ml' };
-    expect(calculateIngredientCost(material, 90, 'gr')).toBe(630);
+  it.each([
+    ['Strawberry syrup', 111000, 10],
+    ['Fresh Milk', 19000, 160],
+    ['Soda Water', 7000, 90],
+  ])('requires a scoped conversion to price gram recipes from a milliliter pack for %s', (name, price, grams) => {
+    const material = { name, price, unit: 'gr', full_pack: '1000 ml' };
+    expect(calculateIngredientCostResult(material, grams, 'gr')).toMatchObject({ amount: 0, resolved: false });
   });
 
   it('BUG-FIX Phase 2: Espresso unit=gr + full_pack=2000gr stays normal (same-dimension, no explosion)', () => {
@@ -228,11 +218,8 @@ describe('getPackUnitInfo', () => {
     expect(getPackUnitInfo('1000 gr', 'gr')).toEqual({ packUnitLabel: 'gr', contentUnit: 'gr' });
   });
 
-  // Phase 2 fix: gr unit + ml full_pack → both sides must resolve to the content unit (ml), not gr
-  it('BUG-FIX Phase 2: unit=gr full_pack=1000ml → both packUnitLabel and contentUnit are ml (no pack scaling)', () => {
-    const result = getPackUnitInfo('1000 ml', 'gr');
-    expect(result.packUnitLabel).toBe('ml');
-    expect(result.contentUnit).toBe('ml');
+  it('keeps gram stock and milliliter pack labels distinct', () => {
+    expect(getPackUnitInfo('1000 ml', 'gr')).toEqual({ packUnitLabel: 'gr', contentUnit: 'ml' });
   });
 
   it('BUG-FIX Phase 2: unit=ml full_pack=1000ml → both sides ml (same dimension)', () => {
@@ -475,8 +462,8 @@ describe('convertQtyToStockUnit', () => {
     expect(convertQtyToStockUnit(material, 3, 'pcs')).toEqual({ qty: 3, resolved: true });
   });
 
-  it('correctly calculates cost when unit is pcs and content is ml/gr (e.g. Air Mineral 1000 ml / pcs)', () => {
-    const material = { unit: 'pcs', full_pack: '1000 ml', price: 2300 };
+  it('costs explicitly packaged pcs by their declared milliliter content', () => {
+    const material = { unit: 'pcs', full_pack: 'pcs = 1000 ml', price: 2300 };
     // 1 pcs should scale up by 1000 ml * 2.3/ml = 2300
     expect(calculateIngredientCost(material, 1, 'pcs')).toBe(2300);
     // 100 ml should cost 100 * 2.3 = 230

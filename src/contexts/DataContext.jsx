@@ -1,6 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { api } from '../services/api';
+import { indexUnitConversions } from '../services/unitConversionMap';
 import { useAuth } from './AuthContext';
 import { useToast } from './ToastContext';
 
@@ -319,14 +320,7 @@ export const DataProvider = ({ children }) => {
     await fetchAllData();
   }, [fetchAllData]);
 
-  // Build a Map<material_id, factor> from unit_conversions for costUtils
-  const unitConversionMap = useMemo(() => {
-    const map = new Map();
-    for (const uc of unitConversions) {
-      if (uc.material_id && uc.factor > 0) map.set(uc.material_id, uc.factor);
-    }
-    return map;
-  }, [unitConversions]);
+  const unitConversionMap = useMemo(() => indexUnitConversions(unitConversions), [unitConversions]);
 
   const activeBranch = useMemo(() => {
     return branches.find(b => b.id === activeBranchId) || branches[0] || null;

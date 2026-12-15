@@ -445,16 +445,21 @@ export default function Marketlist() {
                   </select>
                 </div>
                 <div>
-                  <label className="form-label">Harga Beli / Pack (Rp)</label>
-                  <input required type="number" min="0" className="form-control w-full" value={newMaterial.price} onChange={e => setNewMaterial({...newMaterial, price: e.target.value})} />
+                  <label className="form-label">Harga beli per {newMaterial.unit} (Rp)</label>
+                  <input required type="number" min="0" step="0.01" className="form-control w-full" value={newMaterial.price} onChange={e => setNewMaterial({...newMaterial, price: e.target.value})} />
                 </div>
               </div>
 
               <TwoTierConversionEditor
+                allowDirect
+                instanceId="marketlist-add"
                 unit={newMaterial.unit}
                 fullPack={newMaterial.full_pack}
                 price={newMaterial.price}
-                onChange={({ unit, full_pack }) => setNewMaterial({ ...newMaterial, unit, full_pack })}
+                onChange={({ unit, full_pack, directMode }) => setNewMaterial(current => ({
+                  ...current, unit, full_pack,
+                  ...(directMode === undefined ? {} : { price: '', broken_tracking_enabled: !directMode }),
+                }))}
               />
 
               <div className="grid grid-cols-2 gap-4">

@@ -12,8 +12,10 @@ import PrintButton from '../../components/shared/PrintButton';
 import { exportWithAudit } from '../../services/export/exportAudit';
 import { TableSkeletonRows, TableLoadingOverlay } from '../../components/shared/TableSkeleton';
 import PhotoUploaderModal from '../../components/shared/PhotoUploaderModal';
-import { calculateDailyInventoryMetrics, calculateInferredFullFromBroken, convertQtyToStockUnit, getBrokenUnitLabel, isBrokenTrackingEnabled, getLocalDateISO, manualInDeltaFromTotal } from '../../services/dailyInventoryMath';
+import { calculateDailyInventoryMetrics, calculateInferredFullFromBroken, convertQtyToStockUnit, getBrokenUnitLabel, isBrokenTrackingEnabled, getLocalDateISO, manualInDeltaFromTotal, roundPostedStockQty } from '../../services/dailyInventoryMath';
+import { calculatePosUsageGap } from '../../services/expectedUsageCoverage';
 import { parseTwoTierConfig } from '../../components/shared/TwoTierConversionEditor';
+import { normalizeQuantityUnit } from '../../services/quantityUnits';
 
 export function isBeerMaterialItem(item) {
   if (!item) return false;
@@ -31,31 +33,22 @@ export function isPrepOutputMaterial(item) {
   return false;
 }
 
-const normalizeUnitFamilyKey = (u) => {
-  const s = String(u || '').trim().toLowerCase();
-  if (['g', 'gr', 'grm', 'gram', 'grams'].includes(s)) return 'gr';
-  if (['l', 'ltr', 'liter', 'litre', 'liters', 'litres'].includes(s)) return 'l';
-  if (['ml', 'milliliter', 'millilitre', 'milliliters', 'millilitres'].includes(s)) return 'ml';
-  if (['pc', 'pcs', 'piece', 'pieces', 'unit', 'units'].includes(s)) return 'pcs';
-  return s;
-};
-
-export function resolveOutUnitCapabilities(item) {
+export function resolveOutUnitCapabilities(item, unitConversionMap) {
   const packUnit = String(item?.unit || 'unit').trim() || 'unit';
   const twoTier = parseTwoTierConfig(packUnit, item?.full_pack);
-  const candidateContentUnit = getBrokenUnitLabel(item) || twoTier.contentUnit || packUnit;
-  const sameUnit = normalizeUnitFamilyKey(packUnit) === normalizeUnitFamilyKey(candidateContentUnit);
+  const candidateContentUnit = getBrokenUnitLabel(item, unitConversionMap) || twoTier.contentUnit || packUnit;
+  const sameUnit = normalizeQuantityUnit(packUnit) === normalizeQuantityUnit(candidateContentUnit);
   let hasTwoUnits = false;
   if (twoTier.hasTwoTier && candidateContentUnit && !sameUnit) {
     try {
-      const converted = convertQtyToStockUnit(item, Number(twoTier.contentQty) || 1, candidateContentUnit);
+      const converted = convertQtyToStockUnit(item, Number(twoTier.contentQty) || 1, candidateContentUnit, unitConversionMap);
       hasTwoUnits = Number.isFinite(converted) && converted > 0;
     } catch {
       hasTwoUnits = false;
     }
   }
   const contentUnit = hasTwoUnits ? candidateContentUnit : packUnit;
-  const defaultOutUnit = hasTwoUnits && isBrokenTrackingEnabled(item) ? contentUnit : packUnit;
+  const defaultOutUnit = hasTwoUnits && isBrokenTrackingEnabled(item, unitConversionMap) ? contentUnit : packUnit;
   return {
     packUnit,
     contentUnit,
@@ -65,14 +58,35 @@ export function resolveOutUnitCapabilities(item) {
   };
 }
 
-export function evaluatePosComparison(item, actualOutStockQty, posEntry) {
+export function changeOutInputUnit(item, row, targetUnit, unitConversionMap) {
+  const currentUnit = row.out_unit || resolveOutUnitCapabilities(item, unitConversionMap).defaultOutUnit;
+  if (normalizeQuantityUnit(currentUnit) === normalizeQuantityUnit(targetUnit)) return row;
+  const rawQty = row.qty_out;
+  if (rawQty === '' || rawQty == null) return { ...row, out_unit: targetUnit };
+  const stockQty = convertQtyToStockUnit(item, Number(rawQty), currentUnit, unitConversionMap);
+  const stockPerTargetUnit = convertQtyToStockUnit(item, 1, targetUnit, unitConversionMap);
+  return { ...row, out_unit: targetUnit, qty_out: String(Number((stockQty / stockPerTargetUnit).toPrecision(12))) };
+}
+
+export function evaluatePosComparison(item, actualOutStockQty, posEntry, outConfirmed = Number(actualOutStockQty) > 0) {
   const posStockQty = Number(posEntry?.theoretical_stock_qty) || 0;
   const posRecipeQty = Number(posEntry?.theoretical_recipe_qty) || 0;
   const recipeUnit = posEntry?.recipe_unit || getBrokenUnitLabel(item) || item?.unit || 'unit';
   const stockUnit = item?.unit || 'unit';
   const actualStock = Number.isFinite(Number(actualOutStockQty)) ? Number(actualOutStockQty) : 0;
 
-  if (posStockQty <= 0.0001) {
+  const unavailableLabels = {
+    legacy_unallocated: 'Teori hanya tersedia per periode',
+    unit_mismatch: 'Satuan teori berbeda dari stok',
+    unavailable: 'Gagal memuat teori POS',
+    not_applicable: 'POS dihitung untuk Resto',
+  };
+  const unavailableLabel = unavailableLabels[posEntry?.coverage];
+  if (unavailableLabel) {
+    return { status: 'NO_POS', hasPosSales: false, label: unavailableLabel };
+  }
+
+  if (posStockQty <= 0) {
     return {
       hasPosSales: false,
       status: 'NO_POS',
@@ -81,17 +95,17 @@ export function evaluatePosComparison(item, actualOutStockQty, posEntry) {
       posRecipeQty: 0,
       recipeUnit,
       stockUnit,
-      label: 'POS: 0',
+      label: 'Belum ada data teori POS',
       menuBreakdown: [],
     };
   }
 
-  if (actualStock <= 0.0001) {
+  if (!outConfirmed || actualOutStockQty == null) {
     return {
       hasPosSales: true,
       status: 'MISSING_OUT',
-      diffStockQty: Number((-posStockQty).toFixed(4)),
-      posStockQty: Number(posStockQty.toFixed(4)),
+      diffStockQty: calculatePosUsageGap(0, posStockQty),
+      posStockQty: Number(posStockQty.toFixed(6)),
       posRecipeQty: Number(posRecipeQty.toFixed(2)),
       recipeUnit,
       stockUnit,
@@ -100,32 +114,32 @@ export function evaluatePosComparison(item, actualOutStockQty, posEntry) {
     };
   }
 
-  const diffStockQty = Number((actualStock - posStockQty).toFixed(4));
+  const diffStockQty = calculatePosUsageGap(actualStock, posStockQty);
   const tolerance = Math.max(0.02, posStockQty * 0.03);
+  const sign = diffStockQty > 0 ? '+' : '';
   if (Math.abs(diffStockQty) <= tolerance) {
     return {
       hasPosSales: true,
       status: 'MATCH',
       diffStockQty,
-      posStockQty: Number(posStockQty.toFixed(4)),
+      posStockQty: Number(posStockQty.toFixed(6)),
       posRecipeQty: Number(posRecipeQty.toFixed(2)),
       recipeUnit,
       stockUnit,
-      label: 'Cocok POS',
+      label: diffStockQty === 0 ? `GAP 0 ${stockUnit}` : 'Cocok POS',
       menuBreakdown: posEntry?.menu_breakdown || [],
     };
   }
 
-  const sign = diffStockQty > 0 ? '+' : '';
   return {
     hasPosSales: true,
     status: 'DIFF',
     diffStockQty,
-    posStockQty: Number(posStockQty.toFixed(4)),
+    posStockQty: Number(posStockQty.toFixed(6)),
     posRecipeQty: Number(posRecipeQty.toFixed(2)),
     recipeUnit,
     stockUnit,
-    label: `Selisih ${sign}${Number(diffStockQty.toFixed(2))} ${stockUnit}`,
+    label: `Selisih ${sign}${diffStockQty} ${stockUnit}`,
     menuBreakdown: posEntry?.menu_breakdown || [],
   };
 }
@@ -169,30 +183,26 @@ export function computeVirtualWindow({
   };
 }
 
-export function getInventoryRowMetrics(item, row = {}, strict = false) {
+export function getInventoryRowMetrics(item, row = {}, strict = false, unitConversionMap) {
   const opening = Number(row.stok_awal) || 0;
   const incoming = Number(row.qty_in) || 0; // IN sourced automatically from Purchasing/transfers
   const manualInInput = row.manual_in_qty === '' || row.manual_in_qty == null ? 0 : Number(row.manual_in_qty);
   const manualIn = Number.isFinite(manualInInput) ? manualInInput : Number.NaN;
-  const brokenTracking = isBrokenTrackingEnabled(item);
-  const inputOut = row.qty_out === '' || row.qty_out == null ? 0 : Number(row.qty_out) || 0;
-  const { packUnit, hasTwoUnits, defaultOutUnit } = resolveOutUnitCapabilities(item);
-  const outUnit = (hasTwoUnits && row.out_unit) ? row.out_unit : defaultOutUnit;
+  const brokenTracking = isBrokenTrackingEnabled(item, unitConversionMap);
+  const inputOut = row.qty_out === '' || row.qty_out == null ? 0 : Number(row.qty_out);
+  const { defaultOutUnit } = resolveOutUnitCapabilities(item, unitConversionMap);
+  const outUnit = row.out_unit || defaultOutUnit;
   let out = 0;
   try {
-    out = row.qty_out === '' || row.qty_out == null ? 0 : convertQtyToStockUnit(item, inputOut, outUnit);
+    out = row.qty_out === '' || row.qty_out == null ? 0 : roundPostedStockQty(convertQtyToStockUnit(item, inputOut, outUnit, unitConversionMap));
   } catch {
-    try {
-      out = row.qty_out === '' || row.qty_out == null ? 0 : convertQtyToStockUnit(item, inputOut, packUnit);
-    } catch {
-      out = Number.NaN;
-    }
+    out = Number.NaN;
   }
   const productionUsage = Number(row.production_usage_qty) || 0; // retained for legacy transactions only
   const waste = Number(row.waste) || 0;
   let manualInStockQty = 0;
   try {
-    manualInStockQty = Number.isFinite(manualIn) ? convertQtyToStockUnit(item, manualIn, item?.unit) : Number.NaN;
+    manualInStockQty = Number.isFinite(manualIn) ? roundPostedStockQty(convertQtyToStockUnit(item, manualIn, item?.unit, unitConversionMap)) : Number.NaN;
   } catch {
     manualInStockQty = Number.NaN;
   }
@@ -213,7 +223,8 @@ export function getInventoryRowMetrics(item, row = {}, strict = false) {
   const brokenInput = row.broken === '' || row.broken === undefined || row.broken === null ? null : Number(row.broken);
   const brokenConfirmed = !brokenTracking || Boolean(row.broken_confirmed ?? row.is_counted);
   const brokenForValidation = brokenInput !== null && Number.isFinite(brokenInput) ? brokenInput : 0;
-  const inferred = calculateInferredFullFromBroken(item, bookClosing, brokenForValidation);
+  const brokenUnit = row.broken_unit || getBrokenUnitLabel(item, unitConversionMap);
+  const inferred = calculateInferredFullFromBroken(item, bookClosing, brokenForValidation, { unitConversionMap, brokenUnit });
   const reconciliationRequired = !Number.isFinite(out) || !Number.isFinite(manualInStockQty) || manualIn < 0 || bookClosing < -0.0001 || (brokenTracking && brokenConfirmed && inferred && !inferred.valid);
   const closingValid = !reconciliationRequired && Number.isFinite(out) && Number.isFinite(bookClosing) && bookClosing >= -0.0001;
   const metrics = calculateDailyInventoryMetrics({
@@ -241,7 +252,7 @@ export function getInventoryRowMetrics(item, row = {}, strict = false) {
     rawFullQty: inferred?.rawFullQty ?? null,
     brokenStockQty: inferred?.brokenStockQty ?? null,
     inferredPhysicalQty: inferred?.physicalEquivalentQty ?? null,
-    brokenUnit: getBrokenUnitLabel(item),
+    brokenUnit,
     brokenTracking,
     brokenConfirmed,
     reconciliationRequired,
@@ -256,7 +267,7 @@ export function getInventoryRowMetrics(item, row = {}, strict = false) {
 export default function DailyInventory({ category: _category, initialTab, standaloneEodOnly = false, sheetTitle = null }) {
   const { activeUser } = useAuth();
   const canSeePrices = canViewFinancialMetrics(resolveDashboardRole(activeUser));
-  const { activeBranchId } = useData();
+  const { activeBranchId, unitConversionMap } = useData();
   // Daily Inventory is primarily an input workflow. Open the editable EOD form by default;
   // users can switch to REKAP whenever they need historical output.
   const [activeTab, setActiveTab] = useState(initialTab || 'EOD');
@@ -403,30 +414,25 @@ export default function DailyInventory({ category: _category, initialTab, standa
   const getItemOutStockQty = useCallback((item) => {
     const row = inventory[item.id] || {};
     if (row.qty_out === '' || row.qty_out == null) return 0;
-    const inputOut = Number(row.qty_out) || 0;
-    const { packUnit, hasTwoUnits, defaultOutUnit } = resolveOutUnitCapabilities(item);
-    const outUnit = (hasTwoUnits && row.out_unit) ? row.out_unit : defaultOutUnit;
+    const { defaultOutUnit } = resolveOutUnitCapabilities(item, unitConversionMap);
+    const outUnit = row.out_unit || defaultOutUnit;
     try {
-      return convertQtyToStockUnit(item, inputOut, outUnit);
+      return convertQtyToStockUnit(item, Number(row.qty_out), outUnit, unitConversionMap);
     } catch {
-      try {
-        return convertQtyToStockUnit(item, inputOut, packUnit);
-      } catch {
-        return inputOut;
-      }
+      return null;
     }
-  }, [inventory]);
+  }, [inventory, unitConversionMap]);
 
   const posDiffCount = useMemo(() => {
     if (activeTab === 'REKAP') {
       return records.filter(row => {
         const mat = row.materials || {};
-        const comp = evaluatePosComparison(mat, Number(row.qty_out) || 0, posUsageMap[row.material_id || mat.id]);
+        const comp = evaluatePosComparison(mat, Number(row.qty_out) || 0, posUsageMap[row.material_id || mat.id] || posUsageMap.fallback, true);
         return comp.status === 'MISSING_OUT' || comp.status === 'DIFF';
       }).length;
     }
     return items.filter(item => {
-      const comp = evaluatePosComparison(item, getItemOutStockQty(item), posUsageMap[item.id]);
+      const comp = evaluatePosComparison(item, getItemOutStockQty(item), posUsageMap[item.id] || posUsageMap.fallback);
       return comp.status === 'MISSING_OUT' || comp.status === 'DIFF';
     }).length;
   }, [activeTab, records, items, posUsageMap, getItemOutStockQty]);
@@ -459,7 +465,7 @@ export default function DailyInventory({ category: _category, initialTab, standa
         return isPrepOutputMaterial(item);
       }
       if (quickFilter === 'POS_DIFF') {
-        const comp = evaluatePosComparison(item, getItemOutStockQty(item), posUsageMap[item.id]);
+        const comp = evaluatePosComparison(item, getItemOutStockQty(item), posUsageMap[item.id] || posUsageMap.fallback);
         return comp.status === 'MISSING_OUT' || comp.status === 'DIFF';
       }
       return true;
@@ -478,7 +484,7 @@ export default function DailyInventory({ category: _category, initialTab, standa
       }
       if (quickFilter === 'POS_DIFF') {
         const mat = row.materials || {};
-        const comp = evaluatePosComparison(mat, Number(row.qty_out) || 0, posUsageMap[row.material_id || mat.id]);
+        const comp = evaluatePosComparison(mat, Number(row.qty_out) || 0, posUsageMap[row.material_id || mat.id] || posUsageMap.fallback, true);
         return comp.status === 'MISSING_OUT' || comp.status === 'DIFF';
       }
       return true;
@@ -536,13 +542,23 @@ export default function DailyInventory({ category: _category, initialTab, standa
     }
   }, [viewportHeight]);
 
+  const fetchPosUsage = useCallback(async () => {
+    if (location !== 'RESTO') return { fallback: { coverage: 'not_applicable' } };
+    try {
+      return await api.getDailyPosTheoreticalUsage(date, activeBranchId);
+    } catch (err) {
+      console.warn('Gagal memuat teori POS:', err);
+      return { fallback: { coverage: 'unavailable' } };
+    }
+  }, [date, location, activeBranchId]);
+
   const fetchRecords = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
       const [data, posMap] = await Promise.all([
-        api.getDailyInventoryRecords(date, location),
-        api.getDailyPosTheoreticalUsage ? api.getDailyPosTheoreticalUsage(date) : Promise.resolve({})
+        api.getDailyInventoryRecords(date, location, activeBranchId),
+        fetchPosUsage()
       ]);
       setPosUsageMap(posMap || {});
       if (!data || !data.length) {
@@ -559,7 +575,7 @@ export default function DailyInventory({ category: _category, initialTab, standa
     } finally {
       setLoading(false);
     }
-  }, [date, location, activeBranchId]);
+  }, [date, location, activeBranchId, fetchPosUsage]);
 
   const fetchEodData = useCallback(async () => {
     setLoading(true);
@@ -568,7 +584,7 @@ export default function DailyInventory({ category: _category, initialTab, standa
     try {
       const [{ items: materialsList, inventory: invMap, isLocked: lockFlag }, posMap] = await Promise.all([
         api.getDailyInventoryEodData(date, location, activeBranchId),
-        api.getDailyPosTheoreticalUsage ? api.getDailyPosTheoreticalUsage(date) : Promise.resolve({})
+        fetchPosUsage()
       ]);
       setPosUsageMap(posMap || {});
       setItems(materialsList);
@@ -619,7 +635,7 @@ export default function DailyInventory({ category: _category, initialTab, standa
     } finally {
       setLoading(false);
     }
-  }, [date, location, getLocalDraftKey, activeBranchId]);
+  }, [date, location, getLocalDraftKey, activeBranchId, fetchPosUsage]);
   useEffect(() => {
     if (activeTab === 'REKAP') {
       // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -733,7 +749,7 @@ export default function DailyInventory({ category: _category, initialTab, standa
       if (field === 'qty_out') {
         nextRow.out_confirmed = parsedValue !== '';
         nextRow.zero_activity_confirmed = parsedValue !== '' && Number(parsedValue) === 0;
-        nextRow.out_unit = existing.out_unit || (isBrokenTrackingEnabled(initialItem) ? getBrokenUnitLabel(initialItem) : initialItem?.unit);
+        nextRow.out_unit = existing.out_unit || resolveOutUnitCapabilities(initialItem, unitConversionMap).defaultOutUnit;
       }
       if (field === 'broken') {
         nextRow.broken_confirmed = parsedValue !== '' && parsedValue !== null && parsedValue !== undefined;
@@ -747,15 +763,18 @@ export default function DailyInventory({ category: _category, initialTab, standa
 
   const handleToggleOutUnit = (item, targetUnit) => {
     if (isLocked || !item) return;
-    setInventory(prev => {
-      const existing = prev[item.id] || {};
-      const nextRow = {
-        ...existing,
-        out_unit: targetUnit,
-      };
-      saveDraftToLocalStorage({ ...prev, [item.id]: nextRow });
-      return { ...prev, [item.id]: nextRow };
-    });
+    const existing = inventory[item.id] || {};
+    try {
+      const nextRow = changeOutInputUnit(item, existing, targetUnit, unitConversionMap);
+      if (nextRow === existing) return;
+      const next = { ...inventory, [item.id]: nextRow };
+      saveDraftToLocalStorage(next);
+      setInventory(next);
+      setError('');
+    } catch (error) {
+      setError(error.message);
+      return;
+    }
     triggerAutoSaveDebounce();
   };
 
@@ -819,7 +838,7 @@ export default function DailyInventory({ category: _category, initialTab, standa
       const next = { ...prev };
       candidates.forEach(item => {
         const current = next[item.id] || {};
-        next[item.id] = { ...current, qty_out: '0', out_unit: current.out_unit || (isBrokenTrackingEnabled(item) ? getBrokenUnitLabel(item) : item.unit), out_confirmed: true, zero_activity_confirmed: true };
+        next[item.id] = { ...current, qty_out: '0', out_unit: current.out_unit || resolveOutUnitCapabilities(item, unitConversionMap).defaultOutUnit, out_confirmed: true, zero_activity_confirmed: true };
       });
       saveDraftToLocalStorage(next);
       return next;
@@ -834,7 +853,7 @@ export default function DailyInventory({ category: _category, initialTab, standa
   const buildClosingPreview = (overrideReason = lotOverrideReason) => {
     const rows = items.map(item => {
       const row = inventory[item.id] || {};
-      const metrics = getInventoryRowMetrics(item, row);
+      const metrics = getInventoryRowMetrics(item, row, false, unitConversionMap);
       const outConfirmed = Boolean(row.out_confirmed) || row.zero_activity_confirmed === true || (row.qty_out !== '' && row.qty_out !== null && row.qty_out !== undefined);
       const brokenConfirmed = !metrics.brokenTracking || metrics.brokenConfirmed;
       const issues = [];
@@ -916,8 +935,8 @@ export default function DailyInventory({ category: _category, initialTab, standa
       const row = inventory[item.id] || {};
       const fallbackOpening = location === 'CENTRAL' ? item.qty_central : (item.qty_resto ?? item.stock);
       const stokAwal = row.stok_awal !== undefined && row.stok_awal !== '' ? Number(row.stok_awal) : (Number(fallbackOpening) || 0);
-      const metrics = getInventoryRowMetrics(item, { ...row, stok_awal: stokAwal }, isClosing);
-      const brokenTracking = isBrokenTrackingEnabled(item);
+      const metrics = getInventoryRowMetrics(item, { ...row, stok_awal: stokAwal }, isClosing, unitConversionMap);
+      const brokenTracking = isBrokenTrackingEnabled(item, unitConversionMap);
       const manualIn = row.manual_in_qty === '' || row.manual_in_qty == null ? 0 : Number(row.manual_in_qty);
       if (!Number.isFinite(manualIn) || manualIn < 0) throw new Error(`${item.name}: IN total tidak boleh lebih kecil dari penerimaan otomatis (${Number(row.qty_in) || 0} ${item.unit || ''}).`);
       const manualInLotsInput = Array.isArray(row.manual_in_lots) ? row.manual_in_lots : [];
@@ -936,9 +955,9 @@ export default function DailyInventory({ category: _category, initialTab, standa
       }
       const outEntered = row.qty_out !== '' && row.qty_out !== null && row.qty_out !== undefined;
       const outConfirmed = Boolean(row.out_confirmed) || row.zero_activity_confirmed === true || outEntered;
-      const outUnit = row.out_unit || (brokenTracking ? getBrokenUnitLabel(item) : item.unit);
+      const outUnit = metrics.outUnit;
       const outInput = outEntered ? Number(row.qty_out) : null;
-      const outStockQty = outEntered ? convertQtyToStockUnit(item, outInput, outUnit) : 0;
+      const outStockQty = outEntered ? roundPostedStockQty(convertQtyToStockUnit(item, outInput, outUnit, unitConversionMap)) : 0;
       const brokenEntered = row.broken !== '' && row.broken !== null && row.broken !== undefined;
       const brokenConfirmed = !brokenTracking || Boolean(row.broken_confirmed ?? row.is_counted) || brokenEntered;
       if (isClosing && !outConfirmed) {
@@ -953,7 +972,7 @@ export default function DailyInventory({ category: _category, initialTab, standa
       return {
         material_id: Number(item.id),
         opening_qty: stokAwal,
-        manual_in_qty: manualIn,
+        manual_in_qty: roundPostedStockQty(manualIn),
         manual_in_lots: manualInLots,
         out_qty: outStockQty,
         out_qty_input: outInput,
@@ -962,7 +981,7 @@ export default function DailyInventory({ category: _category, initialTab, standa
         out_confirmed: outConfirmed,
         zero_activity_confirmed: Boolean(row.zero_activity_confirmed),
         broken_qty: brokenEntered ? Number(row.broken) : null,
-        broken_unit: getBrokenUnitLabel(item),
+        broken_unit: metrics.brokenUnit,
         broken_confirmed: brokenConfirmed,
         full_qty: metrics.fullQty,
         closing_qty: Number.isFinite(metrics.bookClosing) ? Math.max(0, metrics.bookClosing) : 0,
@@ -1177,7 +1196,7 @@ export default function DailyInventory({ category: _category, initialTab, standa
           const qtyOut = Number(row.qty_out) || 0;
           const waste = Number(row.waste) || 0;
           const broken = Number(row.broken) || 0;
-          const metrics = getInventoryRowMetrics(item, { ...row, stok_awal: stokAwal });
+          const metrics = getInventoryRowMetrics(item, { ...row, stok_awal: stokAwal }, false, unitConversionMap);
           const fullQty = metrics.fullQty == null ? '' : Number(metrics.fullQty);
           const stokAkhir = metrics.closing ?? '';
           const qtyTerpakai = Number((qtyOut + waste).toFixed(4));
@@ -1267,7 +1286,7 @@ export default function DailyInventory({ category: _category, initialTab, standa
           const qtyOut = Number(row.qty_out) || 0;
           const waste = Number(row.waste) || 0;
           const broken = Number(row.broken) || 0;
-          const metrics = getInventoryRowMetrics(item, { ...row, stok_awal: stokAwal });
+          const metrics = getInventoryRowMetrics(item, { ...row, stok_awal: stokAwal }, false, unitConversionMap);
           const fullQty = metrics.fullQty == null ? '' : Number(metrics.fullQty);
           const stokAkhir = metrics.closing ?? '';
           const qtyTerpakai = Number((qtyOut + waste).toFixed(4));
@@ -1769,7 +1788,7 @@ export default function DailyInventory({ category: _category, initialTab, standa
                     {visibleRekapRecords.map(row => {
                       const mat = row.materials || {};
                       const isPrep = isPrepOutputMaterial(mat);
-                      const posComp = evaluatePosComparison(mat, Number(row.qty_out) || 0, posUsageMap[row.material_id || mat.id]);
+                      const posComp = evaluatePosComparison(mat, Number(row.qty_out) || 0, posUsageMap[row.material_id || mat.id] || posUsageMap.fallback, true);
                       return (
                         <tr key={row.id} style={{ background: '#ffffff' }}>
                         <td
@@ -1808,7 +1827,7 @@ export default function DailyInventory({ category: _category, initialTab, standa
                         <td className="text-center font-mono tabular-nums whitespace-nowrap text-xs" style={{ padding: '9px 8px', borderBottom: '1px solid #f1f5f9' }}>{Number(row.qty_out) || 0}</td>
                         <td className="text-center whitespace-nowrap text-xs" style={{ padding: '6px 8px', borderBottom: '1px solid #f1f5f9' }}>
                           {posComp.status === 'NO_POS' ? (
-                            <span className="text-[10px] text-gray-400 font-mono">POS: 0</span>
+                            <span className="text-[10px] text-gray-400">{posComp.label}</span>
                           ) : (
                             <div className="flex flex-col items-center gap-0.5">
                               <span className="font-mono text-[10px] text-slate-600">
@@ -1941,11 +1960,11 @@ export default function DailyInventory({ category: _category, initialTab, standa
                       const outConfirmed = Boolean(row.out_confirmed)
                         || row.zero_activity_confirmed === true
                         || (row.qty_out !== '' && row.qty_out !== null && row.qty_out !== undefined);
-                      const metrics = getInventoryRowMetrics(item, { ...row, stok_awal: stokAwal });
+                      const metrics = getInventoryRowMetrics(item, { ...row, stok_awal: stokAwal }, false, unitConversionMap);
                     const stokAkhir = metrics.closing;
                     const qtyTerpakai = Number.isFinite(metrics.outStockQty) ? Number(metrics.outStockQty.toFixed(4)) : qtyOut;
                     const openingBroken = row.opening_broken_qty == null ? 0 : Number(row.opening_broken_qty) || 0;
-                    const inferredOpening = calculateInferredFullFromBroken(item, stokAwal, openingBroken);
+                    const inferredOpening = calculateInferredFullFromBroken(item, stokAwal, openingBroken, { unitConversionMap, brokenUnit: row.opening_broken_unit });
                     const savedOpeningFull = row.opening_full_qty === null || row.opening_full_qty === undefined || row.opening_full_qty === ''
                       ? null : Number(row.opening_full_qty);
                     const displayOpeningFull = inferredOpening?.fullQty ?? (Number.isFinite(savedOpeningFull) ? savedOpeningFull : 0);
@@ -1958,11 +1977,11 @@ export default function DailyInventory({ category: _category, initialTab, standa
                     const hasWaste = Number(row.waste) > 0;
 
                     // Pillar 1: 2-Tier Conversion Info (validated against actual mathematical convertibility)
-                    const { packUnit, contentUnit, contentQty: twoTierContentQty, hasTwoUnits, defaultOutUnit } = resolveOutUnitCapabilities(item);
-                    const activeOutUnit = (hasTwoUnits && row.out_unit) ? row.out_unit : defaultOutUnit;
+                    const { packUnit, contentUnit, contentQty: twoTierContentQty, hasTwoUnits, defaultOutUnit } = resolveOutUnitCapabilities(item, unitConversionMap);
+                    const activeOutUnit = row.out_unit || defaultOutUnit;
 
                     // Pillar 2: Compare POS ESB
-                    const posComp = evaluatePosComparison(item, metrics.outStockQty, posUsageMap[item.id]);
+                    const posComp = evaluatePosComparison(item, metrics.outStockQty, posUsageMap[item.id] || posUsageMap.fallback, outConfirmed);
 
                     // Pillar 4: Visibilitas Bahan Hasil Olahan / Prep
                     const isPrep = isPrepOutputMaterial(item);
@@ -2135,7 +2154,9 @@ export default function DailyInventory({ category: _category, initialTab, standa
                                   flexShrink: 0,
                                   gap: '2px',
                                 }}
-                                title={hasTwoUnits ? `Klik satuan untuk ubah input OUT (${packUnit} vs ${contentUnit})` : `Satuan pemakaian: ${packUnit}`}
+                                role={hasTwoUnits ? 'group' : undefined}
+                                aria-label={hasTwoUnits ? `Mode satuan OUT ${item.name}` : undefined}
+                                title={hasTwoUnits ? `Kemasan (${packUnit}) atau satuan dasar (${contentUnit})` : `Satuan pemakaian: ${packUnit}`}
                               >
                                 {hasTwoUnits ? (
                                   <>
@@ -2143,6 +2164,8 @@ export default function DailyInventory({ category: _category, initialTab, standa
                                       type="button"
                                       disabled={isLocked}
                                       onClick={() => handleToggleOutUnit(item, packUnit)}
+                                      aria-label={`Pakai satuan kemasan ${packUnit}`}
+                                      aria-pressed={normalizeQuantityUnit(activeOutUnit) === normalizeQuantityUnit(packUnit)}
                                       style={{
                                         height: '24px',
                                         padding: '0 5px',
@@ -2161,6 +2184,8 @@ export default function DailyInventory({ category: _category, initialTab, standa
                                       type="button"
                                       disabled={isLocked}
                                       onClick={() => handleToggleOutUnit(item, contentUnit)}
+                                      aria-label={`Pakai satuan dasar ${contentUnit}`}
+                                      aria-pressed={normalizeQuantityUnit(activeOutUnit) === normalizeQuantityUnit(contentUnit)}
                                       style={{
                                         height: '24px',
                                         padding: '0 5px',
@@ -2193,7 +2218,7 @@ export default function DailyInventory({ category: _category, initialTab, standa
                             </div>
                             {hasTwoUnits && qtyOut > 0 && Number.isFinite(metrics.outStockQty) && String(activeOutUnit).toLowerCase() !== String(packUnit).toLowerCase() && (
                               <span className="text-[9px] font-mono text-emerald-700 mt-0.5 leading-none">
-                                ≈ {Number(metrics.outStockQty.toFixed(3))} {packUnit}
+                                ≈ {metrics.outStockQty} {packUnit}
                               </span>
                             )}
                           </div>
@@ -2202,7 +2227,7 @@ export default function DailyInventory({ category: _category, initialTab, standa
                         {/* Compare POS ESB */}
                         <td style={{ padding: '6px 8px', borderBottom: '1px solid #f1f5f9', textAlign: 'center', whiteSpace: 'nowrap' }}>
                           {posComp.status === 'NO_POS' ? (
-                            <span className="text-[10px] text-gray-400 font-mono">POS: 0</span>
+                            <span className="text-[10px] text-gray-400">{posComp.label}</span>
                           ) : (
                             <div
                               className="flex flex-col items-center gap-0.5"

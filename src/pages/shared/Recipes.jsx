@@ -9,7 +9,7 @@ import Pagination from '../../components/shared/Pagination';
 import { useData } from '../../contexts/DataContext';
 import { api } from '../../services/api';
 import {
-  formatIDR, calculateIngredientCost, getPackUnitInfo, resolvePackInfo, computeRecipeCosts, formatCleanFullPackLabel
+  formatIDR, calculateIngredientCostResult, getRecipeCost, getPackUnitInfo, resolvePackInfo, formatCleanFullPackLabel
 } from '../../services/costUtils';
 import ErrorBoundary from '../../components/ErrorBoundary';
 
@@ -316,22 +316,16 @@ function RecipesInner({ categoryFilter } = {}) {
   };
 
 
-  const calcRowAmount = (ing) => {
-    const info = (ing.material_id && stockMap[`id_${ing.material_id}`])
-      || stockMap[ing.item_name]
-      || (ing.item_name && stockMap[ing.item_name.toLowerCase().trim()]);
-    // ponytail: jika material dihapus dari inventory, return 0 — jangan pakai stale ing.amount
-    // karena harga lama bisa sudah tidak valid. Row akan tampil merah via _unresolved flag.
-    if (!info) return 0;
-    return calculateIngredientCost(info, ing.qty_in_use, ing.unit, unitConversionMap);
+  const resolveIngredient = ing => ing.material_id
+    ? stockMap[`id_${ing.material_id}`]
+    : stockMap[String(ing.item_name || '').trim().toLowerCase()];
+  const getRowCost = ing => {
+    const material = resolveIngredient(ing);
+    return material
+      ? calculateIngredientCostResult(material, ing.qty_in_use, ing.unit, unitConversionMap)
+      : { resolved: false, amount: 0, reason: `Bahan "${ing.item_name}" tidak ditemukan di stok.` };
   };
-
-  // Helper: apakah bahan baris ini tidak lagi ditemukan di inventory?
-  const isIngredientUnresolved = (ing) => {
-    return !((ing.material_id && stockMap[`id_${ing.material_id}`])
-      || stockMap[ing.item_name]
-      || (ing.item_name && stockMap[ing.item_name.toLowerCase().trim()]));
-  };
+  const calcRowAmount = ing => getRowCost(ing).amount;
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const subtotal = useMemo(() => editedIngredients.reduce((acc, ing) => acc + calcRowAmount(ing), 0), [editedIngredients, stockMap, unitConversionMap]);
@@ -339,19 +333,19 @@ function RecipesInner({ categoryFilter } = {}) {
   const fixCostPctFraction = (parseFloat(editedFixCostPct) || 0) / 100;
   const fixCost = useMemo(() => Math.round(subtotal * fixCostPctFraction), [subtotal, fixCostPctFraction]);
   const basicCost = useMemo(() => Math.round(subtotal + fixCost), [subtotal, fixCost]);
+  const hasCostError = editedIngredients.some(ingredient => ingredient.item_name && !getRowCost(ingredient).resolved);
   const foodCostPct = useMemo(() => editedSellingPrice > 0 ? (basicCost / editedSellingPrice) : 0, [basicCost, editedSellingPrice]);
 
   // Precompute live cost for all recipes once — tidak per-render per-card
   const liveCostMap = useMemo(() => {
     const map = {};
     recipes.forEach(recipe => {
-      const liveSubtotal = (recipe.ingredients || []).reduce((acc, ing) => acc + calcRowAmount(ing), 0);
       const fixCostPct = recipe.fix_cost_pct != null ? parseFloat(recipe.fix_cost_pct) : api.getOverheadPct();
-      const { basicCost } = computeRecipeCosts({ subtotal: liveSubtotal, fixCostPct });
+      const cost = getRecipeCost(recipe.ingredients || [], resolveIngredient, unitConversionMap, fixCostPct);
       const sellingPrice = Number(recipe.selling_price) || 0;
       map[recipe.id] = {
-        liveBasicCost: basicCost,
-        liveFoodCostPct: sellingPrice > 0 ? basicCost / sellingPrice : 0,
+        liveBasicCost: cost.resolved ? cost.basicCost : null,
+        liveFoodCostPct: cost.resolved && sellingPrice > 0 ? cost.basicCost / sellingPrice : 0,
       };
     });
     return map;
@@ -394,6 +388,7 @@ function RecipesInner({ categoryFilter } = {}) {
     updated[idx] = {
       ...updated[idx],
       item_name: item.name,
+      material_id: item.id,
       unit: defaultUnit,
       unit_price: Number(item.new_price) > 0 ? Number(item.new_price) : Number(item.price || 0)
     };
@@ -404,6 +399,10 @@ function RecipesInner({ categoryFilter } = {}) {
 
   const handleSaveRecipe = async () => {
     if (!activeRecipe) return;
+    if (hasCostError) {
+      showToast?.('Periksa bahan dan satuan yang ditandai sebelum menyimpan resep.', 'error');
+      return;
+    }
     if (!(await confirmAction(`Simpan perubahan resep "${activeRecipe.menu_name}"?`))) return;
     const savedIngredients = editedIngredients
       .filter(ing => ing.item_name !== '')
@@ -690,7 +689,7 @@ function RecipesInner({ categoryFilter } = {}) {
                       {r.menu_name}
                     </div>
                     <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-                      HPP: {formatIDR(liveBasicCost || 0)}
+                      HPP: {liveBasicCost == null ? 'Perlu cek bahan' : formatIDR(liveBasicCost)}
                     </div>
                   </div>
                 </div>
@@ -754,7 +753,7 @@ function RecipesInner({ categoryFilter } = {}) {
 
                 <div>
                   <div style={{ fontSize: '0.6rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: 700 }}>HPP (Basic Cost)</div>
-                  <div style={{ fontWeight: 800, fontSize: '1.05rem', color: 'var(--text-primary)', marginTop: '1px' }}>{formatIDR(basicCost)}</div>
+                  <div style={{ fontWeight: 800, fontSize: '1.05rem', color: 'var(--text-primary)', marginTop: '1px' }}>{hasCostError ? 'Perlu cek bahan' : formatIDR(basicCost)}</div>
                 </div>
               </div>
 
@@ -892,15 +891,16 @@ function RecipesInner({ categoryFilter } = {}) {
               </thead>
               <tbody>
                 {editedIngredients.map((ing, idx) => {
-                  const rowAmount = calcRowAmount(ing);
+                  const rowCost = getRowCost(ing);
+                  const rowAmount = rowCost.amount;
                   const availableUnits = getUnitsForItem(ing.item_name);
                   const packLabel = getPackLabel(ing.item_name);
                   const info = stockMap[ing.item_name];
-                  const unresolved = ing.item_name && isIngredientUnresolved(ing);
+                  const unresolved = ing.item_name && !rowCost.resolved;
 
                   return (
                     <tr key={ing._uid ?? idx} style={unresolved ? { background: 'rgba(224,82,82,0.07)' } : undefined}
-                        title={unresolved ? `Bahan "${ing.item_name}" tidak ditemukan di inventory — hapus dari inventory atau periksa nama bahan.` : undefined}>
+                        title={unresolved ? rowCost.reason : undefined}>
                       {/* Item Name with Autocomplete + Direct Shortcut to Stock Ledger Debounced Search */}
                       <td style={{ position: 'relative' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -913,7 +913,7 @@ function RecipesInner({ categoryFilter } = {}) {
                             onFocus={() => setOpenDropdown(idx)}
                             onChange={(e) => {
                               const updated = [...editedIngredients];
-                              updated[idx] = { ...updated[idx], item_name: e.target.value };
+                              updated[idx] = { ...updated[idx], item_name: e.target.value, material_id: null };
                               setEditedIngredients(updated);
                               setOpenDropdown(idx);
                             }}
@@ -1017,8 +1017,8 @@ function RecipesInner({ categoryFilter } = {}) {
                       </td>
 
                       {/* Amount */}
-                      <td style={{ textAlign: 'right', fontWeight: 700, fontSize: '0.75rem', color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={formatIDR(rowAmount)}>
-                        {formatIDR(rowAmount)}
+                      <td style={{ textAlign: 'right', fontWeight: 700, fontSize: '0.75rem', color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={unresolved ? rowCost.reason : formatIDR(rowAmount)}>
+                        {unresolved ? 'Periksa satuan' : formatIDR(rowAmount)}
                       </td>
 
                       {/* Remove */}
@@ -1067,7 +1067,7 @@ function RecipesInner({ categoryFilter } = {}) {
               <span className="recipe-summary-divider" style={{ width: 1, background: 'var(--border)', height: '14px', alignSelf: 'center' }} />
               <span>Fix Cost ({parseFloat(editedFixCostPct) || 0}%): <strong style={{ color: 'var(--text-primary)', fontWeight: 700 }}>{formatIDR(fixCost)}</strong></span>
               <span className="recipe-summary-divider" style={{ width: 1, background: 'var(--border)', height: '14px', alignSelf: 'center' }} />
-              <span>HPP Gabungan: <strong style={{ color: 'var(--accent)', fontWeight: 800 }}>{formatIDR(basicCost)}</strong></span>
+              <span>HPP Gabungan: <strong style={{ color: 'var(--accent)', fontWeight: 800 }}>{hasCostError ? 'Perlu cek bahan' : formatIDR(basicCost)}</strong></span>
             </div>
             <div className="recipe-summary-actions" style={{ display: 'flex', gap: '12px' }}>
               {activeRecipe && activeRecipe.id && (

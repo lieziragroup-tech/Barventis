@@ -10,11 +10,19 @@ import { useData } from '../../contexts/DataContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { resolveDashboardRole, canUploadEsbSales } from '../../services/modules/roleBoundaryUtils';
 import { formatIDR } from '../../services/costUtils';
+import { esbMenuKey, esbTargetLookup, esbTargets } from '../../services/modules/esbImport';
 
 let _XLSX;
 const getXLSX = async () => { if (!_XLSX) _XLSX = await import('xlsx'); return _XLSX; };
 let _confetti;
 const getConfetti = async () => { if (!_confetti) _confetti = (await import('canvas-confetti')).default; return _confetti; };
+
+async function getLegacyFileHash(filename, sales) {
+  const legacyShape = sales.map(({ source_category: _sourceCategory, ...legacyRow }) => legacyRow);
+  const bytes = new TextEncoder().encode(filename + JSON.stringify(legacyShape));
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return 'sha256-' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
 
 function useDebouncedValue(value, delay) {
   const [debounced, setDebounced] = useState(value);
@@ -43,14 +51,7 @@ function RecipeCombobox({ recipes, materials, value, onSelect, placeholder }) {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Gabungkan resep + bahan baku jadi satu daftar pencarian. Milih bahan baku
-  // di sini cuma rename nama menu di sales (bukan bikin resep baru) — deduksi
-  // theoretical usage follows the matched recipe; actual OUT is confirmed in Daily Inventory.
-  const allTargets = useMemo(() => {
-    const recipeItems = recipes.map(r => ({ id: 'r-' + r.id, name: r.menu_name, sub: r.category, kind: 'Resep' }));
-    const materialItems = (materials || []).map(m => ({ id: 'm-' + m.id, name: m.name, sub: m.category, kind: 'Bahan' }));
-    return [...recipeItems, ...materialItems];
-  }, [recipes, materials]);
+  const allTargets = useMemo(() => esbTargets(recipes, materials), [recipes, materials]);
 
   const filtered = useMemo(() => {
     const q = debouncedQuery.trim().toLowerCase();
@@ -80,8 +81,8 @@ function RecipeCombobox({ recipes, materials, value, onSelect, placeholder }) {
             <div style={{ padding: '8px 10px', fontSize: '0.8rem', color: 'var(--text-muted)' }}>Tidak ada yang cocok</div>
           ) : filtered.map((t, idx) => (
             <div
-              key={t.id}
-              onClick={() => { onSelect(t.name); setQuery(t.name); setOpen(false); }}
+              key={t.kind + ':' + t.id}
+              onClick={() => { onSelect(t); setQuery(t.name); setOpen(false); }}
               onMouseEnter={() => setHoverIdx(idx)}
               style={{
                 padding: '8px 10px', fontSize: '0.8rem', cursor: 'pointer', color: 'var(--text-primary)',
@@ -89,12 +90,12 @@ function RecipeCombobox({ recipes, materials, value, onSelect, placeholder }) {
                 display: 'flex', justifyContent: 'space-between', gap: '8px'
               }}
             >
-              <span>{t.name} <span style={{ color: 'var(--text-muted)', fontSize: '0.7rem' }}>({t.sub})</span></span>
+              <span>{t.name} <span style={{ color: 'var(--text-muted)', fontSize: '0.7rem' }}>({t.category})</span></span>
               <span style={{
                 fontSize: '0.65rem', fontWeight: 700, padding: '1px 6px', borderRadius: '999px',
-                background: t.kind === 'Bahan' ? 'rgba(16,185,129,0.15)' : 'rgba(99,102,241,0.15)',
-                color: t.kind === 'Bahan' ? 'var(--success)' : 'var(--accent)', flexShrink: 0
-              }}>{t.kind}</span>
+                background: t.kind === 'material' ? 'rgba(16,185,129,0.15)' : 'rgba(99,102,241,0.15)',
+                color: t.kind === 'material' ? 'var(--success)' : 'var(--accent)', flexShrink: 0
+              }}>{t.kind === 'material' ? 'Bahan' : 'Resep'}</span>
             </div>
           ))}
         </div>
@@ -107,8 +108,10 @@ export default function PosUpload() {
   const { activeUser } = useAuth();
   const canUploadEsb = canUploadEsbSales(resolveDashboardRole(activeUser));
 
-  const { recipes, stock, refreshData } = useData();
-  const materials = stock; // alias for readability
+  const { recipes, stock, refreshData, activeBranch } = useData();
+  const materials = stock;
+  const candidateTargets = useMemo(() => esbTargets(recipes, materials), [recipes, materials]);
+  const lookupTarget = useMemo(() => esbTargetLookup(recipes, materials), [recipes, materials]);
   const navigate = useNavigate();
   const location = useLocation();
   const recipesPath = '/dashboard/pricing-cogs?tab=cogs-all';
@@ -145,7 +148,7 @@ export default function PosUpload() {
     filteredSales.forEach(s => {
       tQty += s.qty;
       tRev += s.total;
-      uniq.add(s.menu_name);
+      uniq.add(esbMenuKey(s));
     });
 
     // Filter missing menus based on selected categories
@@ -178,6 +181,7 @@ export default function PosUpload() {
   };
 
   const handleFileParsing = async (file) => {
+    if (!canUploadEsb) return;
     setLoading(true);
     setUploadStatus(null);
     try {
@@ -233,11 +237,14 @@ export default function PosUpload() {
       if (headerRowIdx === -1 || colName === -1 || colQty === -1) {
         throw new Error("Format tidak dikenali sebagai ESB. Kolom 'Menu Name' atau 'Qty' tidak ditemukan.");
       }
+      if (colDate === -1 || colTotal === -1) {
+        throw new Error('File ESB perlu memuat tanggal penjualan dan subtotal.');
+      }
 
       let totalQty = 0;
       let totalRevenue = 0;
       const salesRows = [];
-      const menuAggr = {};
+      const menuAggr = new Map();
 
       let sampleDate = null;
 
@@ -263,10 +270,10 @@ export default function PosUpload() {
         if (!row || !row[colName]) continue;
 
         const mName = String(row[colName]).trim();
-        if (mName.toLowerCase().includes('total')) continue; // Skip total row
+        if (/^(?:grand\s+total|subtotal|total)$/i.test(mName)) continue;
 
-        const qty = parseFloat(row[colQty]) || 0;
-        const total = parseFloat(row[colTotal] || 0);
+        const qty = Number(row[colQty]);
+        const total = Number(row[colTotal]);
         let sDate = row[colDate] ? String(row[colDate]) : null;
 
         // Clean date
@@ -276,6 +283,9 @@ export default function PosUpload() {
            // Excel serial date
            const d = new Date(Math.round((row[colDate] - 25569)*86400*1000));
            sDate = d.toISOString().split('T')[0];
+        }
+        if (!sDate || !Number.isFinite(qty) || !Number.isFinite(total)) {
+          throw new Error(`Tanggal, Qty atau subtotal ESB tidak valid pada baris ${i + 1}.`);
         }
 
         if (!sampleDate && sDate && sDate.length >= 10) sampleDate = sDate;
@@ -287,48 +297,41 @@ export default function PosUpload() {
         const rawCategory = colCategory !== -1 ? String(row[colCategory] || '').trim() : '';
         const category = resolveCategory(mName, menuCode, rawCategory);
 
-        salesRows.push({
-          menu_name: mName,
-          menu_code: menuCode,
-          qty: qty,
-          total: total,
-          salesDate: sDate,
-          category
-        });
+        const sale = { menu_name: mName, menu_code: menuCode, qty, total, salesDate: sDate, category, source_category: rawCategory };
+        salesRows.push(sale);
 
-        if (!menuAggr[mName]) {
-           menuAggr[mName] = {
-             qty: 0,
-             revenue: 0,
-             code: menuCode,
-             category
-           };
-        }
-        menuAggr[mName].qty += qty;
-        menuAggr[mName].revenue += total;
+        const key = esbMenuKey(sale);
+        const aggregate = menuAggr.get(key) || { key, name: mName, menu_code: menuCode, category, source_category: rawCategory, qty: 0, revenue: 0 };
+        aggregate.qty += qty;
+        aggregate.revenue += total;
+        menuAggr.set(key, aggregate);
       }
 
       if (salesRows.length === 0) throw new Error("Tidak ada data transaksi yang ditemukan.");
 
       const periodStr = sampleDate || new Date().toISOString().split('T')[0];
+      const sourceOutlet = String(jsonData.slice(0, headerRowIdx).find(row =>
+        ['branch', 'outlet', 'cabang'].includes(String(row?.[0] || '').trim().toLowerCase())
+      )?.[1] || '').trim();
       const parts = periodStr.split('-');
       const periodYear = parts[0];
       const periodMonth = parts[1];
 
       // Kumpulkan kategori unik dari data
-      const uniqueCategories = [...new Set(Object.values(menuAggr).map(m => m.category))];
+      const uniqueCategories = [...new Set(Array.from(menuAggr.values(), menu => menu.category))];
       setCategories(uniqueCategories);
       setSelectedCategories(uniqueCategories); // default: semua dipilih
 
-      // Missing Recipe Check
-      const missingMenus = [];
-      Object.keys(menuAggr).forEach(mName => {
-         const mLow = mName.toLowerCase().trim();
-         const hasRecipe = recipes.some(r => r.menu_name.toLowerCase().trim() === mLow || (r.pos_code && r.pos_code.toLowerCase() === menuAggr[mName].code.toLowerCase()));
-         const hasMaterial = materials.some(m => m.name.toLowerCase().trim() === mLow);
-         if (!hasRecipe && !hasMaterial) {
-            missingMenus.push({ name: mName, ...menuAggr[mName] });
-         }
+      const missingMenus = Array.from(menuAggr.values()).filter(menu => {
+        const { recipe, material, ambiguous } = lookupTarget({ ...menu, menu_name: menu.name });
+        menu.ambiguous = ambiguous;
+        if (!menu.menu_code && (recipe || material)) {
+          menu.automaticTarget = recipe
+            ? { kind: 'recipe', id: recipe.id, name: recipe.menu_name }
+            : { kind: 'material', id: material.id, name: material.name };
+          return true;
+        }
+        return !recipe && !material;
       });
 
       // Duplicate Check
@@ -343,7 +346,8 @@ export default function PosUpload() {
              periodMonth,
              periodYear,
              periodStr: `${periodMonth}/${periodYear}`,
-             uniqueMenus: Object.keys(menuAggr).length,
+             sourceOutlet,
+             uniqueMenus: menuAggr.size,
              missingMenus
           });
           setUploadStatus({ type: 'warning', message });
@@ -352,9 +356,7 @@ export default function PosUpload() {
       }
 
       // Hash file
-      const hashBuffer = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(file.name + JSON.stringify(salesRows)));
-      const hashArray = Array.from(new Uint8Array(hashBuffer));
-      const fileHash = 'sha256-' + hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+      const fileHash = await getLegacyFileHash(file.name, salesRows);
 
       setParsedData({
         sales: salesRows,
@@ -364,29 +366,14 @@ export default function PosUpload() {
         periodMonth,
         periodYear,
         periodStr: `${periodMonth}/${periodYear}`,
-        uniqueMenus: Object.keys(menuAggr).length,
+        sourceOutlet,
+        uniqueMenus: menuAggr.size,
         missingMenus,
         fileHash,
         uploadMode: 'append'
       });
 
-      // Setup smart initial mappings: auto-match high confidence or suggest ignore for add-ons
-      const candidateTargets = [
-        ...recipes.map(r => ({ name: r.menu_name })),
-        ...materials.map(m => ({ name: m.name }))
-      ];
-      const initMappings = {};
-      missingMenus.forEach(m => {
-        const suggestion = findBestMatch(m.name, candidateTargets, 0.70);
-        if (suggestion.confidence === 'high' && suggestion.match?.name) {
-          initMappings[m.name] = { type: 'map', targetName: suggestion.match.name, autoSuggested: true, score: suggestion.score };
-        } else if (isLikelyAddonOrFree(m.name)) {
-          initMappings[m.name] = { type: 'ignore', isAddon: true };
-        } else {
-          initMappings[m.name] = { type: 'ignore', suggestion: suggestion.match?.name ? suggestion : null };
-        }
-      });
-      setMissingMenuMappings(initMappings);
+      initializeMappings(missingMenus);
 
     } catch (err) {
       setUploadStatus({ type: 'error', message: err.message });
@@ -395,87 +382,73 @@ export default function PosUpload() {
     }
   };
 
+  const initializeMappings = (missingMenus) => {
+    const mappings = {};
+    for (const menu of missingMenus) {
+      if (menu.automaticTarget) {
+        mappings[menu.key] = { type: 'map', target: menu.automaticTarget, autoSuggested: true };
+      } else if (!menu.ambiguous && isLikelyAddonOrFree(menu.name)) {
+        mappings[menu.key] = { type: 'ignore', isAddon: true };
+      }
+    }
+    setMissingMenuMappings(mappings);
+  };
+
+  const proceedDuplicate = async (mode) => {
+    try {
+      const fileHash = await getLegacyFileHash(duplicateInfo.filename, duplicateInfo.sales);
+      const nextCategories = [...new Set(duplicateInfo.sales.map(item => item.category))];
+      setCategories(nextCategories);
+      setSelectedCategories(nextCategories);
+      initializeMappings(duplicateInfo.missingMenus || []);
+      setParsedData({ ...duplicateInfo, uploadMode: mode, fileHash });
+      setDuplicateInfo(null);
+      setUploadStatus(null);
+    } catch (error) {
+      setUploadStatus({ type: 'error', message: error.message });
+    }
+  };
+
   const handleCommit = async () => {
-    if (!parsedData) return;
+    if (!canUploadEsb || !parsedData || loading || !filteredSales.length) return;
     setLoading(true);
     try {
-      // 1. Proses mappings untuk missing menus
-      const mappedSales = parsedData.sales.map(s => ({ ...s }));
-      const newRecipeResults = [];
-
-      for (const [mName, config] of Object.entries(missingMenuMappings)) {
-        if (config.type === 'new') {
-          // Buat resep baru dengan ingredient kosong; kategori & harga bisa dioverride user di modal
-          const item = parsedData.missingMenus.find(m => m.name === mName);
-          if (item) {
-            const category = config.category || item.category || 'Lainnya';
-            const price = config.price != null ? config.price : (item.qty > 0 ? Math.round(item.revenue / item.qty) : 0);
-            try {
-              const createdRecipe = await api.createRecipe({
-                menu_name: mName,
-                category,
-                ingredients: [],
-                selling_price: price
-              });
-              newRecipeResults.push({ id: createdRecipe?.id || null, name: mName, category, success: true });
-            } catch (e) {
-              console.warn('[PosUpload] Gagal buat resep baru untuk:', mName, e);
-              newRecipeResults.push({ name: mName, category, success: false, error: e.message });
-            }
-          }
-        } else if (config.type === 'map' && config.targetName) {
-          // Ganti nama menu di sales agar cocok dengan resep yang dipilih
-          mappedSales.forEach(s => {
-            if (s.menu_name === mName) s.menu_name = config.targetName;
-          });
-        }
-        // type 'ignore' → tidak lakukan apa-apa
+      const mappings = {};
+      for (const menu of summaryStats.missingMenus) {
+        const config = missingMenuMappings[menu.key];
+        if (!config || config.type === 'unresolved') continue;
+        if (config.type === 'map' && !config.target) throw new Error(`Pilih resep atau bahan untuk ${menu.name}.`);
+        mappings[menu.key] = { ...config, menuName: menu.name, menuCode: menu.menu_code, sourceCategory: menu.category };
       }
-
-      // 2. Filter berdasarkan kategori yang dipilih
-      const activeCats = selectedCategories.length > 0 ? selectedCategories : categories;
-      const finalSales = activeCats.length > 0 && activeCats.length < categories.length
-        ? mappedSales.filter(s => activeCats.includes(s.category))
-        : mappedSales;
-
-      const res = await api.processESBSalesImport(finalSales, {
-          mode: parsedData.uploadMode || 'append',
-          periodMonth: parsedData.periodMonth,
-          periodYear: parsedData.periodYear,
-          filename: parsedData.filename,
-          fileHash: parsedData.fileHash,
-          // Catat kategori yang benar-benar dipilih user, bukan selalu 'ALL'
-          categoryFilter: activeCats.length > 0 && activeCats.length < categories.length ? activeCats.join(',') : 'ALL'
+      const res = await api.processESBSalesImport(filteredSales, {
+        mode: parsedData.uploadMode || 'append',
+        periodMonth: parsedData.periodMonth,
+        periodYear: parsedData.periodYear,
+        filename: parsedData.filename,
+        fileHash: parsedData.fileHash,
+        categoryFilter: selectedCategories.length < categories.length ? selectedCategories.join(',') : 'ALL',
+        mappings
       });
 
-      const confetti = await getConfetti();
-      await confetti({ particleCount: 150, spread: 80, origin: { y: 0.6 } });
-
-      const createdOk = newRecipeResults.filter(r => r.success);
-      const createdFailed = newRecipeResults.filter(r => !r.success);
-
-      let msg = res.duplicate
+      let message = res.duplicate
         ? (res.message || 'File POS sudah pernah diimpor.')
         : `Penjualan POS diimpor (${res.theoretical_materials || 0} bahan dihitung).`;
-      if (res.unmapped_items?.length > 0) {
-          msg += ` ${res.unmapped_items.length} menu dilewati.`;
+      if (res.reference_id) message += ` Referensi impor #${res.reference_id}.`;
+      if (res.unmapped_items?.length) message += ` ${res.unmapped_items.length} menu belum memiliki teori.`;
+      if (res.data_issues?.length) message += ` ${res.data_issues.length} bahan perlu diperiksa di Resep & HPP.`;
+      setUploadStatus({ type: res.duplicate || res.unmapped_items?.length || res.data_issues?.length ? 'warning' : 'success', message });
+      if (res.created_recipes?.length) {
+        setPendingRecipeReview(previous => [...previous, ...res.created_recipes]);
       }
-      if (createdFailed.length > 0) {
-          msg += ` ${createdFailed.length} resep gagal dibuat: ${createdFailed.map(r => r.name).join(', ')}.`;
-      }
-      if (res.data_issues?.length > 0) {
-          msg += ` ${res.data_issues.length} bahan bermasalah, cek Resep & HPP.`;
-          console.warn('[PosUpload] Data issues saat commit:', res.data_issues);
-      }
-      setUploadStatus({ type: (res.duplicate ? 'warning' : (createdFailed.length > 0 || res.data_issues?.length > 0) ? 'warning' : 'success'), message: msg });
-
-      if (createdOk.length > 0) {
-        setPendingRecipeReview(prev => [...prev, ...createdOk]);
-      }
-
       setParsedData(null);
-      if (typeof refreshData === 'function') {
-        await refreshData();
+
+      if (!res.duplicate) {
+        void getConfetti().then(confetti => confetti({ particleCount: 150, spread: 80, origin: { y: 0.6 } }))
+          .catch(error => console.warn('[PosUpload] Efek visual diabaikan:', error));
+        if (typeof refreshData === 'function') {
+          void Promise.resolve().then(() => refreshData())
+            .catch(error => console.warn('[PosUpload] Muat ulang data tertunda:', error));
+        }
       }
     } catch (err) {
       setUploadStatus({ type: 'error', message: err.message || 'Gagal memproses data.' });
@@ -483,6 +456,18 @@ export default function PosUpload() {
       setLoading(false);
     }
   };
+
+  if (!canUploadEsb) {
+    return <div className="glass-card p-6 max-w-xl mx-auto mt-6 text-center">
+      <h1>Upload Penjualan ESB Khusus Head Bar</h1>
+    </div>;
+  }
+
+  const sourceOutlet = (parsedData || duplicateInfo)?.sourceOutlet;
+  const activeBranchLabel = activeBranch?.name || activeUser?.branch_name;
+  const sourceWords = sourceOutlet?.toLowerCase().split(/[^a-z0-9]+/) || [];
+  const branchWords = activeBranchLabel?.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean) || [];
+  const outletNeedsReview = sourceOutlet && branchWords.length && !branchWords.every(word => sourceWords.includes(word));
 
   return (
     <div className="animate-in fade-in duration-500">
@@ -520,7 +505,7 @@ export default function PosUpload() {
         }}>
           <ShieldAlert size={18} style={{ color: 'var(--warning)', flexShrink: 0 }} />
           <span style={{ flex: 1, minWidth: '240px', fontSize: '0.875rem', color: 'var(--text-primary)' }}>
-            {pendingRecipeReview.length} resep baru ({pendingRecipeReview.map(r => r.name).join(', ')}) masih tanpa bahan baku — Food Cost 0% & stok tidak terpotong sampai bahannya diisi.
+            {pendingRecipeReview.length} resep baru ({pendingRecipeReview.map(r => r.name).join(', ')}) perlu dilengkapi bahan baku untuk menghitung HPP dan pemakaian teoretis.
           </span>
           <button
             type="button"
@@ -542,6 +527,14 @@ export default function PosUpload() {
         </div>
       )}
 
+      {(parsedData || duplicateInfo) && (
+        <div role={outletNeedsReview ? 'alert' : undefined} className="glass-card" style={{ padding: '14px 20px', marginBottom: '20px' }}>
+          <div>Outlet file ESB · <strong>{sourceOutlet || 'Tidak tercantum'}</strong></div>
+          <div>Cabang tujuan · <strong>{activeBranchLabel || 'Belum diketahui'}</strong></div>
+          {outletNeedsReview && <div style={{ color: 'var(--warning)' }}>Nama outlet file berbeda dari nama cabang. Periksa tujuan sebelum menyimpan.</div>}
+        </div>
+      )}
+
       {duplicateInfo && (
         <div style={{
           padding: '20px', borderRadius: 'var(--radius-lg)', marginBottom: '20px',
@@ -551,40 +544,13 @@ export default function PosUpload() {
           <div>
             <h4 style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--warning)', marginBottom: '4px' }}>Data POS Sudah Ada ({duplicateInfo.periodStr})</h4>
             <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-              Pilih tambahkan atau timpa data periode ini.
+              Periksa impor ulang atau timpa data periode ini.
             </p>
           </div>
           <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
             <button className="btn btn-secondary" onClick={() => { setDuplicateInfo(null); setUploadStatus(null); }}>Batal</button>
-            <button className="btn btn-primary" onClick={async () => {
-              const hashBuffer = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(duplicateInfo.filename + JSON.stringify(duplicateInfo.sales)));
-              const hashArray = Array.from(new Uint8Array(hashBuffer));
-              const fileHash = 'sha256-' + hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
-              // Re-derive categories from duplicateInfo sales
-              const dupCats = [...new Set(duplicateInfo.sales.map(s => s.category || 'Lainnya'))];
-              setCategories(dupCats);
-              setSelectedCategories(dupCats);
-              const initMap = {};
-              (duplicateInfo.missingMenus || []).forEach(m => { initMap[m.name] = { type: 'ignore' }; });
-              setMissingMenuMappings(initMap);
-              setParsedData({ ...duplicateInfo, uploadMode: 'append', fileHash });
-              setDuplicateInfo(null);
-              setUploadStatus(null);
-            }}>Tambahkan</button>
-            <button className="btn btn-warning" onClick={async () => {
-              const hashBuffer = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(duplicateInfo.filename + JSON.stringify(duplicateInfo.sales)));
-              const hashArray = Array.from(new Uint8Array(hashBuffer));
-              const fileHash = 'sha256-' + hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
-              const dupCats = [...new Set(duplicateInfo.sales.map(s => s.category || 'Lainnya'))];
-              setCategories(dupCats);
-              setSelectedCategories(dupCats);
-              const initMap = {};
-              (duplicateInfo.missingMenus || []).forEach(m => { initMap[m.name] = { type: 'ignore' }; });
-              setMissingMenuMappings(initMap);
-              setParsedData({ ...duplicateInfo, uploadMode: 'overwrite', fileHash });
-              setDuplicateInfo(null);
-              setUploadStatus(null);
-            }}>Timpa Baru</button>
+            <button className="btn btn-primary" onClick={() => void proceedDuplicate('append')}>Periksa Impor Ulang</button>
+            <button className="btn btn-warning" onClick={() => void proceedDuplicate('overwrite')}>Timpa Baru</button>
           </div>
         </div>
       )}
@@ -702,7 +668,7 @@ export default function PosUpload() {
               </div>
               <div>
                 <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Total Item Terjual</div>
-                <div style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--text-primary)' }}>{summaryStats.totalQty.toLocaleString('id-ID')} Pcs</div>
+                <div style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--text-primary)' }}>{summaryStats.totalQty.toLocaleString('id-ID')} unit menu</div>
               </div>
             </div>
 
@@ -738,26 +704,23 @@ export default function PosUpload() {
                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
                  <div>
                    <h3 style={{ color: 'var(--danger)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '8px', margin: 0 }}>
-                      <AlertTriangle size={20} /> {summaryStats.missingMenus.length} Menu Belum Dipetakan
+                      <AlertTriangle size={20} /> {summaryStats.missingMenus.length} Menu Perlu Ditinjau
                    </h3>
                    <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: 0, marginTop: '4px' }}>
-                      Petakan nama kasir ke resep.
+                      Konfirmasi resep atau bahan untuk menu berikut.
                    </p>
                  </div>
                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                    <button
                      type="button"
                      onClick={() => {
-                       const candidateTargets = [
-                         ...recipes.map(r => ({ name: r.menu_name })),
-                         ...materials.map(m => ({ name: m.name }))
-                       ];
                        setMissingMenuMappings(prev => {
                          const next = { ...prev };
                          summaryStats.missingMenus.forEach(m => {
+                           if (m.ambiguous || next[m.key]?.type && next[m.key].type !== 'unresolved') return;
                            const matchResult = findBestMatch(m.name, candidateTargets, 0.65);
                            if (matchResult.match?.name) {
-                             next[m.name] = { type: 'map', targetName: matchResult.match.name, autoSuggested: true, score: matchResult.score };
+                             next[m.key] = { type: 'map', target: matchResult.match, autoSuggested: true, score: matchResult.score };
                            }
                          });
                          return next;
@@ -775,8 +738,8 @@ export default function PosUpload() {
                        setMissingMenuMappings(prev => {
                          const next = { ...prev };
                          summaryStats.missingMenus.forEach(m => {
-                           if (isLikelyAddonOrFree(m.name)) {
-                             next[m.name] = { type: 'ignore', isAddon: true };
+                           if (!m.ambiguous && !next[m.key]?.target && next[m.key]?.type !== 'new' && isLikelyAddonOrFree(m.name)) {
+                             next[m.key] = { type: 'ignore', isAddon: true };
                            }
                          });
                          return next;
@@ -793,42 +756,28 @@ export default function PosUpload() {
                <div style={{ maxHeight: '300px', overflowY: 'auto' }}>
                   <table style={{ width: '100%', fontSize: '0.85rem' }}>
                     <tbody>
-                      {summaryStats.missingMenus.map((m, i) => {
-                         const mapping = missingMenuMappings[m.name] || { type: 'ignore' };
-                         const candidateTargets = [
-                           ...recipes.map(r => ({ name: r.menu_name })),
-                           ...materials.map(m => ({ name: m.name }))
-                         ];
+                      {summaryStats.missingMenus.map(m => {
+                         const mapping = missingMenuMappings[m.key] || { type: 'unresolved' };
                          const smartMatch = findBestMatch(m.name, candidateTargets, 0.65);
-                         if (!canUploadEsb) {
-    return (
-      <div className="glass-card p-6 max-w-xl mx-auto mt-6 text-center">
-        <h3 className="text-base font-bold text-[var(--text-primary)] m-0">Upload File Penjualan ESB Khusus Head Bar</h3>
-        <p className="text-xs text-[var(--text-secondary)] mt-2 mb-0">
-          Pengunggahan laporan penjualan ESB dilakukan oleh Head Bar setelah memvalidasi Daily Inventory. Hasil perbandingan dapat dilihat langsung di halaman Analisis Biaya.
-        </p>
-      </div>
-    );
-  }
-
-  return (
-                         <tr key={i} style={{ borderBottom: '1px solid var(--border-light)' }}>
+                         return (
+                         <tr key={m.key} style={{ borderBottom: '1px solid var(--border-light)' }}>
                             <td style={{ padding: '8px', color: 'var(--text-primary)', fontWeight: 600, verticalAlign: 'middle' }}>
                               <div>{m.name} <span style={{ fontSize: '0.75rem', fontWeight: 'normal', color: 'var(--text-muted)' }}>({m.category})</span></div>
-                              {smartMatch.match && mapping.type !== 'map' && (
+                              {m.ambiguous && <div style={{ color: 'var(--warning)' }}>Beberapa target cocok. Pilih resep atau bahan secara manual.</div>}
+                              {!m.ambiguous && smartMatch.match && mapping.type !== 'map' && (
                                 <div style={{ marginTop: '4px' }}>
                                   <button
                                     type="button"
-                                    onClick={() => setMissingMenuMappings(prev => ({ ...prev, [m.name]: { type: 'map', targetName: smartMatch.match.name, score: smartMatch.score } }))}
+                                    onClick={() => setMissingMenuMappings(prev => ({ ...prev, [m.key]: { type: 'map', target: smartMatch.match, score: smartMatch.score } }))}
                                     className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded cursor-pointer transition-colors"
                                   >
                                     <Sparkles size={11} /> Saran Cocok: {smartMatch.match.name} ({Math.round(smartMatch.score * 100)}%)
                                   </button>
                                 </div>
                               )}
-                              {mapping.type === 'map' && mapping.targetName && (
+                              {mapping.type === 'map' && mapping.target?.name && (
                                 <div className="text-[11px] text-emerald-600 font-medium mt-1 flex items-center gap-1">
-                                  <Check size={12} /> Terpetakan ke: <strong>{mapping.targetName}</strong>
+                                  <Check size={12} /> Terpetakan ke: <strong>{mapping.target?.name}</strong>
                                 </div>
                               )}
                             </td>
@@ -841,13 +790,14 @@ export default function PosUpload() {
                                 onChange={(e) => {
                                   const val = e.target.value;
                                   setMissingMenuMappings(prev => {
-                                    if (val === 'map') return { ...prev, [m.name]: { type: 'map', targetName: '' } };
-                                    if (val === 'new') return { ...prev, [m.name]: { type: 'new', category: m.category || 'Lainnya', price: m.qty > 0 ? Math.round(m.revenue / m.qty) : 0 } };
-                                    return { ...prev, [m.name]: { type: 'ignore' } };
+                                    if (val === 'map') return { ...prev, [m.key]: { type: 'map', target: null } };
+                                    if (val === 'new') return { ...prev, [m.key]: { type: 'new', category: m.category || 'Lainnya', price: m.qty > 0 ? Math.round(m.revenue / m.qty) : 0 } };
+                                    return { ...prev, [m.key]: { type: val } };
                                   });
                                 }}
                               >
-                                <option value="ignore">Abaikan</option>
+                                <option value="unresolved" disabled>Perlu pemetaan</option>
+                                <option value="ignore">Abaikan dari teori</option>
                                 <option value="new">Buat Menu Baru</option>
                                 <option value="map">Map ke Menu Ada</option>
                               </select>
@@ -856,9 +806,9 @@ export default function PosUpload() {
                                 <RecipeCombobox
                                   recipes={recipes}
                                   materials={materials}
-                                  value={mapping.targetName}
+                                  value={mapping.target?.name}
                                   placeholder="Cari resep atau bahan..."
-                                  onSelect={(name) => setMissingMenuMappings(prev => ({ ...prev, [m.name]: { ...prev[m.name], targetName: name } }))}
+                                  onSelect={(target) => setMissingMenuMappings(prev => ({ ...prev, [m.key]: { type: 'map', target } }))}
                                 />
                               )}
 
@@ -869,7 +819,7 @@ export default function PosUpload() {
                                       className="form-control"
                                       style={{ width: '130px', padding: '6px 8px', fontSize: '0.8rem', height: 'auto' }}
                                       value={mapping.category || m.category || 'Lainnya'}
-                                      onChange={(e) => setMissingMenuMappings(prev => ({ ...prev, [m.name]: { ...prev[m.name], category: e.target.value } }))}
+                                      onChange={(e) => setMissingMenuMappings(prev => ({ ...prev, [m.key]: { ...prev[m.key], category: e.target.value } }))}
                                     >
                                       {categoryOptions.map(c => (<option key={c} value={c}>{c}</option>))}
                                     </select>
@@ -878,7 +828,7 @@ export default function PosUpload() {
                                       className="form-control"
                                       style={{ width: '110px', padding: '6px 8px', fontSize: '0.8rem', height: 'auto' }}
                                       value={mapping.price ?? (m.qty > 0 ? Math.round(m.revenue / m.qty) : 0)}
-                                      onChange={(e) => setMissingMenuMappings(prev => ({ ...prev, [m.name]: { ...prev[m.name], price: parseFloat(e.target.value) || 0 } }))}
+                                      onChange={(e) => setMissingMenuMappings(prev => ({ ...prev, [m.key]: { ...prev[m.key], price: parseFloat(e.target.value) || 0 } }))}
                                     />
                                   </div>
                                   <span style={{ fontSize: '0.7rem', color: 'var(--warning)', maxWidth: '260px', textAlign: 'right' }}>
@@ -929,7 +879,7 @@ export default function PosUpload() {
                     <tr>
                       <th style={{ width: '120px' }}>Tanggal Sales</th>
                       <th>Menu Name</th>
-                      <th style={{ width: '100px', textAlign: 'right' }}>Qty</th>
+                      <th style={{ width: '100px', textAlign: 'right' }}>Unit menu</th>
                       <th style={{ width: '150px', textAlign: 'right' }}>Subtotal (Rp)</th>
                     </tr>
                   </thead>
@@ -970,7 +920,7 @@ export default function PosUpload() {
               className="btn btn-primary"
               style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'var(--accent)' }}
               onClick={handleCommit}
-              disabled={loading}
+              disabled={loading || !filteredSales.length}
             >
               {loading ? (
                 <>Menyimpan...</>

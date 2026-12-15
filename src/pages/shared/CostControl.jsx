@@ -146,6 +146,7 @@ export default function CostControl() {
       closingStockEstimated: Boolean(reportData.metrics?.closing_stock_estimated)
     };
   }, [reportData, period]);
+  const hasUnallocatedTheory = Number(reportData?.metrics?.theoretical_rows_unallocated) > 0;
 
   // The daily breakdown must also count OUT transactions with POS Sync notes as COGS, and respect Tabs.
   const dailyColumns = useMemo(() => {
@@ -556,7 +557,8 @@ export default function CostControl() {
                 {formatIDR(pemakaianBulan)}
               </div>
               <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
-                Teoritis (Resep): <strong>{formatIDR(theoreticalCogsCost)}</strong>
+                Teori POS (Resep): <strong>{theoreticalUsageItems ? formatIDR(theoreticalCogsCost) : 'Belum tersedia'}</strong>
+                {hasUnallocatedTheory && <div>Sebagian teori lama hanya tersedia untuk periode penuh.</div>}
               </div>
             </div>
 
@@ -587,7 +589,7 @@ export default function CostControl() {
                 {formatIDR(actualDailyUsageCost)}
               </div>
               <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
-                Selisih: <strong style={{ color: Math.abs(reconciliationDifference) > 0.01 ? 'var(--warning)' : 'var(--success)' }}>{formatIDR(reconciliationDifference)}</strong> • EOD: <strong>{closedEodSessions}</strong>
+                Selisih rekonsiliasi stok: <strong style={{ color: Math.abs(reconciliationDifference) > 0.01 ? 'var(--warning)' : 'var(--success)' }}>{formatIDR(reconciliationDifference)}</strong> • EOD: <strong>{closedEodSessions}</strong>
               </div>
             </div>
           </div>

@@ -90,6 +90,7 @@ export default function TwoTierConversionEditor({
   price = 0,
   onChange,
   compact = false,
+  allowDirect = false,
   instanceId = 'default',
 }) {
   const parsed = parseTwoTierConfig(unit, fullPack);
@@ -107,6 +108,13 @@ export default function TwoTierConversionEditor({
 
   const packDatalistId = `marketlist-pack-unit-${instanceId}`;
   const contentDatalistId = `marketlist-content-unit-${instanceId}`;
+  const initialContentUnits = ['gr', 'ml', 'pcs'];
+  const directUnit = initialContentUnits.includes(normalizeUnitDisplay(unit)) &&
+    (!fullPack || (parsed.contentQty === 1 && normalizeUnitDisplay(unit) === contentUnit));
+  const changeDirectUnit = (nextUnit) => {
+    if (directUnit && nextUnit === normalizeUnitDisplay(unit)) return;
+    onChange?.({ unit: nextUnit, full_pack: `${nextUnit} = 1 ${nextUnit}`, directMode: true });
+  };
 
   const handlePackUnitChange = (nextPackUnit) => {
     const cleanNextUnit = nextPackUnit;
@@ -234,9 +242,33 @@ export default function TwoTierConversionEditor({
 
   return (
     <div className="rounded-xl border border-blue-200 bg-blue-50/40 p-3.5 space-y-3">
+      {allowDirect && (
+        <div role="group" aria-label="Mode satuan stok" className="flex flex-wrap gap-2">
+          <button type="button" className="btn btn-secondary" aria-pressed={!directUnit}
+            onClick={() => directUnit && onChange?.({ unit: 'pck', full_pack: `pck = ${contentUnit === 'pcs' ? 24 : 1000} ${contentUnit}`, directMode: false })}>
+            Kemasan dikonversi
+          </button>
+          <button type="button" className="btn btn-secondary" aria-pressed={directUnit}
+            onClick={() => !directUnit && changeDirectUnit(initialContentUnits.includes(contentUnit) ? contentUnit : 'gr')}>
+            Satuan dasar langsung
+          </button>
+        </div>
+      )}
+      {allowDirect && directUnit ? (
+        <label className="block text-xs font-semibold">
+          Satuan dasar
+          <select className="form-control w-full" value={normalizeUnitDisplay(unit)}
+            onChange={event => changeDirectUnit(event.target.value)}>
+            <option value="gr">Gram (gr)</option>
+            <option value="ml">Mililiter (ml)</option>
+            <option value="pcs">Buah (pcs)</option>
+          </select>
+        </label>
+      ) : (
+        <>
       <div className="flex items-center justify-between flex-wrap gap-1">
         <span className="text-xs font-bold text-slate-800">
-          Satuan & Konversi Isi (Selaras dengan Stock Ledger)
+          Satuan stok dan isi kemasan
         </span>
         {parsed.contentQty > 0 && (
           <span className="text-[11px] font-mono font-semibold text-blue-700 bg-blue-100/80 px-2 py-0.5 rounded">
@@ -313,6 +345,8 @@ export default function TwoTierConversionEditor({
           </datalist>
         </div>
       </div>
+        </>
+      )}
 
       <div className="flex items-center justify-between pt-2 border-t border-blue-200/60 text-xs">
         <span className="text-slate-600">Estimasi HPP Takaran Resep:</span>

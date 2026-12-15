@@ -3,6 +3,8 @@
  * and Unified Status Registries (PO & Transfer) in Barventis v5.4.
  */
 
+import { resolveInternalRole } from './internalRoles.js';
+
 export const DASHBOARD_ROLES = {
   OWNER: 'OWNER',
   PURCHASING: 'PURCHASING',
@@ -17,7 +19,6 @@ export const DASHBOARD_ROLES = {
  */
 export function resolveDashboardRole(activeUser) {
   const raw = String(activeUser?.role || '').trim().toLowerCase();
-  const sub = String(activeUser?.sub_role || '').trim().toLowerCase();
 
   if (['owner', 'admin / owner', 'admin  owner', 'super admin', 'superadmin'].includes(raw)) {
     return DASHBOARD_ROLES.OWNER;
@@ -28,7 +29,7 @@ export function resolveDashboardRole(activeUser) {
   if (raw === 'central') {
     return DASHBOARD_ROLES.CENTRAL;
   }
-  if (raw === 'head bar' || raw === 'supervisor' || sub === 'head bar') {
+  if (raw === 'supervisor' || resolveInternalRole(activeUser) === 'Head Bar') {
     return DASHBOARD_ROLES.HEAD_BAR;
   }
   return DASHBOARD_ROLES.REKAN_BAR;
