@@ -1,17 +1,17 @@
 import { useAuth } from '../../contexts/AuthContext';
 import { resolveDashboardRole, canViewFinancialMetrics } from '../../services/modules/roleBoundaryUtils';
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useData } from '../../contexts/DataContext';
 import { useToast } from '../../contexts/ToastContext';
-import { api } from '../../services/api';
+import { api, todayWIB } from '../../services/api';
 import { Search, Camera, RefreshCw, X, Eye, Plus, Check } from 'lucide-react';
 import { OFFICIAL_CATEGORIES } from './Marketlist';
 import { triggerHaptic } from '../../utils/haptics';
-import { formatIDR, calculateIngredientCost } from '../../services/costUtils';
+import { formatIDR } from '../../services/costUtils';
+import { convertMaterialQuantity } from '../../services/quantityUnits';
+import { buildPrepPayload, NEW_PREP_MATERIAL, prepBatchHistory, prepOutputMeasurement, preparePrepPhoto, prepYield, unitsForPrep } from '../../services/modules/prepOperations';
 import { getExpiryColor } from '../../utils/expiryColor';
-import ZeroWasteSplitAndBarcode from '../../components/shared/ZeroWasteSplitAndBarcode';
-
-const SHOW_BARCODE_MODULE = false; // Disembunyikan sementara sesuai kesepakatan operasional
+import SavedPrepResult from '../../components/shared/SavedPrepResult';
 
 const COMMON_UNITS = ['gr', 'kg', 'ml', 'L', 'pck', 'pcs', 'btl', 'can'];
 
@@ -23,38 +23,22 @@ const PROCESSING_TYPES = [
   { key: 'Rebus / Matang (Prep)', label: 'Rebus / Matang (Prep)', suffix: 'Matang / Prep', defaultUnit: null },
 ];
 
-// Helper konversi antar satuan sejenis (kg <-> gr, L <-> ml)
-function convertBetweenUnits(value, fromUnit, toUnit) {
-  const val = parseFloat(value);
-  if (!Number.isFinite(val)) return 0;
-  const f = String(fromUnit || '').toLowerCase();
-  const t = String(toUnit || '').toLowerCase();
-  if (f === t) return val;
-
-  // Konversi ke basis gram / ml (1 kg = 1000 gr, 1 L = 1000 ml)
-  const toSmall = (v, u) => (u === 'kg' || u === 'l' ? v * 1000 : v);
-  const fromSmall = (v, u) => (u === 'kg' || u === 'l' ? v / 1000 : v);
-
-  const isMetricWeightOrVol = (u) => ['kg', 'gr', 'g', 'l', 'ml'].includes(u);
-  if (isMetricWeightOrVol(f) && isMetricWeightOrVol(t)) {
-    const baseSmall = toSmall(val, f);
-    return fromSmall(baseSmall, t);
-  }
-  return val;
-}
-
-export default function SimplePrep({ standaloneMode = null } = {}) {
+export default function SimplePrep() {
   const { activeUser } = useAuth();
   const canSeePrices = canViewFinancialMetrics(resolveDashboardRole(activeUser));
-  const { stock: rawStock, refreshData, activeBranchId } = useData();
-  const materials = useMemo(() => rawStock || [], [rawStock]);
+  const { stock: rawStock, refreshData, activeBranchId, unitConversionMap } = useData();
+  const materials = useMemo(() => (rawStock || []).filter(material => material.branch_id === activeBranchId
+    && material.is_active !== false), [rawStock, activeBranchId]);
   const toast = useToast();
 
   const [loading, setLoading] = useState(false);
-  const [prepSubTab, setPrepSubTab] = useState(standaloneMode || 'TRIMMING');
-  useEffect(() => { if (standaloneMode) setPrepSubTab(standaloneMode); }, [standaloneMode]); // 'TRIMMING' | 'ZERO_WASTE_SPLIT' | 'BARCODE_CENTRAL'
+  const request = useRef({ key: null, date: null, busy: false });
+  const [savedResult, setSavedResult] = useState(null);
   const [historyLoading, setHistoryLoading] = useState(false);
-  const [history, setHistory] = useState([]);
+  const [historyResponse, setHistoryResponse] = useState(null);
+  const historyRequest = useRef(0);
+  const history = useMemo(() => historyResponse && historyResponse.branch === activeBranchId ? historyResponse.rows : [], [historyResponse, activeBranchId]);
+  const historyError = historyResponse && historyResponse.branch === activeBranchId && historyResponse.error;
   const [selectedPhotoModal, setSelectedPhotoModal] = useState(null);
 
   // Step 1: Bahan Mentah Asal (Input)
@@ -116,38 +100,40 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
     return `${selectedSourceMat.name} (${procObj.suffix})`;
   }, [selectedSourceMat, processedInto, customProcessedName, manualTargetOverride, selectedTargetMat]);
 
+  const sourceMaterial = selectedSourceMat?.branch_id === activeBranchId ? selectedSourceMat : null;
+  const targetMaterial = selectedTargetMat?.branch_id === activeBranchId ? selectedTargetMat : null;
+  const sourceMeasurement = { material: sourceMaterial, qty: sourceQty, unit: sourceUnit };
+  const creatingMainOutput = !selectedTargetMat && !manualTargetOverride && Boolean(autoTargetMaterialName);
+  const outputMeasurements = [
+    prepOutputMeasurement(targetMaterial, targetQty, targetUnit, targetMaterial?.expiry_tracking_enabled || creatingMainOutput ? expiryDate : null,
+      creatingMainOutput ? autoTargetMaterialName : ''),
+    ...extraOutputs.map(row => prepOutputMeasurement(
+      materials.find(material => String(material.id) === row.materialId), row.qty, row.unit,
+      row.expiryDate, row.materialId === NEW_PREP_MATERIAL ? row.name : '',
+    )),
+  ];
+  const yieldPreview = prepYield(sourceMeasurement, outputMeasurements, unitConversionMap);
+  const automaticResidue = yieldPreview
+    ? convertMaterialQuantity(sourceMaterial, yieldPreview.remaining, yieldPreview.unit, wasteUnit, unitConversionMap)
+    : null;
+  const automaticResidueQty = automaticResidue?.resolved ? String(Number(automaticResidue.qty.toFixed(9))) : '';
+
   // Cari otomatis apakah bahan hasil olahan sudah pernah terdaftar di tabel materials
   useEffect(() => {
     if (!selectedSourceMat || manualTargetOverride) return;
     const expectedName = autoTargetMaterialName.toLowerCase();
-    const baseName = selectedSourceMat.name.toLowerCase();
-    const existingMatch = materials.find((m) => {
+    const matches = materials.filter((m) => {
       if (Number(m.id) === Number(selectedSourceMat.id)) return false;
-      const n = String(m.name || '').toLowerCase();
-      return n === expectedName || (n.includes(baseName) && (n.includes('bersih') || n.includes('jus') || n.includes('sari') || n.includes('marinasi') || n.includes('prep')));
+      return String(m.name || '').toLowerCase() === expectedName;
     });
-    if (existingMatch) {
-      setSelectedTargetMat(existingMatch);
-    } else {
-      setSelectedTargetMat(null);
-    }
+    setSelectedTargetMat(matches.length === 1 ? matches[0] : null);
   }, [selectedSourceMat, autoTargetMaterialName, materials, manualTargetOverride]);
 
   // OTOMATIS HITUNG AMPAS (WASTE) begitu pengguna mengisi Berat Mentah (sourceQty) & Berat Bersih (targetQty)
   useEffect(() => {
     if (isWasteManual) return;
-    const sQty = parseFloat(sourceQty);
-    const tQty = parseFloat(targetQty);
-    if (!Number.isFinite(sQty) || sQty <= 0 || !Number.isFinite(tQty) || tQty < 0) {
-      setWasteQty('');
-      return;
-    }
-    // Konversi berat bersih ke satuan wasteUnit (default mengikuti sourceUnit)
-    const sourceInWasteUnit = convertBetweenUnits(sQty, sourceUnit, wasteUnit);
-    const targetInWasteUnit = convertBetweenUnits(tQty, targetUnit, wasteUnit);
-    const calculatedWaste = Math.max(0, +(sourceInWasteUnit - targetInWasteUnit).toFixed(3));
-    setWasteQty(String(calculatedWaste));
-  }, [sourceQty, sourceUnit, targetQty, targetUnit, wasteUnit, isWasteManual]);
+    setWasteQty(automaticResidueQty);
+  }, [automaticResidueQty, isWasteManual]);
 
   const openCreateRawModal = (initialName = '', stage = 'RAW_UNTRIMMED') => {
     const isPrepped = stage === 'PREPPED_TRIMMED';
@@ -232,21 +218,26 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
       .slice(0, 8);
   }, [materials, debouncedTargetSearch]);
 
-  const fetchHistory = async () => {
+  const fetchHistory = useCallback(async () => {
+    if (!activeBranchId) return;
+    const id = ++historyRequest.current;
     setHistoryLoading(true);
     try {
-      const data = await api.getOlahBahanHistory();
-      setHistory(data || []);
-    } catch (err) {
-      console.warn('Error fetching olah bahan history:', err);
+      const data = await api.getOlahBahanHistory(activeBranchId);
+      if (id === historyRequest.current) {
+        setHistoryResponse({ branch: activeBranchId, rows: (data || []).filter(row => row.prep_data?.kind !== 'SPLIT') });
+      }
+    } catch {
+      if (id === historyRequest.current) setHistoryResponse({ branch: activeBranchId, rows: [], error: true });
     } finally {
-      setHistoryLoading(false);
+      if (id === historyRequest.current) setHistoryLoading(false);
     }
-  };
+  }, [activeBranchId]);
 
   useEffect(() => {
-    fetchHistory();
-  }, [activeBranchId]);
+    void fetchHistory();
+    return () => { historyRequest.current += 1; };
+  }, [fetchHistory]);
 
   // Saat Bahan Mentah dipilih di Step 1 -> Otomatis isi satuan, stok, dan sambungkan ke Step 2 & Step 3
   const handleSelectSource = (mat) => {
@@ -265,18 +256,8 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
       setTargetUnit(defaultUnit);
     }
 
-    // Jika di stok Resto sudah ada angkanya dari input raw/pembelian kemarin, langsung isikan sebagai default
-    const availableResto = parseFloat(mat.qty_resto) || 0;
-    if (availableResto > 0 && !sourceQty) {
-      setSourceQty(String(availableResto));
-    }
-
-    // Set default tanggal simpan FEFO (+3 hari jika belum diisi)
-    if (!expiryDate) {
-      const d = new Date();
-      d.setDate(d.getDate() + (Number(mat.shelf_life_days) > 0 ? Number(mat.shelf_life_days) : 3));
-      setExpiryDate(d.toISOString().split('T')[0]);
-    }
+    setSourceQty('');
+    setExpiryDate('');
   };
 
   const handleSelectProcessingType = (proc) => {
@@ -301,51 +282,20 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
     }
   };
 
-  // Perhitungan Real-time: Hasil Bersih, Ampas (Waste), Persentase Rendemen, dan HPP Baru
-  const analytics = useMemo(() => {
-    const sQty = parseFloat(sourceQty) || 0;
-    const tQty = parseFloat(targetQty) || 0;
-    const wQty = parseFloat(wasteQty) || 0;
-
-    let yieldPct = 0;
-    if (sQty > 0 && tQty > 0) {
-      const normTargetInSourceUnit = convertBetweenUnits(tQty, targetUnit, sourceUnit);
-      yieldPct = sQty > 0 ? (normTargetInSourceUnit / sQty) * 100 : 0;
-    }
-
-    const totalSourceCost = selectedSourceMat ? calculateIngredientCost(selectedSourceMat, sQty, sourceUnit) : 0;
-    const newTargetHppPerUnit = tQty > 0 ? totalSourceCost / tQty : 0;
-    const estimatedWasteLoss = selectedSourceMat ? calculateIngredientCost(selectedSourceMat, wQty, wasteUnit) : 0;
-
-    let yieldStatus = 'NORMAL';
-    if (yieldPct >= 75) yieldStatus = 'EXCELLENT';
-    else if (yieldPct < 50 && yieldPct > 0) yieldStatus = 'LOW';
-
-    return {
-      yieldPct: Math.min(100, Math.round(yieldPct * 10) / 10),
-      wastePct: sQty > 0 && tQty > 0 ? Math.max(0, +(100 - Math.min(100, Math.round(yieldPct * 10) / 10)).toFixed(1)) : 0,
-      totalSourceCost,
-      newTargetHppPerUnit,
-      estimatedWasteLoss,
-      yieldStatus
-    };
-  }, [sourceQty, targetQty, wasteQty, sourceUnit, targetUnit, wasteUnit, selectedSourceMat]);
-
   const summary = useMemo(() => {
-    const totalBatches = history.length;
-    const totalWasteKg = history.reduce((acc, h) => acc + (parseFloat(h.display_waste_qty ?? h.waste_weight) || 0), 0);
-    const avgYield = totalBatches > 0
-      ? history.reduce((acc, h) => {
-          const gross = parseFloat(h.gross_weight) || 0;
-          const clean = parseFloat(h.clean_weight) || 0;
-          return acc + (gross > 0 ? (clean / gross) * 100 : 0);
-        }, 0) / totalBatches
-      : 0;
-
+    const measuredYield = [];
+    const residueByUnit = new Map();
+    for (const row of history) {
+      const batch = prepBatchHistory(row);
+      if (batch?.yieldPercent != null) measuredYield.push(Number(batch.yieldPercent));
+      const unit = batch?.residueUnit || row.display_waste_unit;
+      const qty = Number(batch?.residueQty ?? row.display_waste_qty ?? row.waste_weight);
+      if (unit && qty > 0) residueByUnit.set(unit, (residueByUnit.get(unit) || 0) + qty);
+    }
+    const avg = measuredYield.length ? measuredYield.reduce((sum, value) => sum + value, 0) / measuredYield.length : null;
     return {
-      totalBatches,
-      totalWasteKg: Math.round(totalWasteKg * 10) / 10,
-      avgYield: Math.round(avgYield * 10) / 10
+      avgYield: avg == null ? 'Tidak tersedia' : `${avg.toFixed(1)}%`,
+      residue: [...residueByUnit].map(([unit, qty]) => `${Number(qty.toFixed(4))} ${unit}`).join(' · ') || '0',
     };
   }, [history]);
 
@@ -369,63 +319,53 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
     setIsWasteManual(false);
     setPhotoWaste(null);
     setPhotoWastePreview(null);
-      setExtraOutputs([]);
+    setExtraOutputs([]);
     setNotes('');
     setExpiryDate('');
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (!selectedSourceMat) {
-      return toast.showError('Pilih bahan mentah asal terlebih dahulu.');
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    if (request.current.busy) return;
+    if (!photoBefore || !photoClean) {
+      return toast.showError('Lampirkan foto bahan mentah dan hasil olahan.');
     }
-    if (!sourceQty || parseFloat(sourceQty) <= 0) {
-      return toast.showError('Masukkan berat/jumlah bahan mentah yang diambil.');
-    }
-    if (!targetQty || parseFloat(targetQty) <= 0) {
-      return toast.showError('Masukkan jumlah hasil bersih yang didapat.');
-    }
-    if (!photoBefore) {
-      return toast.showError('Wajib lampirkan Foto 1: Bahan mentah di timbangan.');
-    }
-    if (!photoClean) {
-      return toast.showError('Wajib lampirkan Foto 2: Berat bersih hasil olahan di timbangan.');
-    }
-    if (!photoWaste && parseFloat(wasteQty) > 0) {
-      return toast.showError('Wajib lampirkan Foto 3: Bukti ampas/waste (atau klik "Gunakan Foto 2" jika difoto bersamaan).');
+    const residue = isWasteManual ? wasteQty : automaticResidueQty;
+    if (residue === '') return toast.showError('Isi jumlah ampas atau pilih Set 0 Waste.');
+    if (Number(residue) > 0 && !photoWaste) {
+      return toast.showError('Lampirkan foto ampas atau gunakan Foto 2 jika difoto bersamaan.');
     }
 
+    request.current.busy = true;
     setLoading(true);
     try {
-      await api.recordOlahBahan({
-        location: 'RESTO',
-        source_mat_id: selectedSourceMat.id,
-        source_qty: sourceQty,
-        source_unit: sourceUnit,
-        target_mat_id: selectedTargetMat?.id || null,
-        target_mat_name: autoTargetMaterialName,
-        processed_into: processedInto,
-        target_qty: targetQty,
-        target_unit: targetUnit,
-        waste_qty: wasteQty || 0,
-        waste_unit: wasteUnit,
-        new_target_hpp: Math.round(analytics.newTargetHppPerUnit),
-        photo_before: photoBefore,
-        photo_clean: photoClean,
-        photo_waste: parseFloat(wasteQty || 0) > 0 ? (photoWaste || null) : null,
-        notes: notes,
-        expiry_date: expiryDate || null
+      const date = request.current.date || todayWIB();
+      const payload = buildPrepPayload({
+        kind: 'TRIMMING', date, source: sourceMeasurement, outputs: outputMeasurements,
+        residueQty: residue, residueUnit: wasteUnit, processedInto, notes,
+      }, unitConversionMap);
+      const [before, clean, waste] = await Promise.all([
+        preparePrepPhoto(photoBefore), preparePrepPhoto(photoClean), preparePrepPhoto(Number(residue) > 0 ? photoWaste : null),
+      ]);
+      request.current.date = date;
+      request.current.key ||= globalThis.crypto.randomUUID();
+      const result = await api.recordPrepBatch({
+        branchId: activeBranchId, requestKey: request.current.key,
+        payload: { ...payload, photo_before: before, photo_clean: clean, photo_waste: waste },
       });
 
+      request.current = { key: null, date: null, busy: true };
+      setSavedResult({ result, payload, branch: activeBranchId });
       triggerHaptic('success');
-      toast.showSuccess(`Olahan "${autoTargetMaterialName}" (${targetQty} ${targetUnit}) & ampas (${wasteQty || 0} ${wasteUnit}) berhasil disimpan!`);
+      toast.showSuccess(`Olah bahan ${result.batch_number} tersimpan.`);
       handleReset();
-      refreshData();
-      fetchHistory();
+      void refreshData?.();
+      void fetchHistory();
     } catch (err) {
       triggerHaptic('error');
       toast.showError(err.message || 'Gagal menyimpan data olah bahan.');
     } finally {
+      request.current.busy = false;
       setLoading(false);
     }
   };
@@ -458,18 +398,18 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
         {/* Top 3 Summary Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-5">
           <div className="p-3.5 bg-white/80 border border-emerald-100 rounded-xl shadow-xs">
-            <div className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider">Batch Hari Ini</div>
-            <div className="text-lg font-extrabold text-[var(--text-primary)] mt-1">{summary.totalBatches} Batch</div>
+            <div className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider">Batch Terbaru</div>
+            <div className="text-lg font-extrabold text-[var(--text-primary)] mt-1">{history.length} Batch</div>
           </div>
 
           <div className="p-3.5 bg-white/80 border border-teal-100 rounded-xl shadow-xs">
             <div className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider">Rata-rata Hasil</div>
-            <div className="text-lg font-extrabold text-teal-700 mt-1">{summary.avgYield}%</div>
+            <div className="text-lg font-extrabold text-teal-700 mt-1">{summary.avgYield}</div>
           </div>
 
           <div className="p-3.5 bg-white/80 border border-amber-100 rounded-xl shadow-xs">
             <div className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider">Total Ampas</div>
-            <div className="text-lg font-extrabold text-amber-700 mt-1">{summary.totalWasteKg} Unit</div>
+            <div className="text-lg font-extrabold text-amber-700 mt-1">{summary.residue}</div>
           </div>
         </div>
       </div>
@@ -534,19 +474,20 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
                 {debouncedSourceSearch.trim().length > 0 && !selectedSourceMat && (
                   <div className="absolute top-full left-0 right-0 z-40 mt-1 bg-white border border-[var(--border)] rounded-xl shadow-2xl max-h-60 overflow-y-auto divide-y divide-gray-100">
                     {sourceSuggestions.map((m) => (
-                      <div
+                      <button
                         key={m.id}
+                        type="button"
                         onClick={() => handleSelectSource(m)}
-                        className="p-3 text-xs hover:bg-emerald-50 cursor-pointer flex justify-between items-center transition-colors"
+                        className="w-full text-left p-3 text-xs hover:bg-emerald-50 cursor-pointer flex justify-between items-center transition-colors"
                       >
-                        <div>
-                          <div className="font-semibold text-gray-800">{m.name}</div>
-                          <div className="text-[10px] text-gray-400">Modal: {formatIDR(m.price || m.cost_per_base_unit || 0)} / {m.unit}</div>
-                        </div>
+                        <span className="grid">
+                          <span className="font-semibold text-gray-800">{m.name}</span>
+                          {canSeePrices && <span className="text-[10px] text-gray-400">Modal: {formatIDR(m.price || m.cost_per_base_unit || 0)} / {m.unit}</span>}
+                        </span>
                         <span className="text-gray-500 font-mono text-[11px] bg-gray-100 px-2 py-0.5 rounded">
                           Stok Resto: {m.qty_resto || 0} {m.unit}
                         </span>
-                      </div>
+                      </button>
                     ))}
 
                     <div className="p-3 bg-gray-50 flex items-center justify-between gap-2">
@@ -574,7 +515,7 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
                 <div className="sm:col-span-7 space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs font-bold text-gray-700">Berat Kotor *</label>
+                    <label htmlFor="prep-source-qty" className="text-xs font-bold text-gray-700">Jumlah bahan asal *</label>
                     {selectedSourceMat && Number(selectedSourceMat.qty_resto) > 0 && (
                       <button
                         type="button"
@@ -590,9 +531,10 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
                   </div>
                   <div className="flex gap-2 items-center">
                     <input
+                      id="prep-source-qty"
                       type="number"
                       step="any"
-                      min="0.01"
+                      min="0"
                       required
                       placeholder="0.00"
                       className="form-control flex-1 text-sm py-2 font-bold font-mono text-blue-700"
@@ -601,6 +543,7 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
                       onChange={(e) => setSourceQty(e.target.value)}
                     />
                     <select
+                      aria-label="Satuan bahan asal"
                       className="form-control w-24 text-xs font-bold"
                       style={{ width: '96px', flex: '0 0 96px' }}
                       value={sourceUnit}
@@ -609,7 +552,7 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
                         setWasteUnit(e.target.value);
                       }}
                     >
-                      {COMMON_UNITS.map((u) => <option key={u} value={u}>{u}</option>)}
+                      {unitsForPrep(selectedSourceMat?.unit).map((u) => <option key={u} value={u}>{u}</option>)}
                     </select>
                   </div>
                 </div>
@@ -641,6 +584,7 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
                     )}
                     <input
                       type="file"
+                      aria-label="Foto bahan asal"
                       accept="image/*"
                       capture="environment"
                       className="absolute inset-0 opacity-0 cursor-pointer"
@@ -718,15 +662,14 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
                         Item Hasil Bersih:
                       </div>
                       <div className="text-sm font-extrabold text-emerald-950 mt-0.5">
-                        {selectedSourceMat
-                          ? autoTargetMaterialName
-                          : 'Pilih bahan mentah terlebih dahulu...'}
+                        {selectedTargetMat?.name || autoTargetMaterialName || 'Pilih bahan asal'}
                       </div>
+                      {creatingMainOutput && <p className="m-0 text-xs">Bahan baru akan terdaftar saat batch disimpan. Stok disimpan dalam gram, mL, atau pcs.</p>}
                     </div>
                     {selectedSourceMat && (
                       <input
                         type="text"
-                        placeholder="Ubah nama (opsional)..."
+                        placeholder="Cari nama bahan yang sudah terdaftar"
                         className="form-control text-xs py-1.5 px-2.5 bg-white sm:w-56"
                         value={customProcessedName}
                         onChange={(e) => setCustomProcessedName(e.target.value)}
@@ -748,14 +691,15 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
                     {targetSuggestions.length > 0 && !selectedTargetMat && (
                       <div className="absolute top-full left-0 right-0 z-40 mt-1 bg-white border border-[var(--border)] rounded-xl shadow-2xl max-h-52 overflow-y-auto divide-y divide-gray-100">
                         {targetSuggestions.map((m) => (
-                          <div
+                          <button
                             key={m.id}
+                            type="button"
                             onClick={() => handleSelectTarget(m)}
-                            className="p-2.5 text-xs hover:bg-emerald-50 cursor-pointer flex justify-between items-center"
+                            className="w-full text-left p-2.5 text-xs hover:bg-emerald-50 cursor-pointer flex justify-between items-center"
                           >
                             <span className="font-semibold text-gray-800">{m.name}</span>
                             <span className="text-[11px] font-mono text-gray-500">Stok: {m.qty_resto || 0} {m.unit}</span>
-                          </div>
+                          </button>
                         ))}
                       </div>
                     )}
@@ -766,34 +710,34 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
               {/* Input Berat Bersih + Foto 2 */}
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
                 <div className="sm:col-span-7">
-                  <label className="text-xs font-bold text-gray-700 block mb-1.5">
-                    Berat Bersih *
+                  <label htmlFor="prep-target-qty" className="text-xs font-bold text-gray-700 block mb-1.5">
+                    Jumlah hasil utama *
                   </label>
                   <div className="flex gap-2 items-center">
                     <input
+                      id="prep-target-qty"
                       type="number"
                       step="any"
-                      min="0.01"
+                      min="0"
                       required
                       placeholder="0.00"
                       className="form-control flex-1 text-sm py-2 font-bold font-mono text-emerald-700"
                       style={{ flex: '1 1 0%', minWidth: '120px', width: 'auto' }}
                       value={targetQty}
                       onChange={(e) => {
-                        setIsWasteManual(false);
                         setTargetQty(e.target.value);
                       }}
                     />
                     <select
+                      aria-label="Satuan hasil utama"
                       className="form-control w-24 text-xs font-bold"
                       style={{ width: '96px', flex: '0 0 96px' }}
                       value={targetUnit}
                       onChange={(e) => {
-                        setIsWasteManual(false);
                         setTargetUnit(e.target.value);
                       }}
                     >
-                      {COMMON_UNITS.map((u) => <option key={u} value={u}>{u}</option>)}
+                      {unitsForPrep(selectedTargetMat?.unit).map((u) => <option key={u} value={u}>{u}</option>)}
                     </select>
                   </div>
                 </div>
@@ -827,6 +771,7 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
                     )}
                     <input
                       type="file"
+                      aria-label="Foto hasil olahan"
                       accept="image/*"
                       capture="environment"
                       className="absolute inset-0 opacity-0 cursor-pointer"
@@ -851,15 +796,15 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
                     </div>
                   </div>
                   <div className="border-x border-gray-200">
-                    <div className="text-[10px] font-semibold text-emerald-700 uppercase">Dapat Bersih ({analytics.yieldPct}%)</div>
+                    <div className="text-[10px] font-semibold text-emerald-700 uppercase">Hasil utama</div>
                     <div className="text-xs font-extrabold font-mono text-emerald-700 mt-0.5">
                       {targetQty} {targetUnit}
                     </div>
                   </div>
                   <div>
-                    <div className="text-[10px] font-semibold text-red-600 uppercase">Ampas Otomatis ({analytics.wastePct}%)</div>
+                    <div className="text-[10px] font-semibold text-red-600 uppercase">Ampas</div>
                     <div className="text-xs font-extrabold font-mono text-red-600 mt-0.5">
-                      {wasteQty || 0} {wasteUnit}
+                      {wasteQty === '' ? 'Belum diisi' : `${wasteQty} ${wasteUnit}`}
                     </div>
                   </div>
                 </div>
@@ -874,7 +819,7 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
                   </div>
                   <button
                     type="button"
-                    onClick={() => setExtraOutputs(prev => [...prev, { id: Date.now() + Math.random(), name: '', qty: '', unit: 'kg' }])}
+                    onClick={() => setExtraOutputs(prev => [...prev, { id: globalThis.crypto.randomUUID(), materialId: '', name: '', qty: '', unit: '', expiryDate: '' }])}
                     className="btn btn-secondary text-xs font-semibold px-2.5 py-1.5 whitespace-nowrap shrink-0"
                   >
                     + Tambah Hasil
@@ -884,13 +829,23 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
                   <div className="space-y-2">
                     {extraOutputs.map((row, idx) => (
                       <div key={row.id} className="grid grid-cols-12 gap-2 items-center bg-slate-50/80 p-2 rounded-xl border border-slate-200">
-                        <input
-                          type="text"
+                        <select
                           className="form-control col-span-5 text-xs py-1.5"
-                          placeholder={`Nama hasil ke-${idx + 2}...`}
-                          value={row.name}
-                          onChange={(e) => setExtraOutputs(prev => prev.map(r => r.id === row.id ? { ...r, name: e.target.value } : r))}
-                        />
+                          value={row.materialId}
+                          aria-label={`Bahan hasil ke-${idx + 2}`}
+                          required
+                          onChange={(event) => {
+                            const materialId = event.target.value;
+                            const output = materials.find(material => String(material.id) === materialId);
+                            setExtraOutputs(prev => prev.map(r => r.id === row.id
+                              ? { ...r, materialId, unit: output?.unit || '', expiryDate: '' } : r));
+                          }}
+                        >
+                          <option value="">Pilih bahan</option>
+                          <option value={NEW_PREP_MATERIAL}>Daftarkan bahan baru</option>
+                          {materials.filter(m => m.id !== selectedSourceMat?.id && m.id !== selectedTargetMat?.id)
+                            .map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+                        </select>
                         <input
                           type="number"
                           inputMode="decimal"
@@ -898,6 +853,7 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
                           min="0"
                           className="form-control col-span-3 text-xs py-1.5 font-mono"
                           placeholder="Qty"
+                          aria-label={`Jumlah hasil ke-${idx + 2}`}
                           value={row.qty}
                           onChange={(e) => setExtraOutputs(prev => prev.map(r => r.id === row.id ? { ...r, qty: e.target.value } : r))}
                         />
@@ -906,6 +862,7 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
                           list="bv-prep-units"
                           className="form-control col-span-3 text-xs py-1.5"
                           placeholder="Satuan"
+                          aria-label={`Satuan hasil ke-${idx + 2}`}
                           value={row.unit}
                           onChange={(e) => setExtraOutputs(prev => prev.map(r => r.id === row.id ? { ...r, unit: e.target.value } : r))}
                         />
@@ -917,6 +874,21 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
                         >
                           ×
                         </button>
+                        {row.materialId === NEW_PREP_MATERIAL && (
+                          <input className="form-control col-span-12 text-xs" required
+                            aria-label={`Nama bahan hasil ke-${idx + 2}`} placeholder="Nama bahan baru" value={row.name}
+                            onChange={event => setExtraOutputs(prev => prev.map(r => r.id === row.id
+                              ? { ...r, name: event.target.value } : r))} />
+                        )}
+                        {(outputMeasurements[idx + 1]?.material?.expiry_tracking_enabled || row.materialId === NEW_PREP_MATERIAL) && (
+                          <label className="col-span-12 text-xs">
+                            Kedaluwarsa hasil ke-{idx + 2}
+                            <input type="date" className="form-control mt-1"
+                              required={Boolean(outputMeasurements[idx + 1]?.material?.expiry_tracking_enabled)} value={row.expiryDate}
+                              onChange={event => setExtraOutputs(prev => prev.map(r => r.id === row.id
+                                ? { ...r, expiryDate: event.target.value } : r))} />
+                          </label>
+                        )}
                       </div>
                     ))}
                     <datalist id="bv-prep-units">
@@ -933,11 +905,11 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
                 )}
               </div>
 
-              {/* Setup Tanggal Kedaluwarsa Olahan (FEFO) */}
+              {(targetMaterial?.expiry_tracking_enabled || creatingMainOutput) && (
               <div className="pt-3 border-t border-[var(--border)]/60 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-bold text-gray-700">
-                    Tanggal Kedaluwarsa Hasil Olahan (FEFO)
+                    Tanggal Kedaluwarsa Hasil Olahan {creatingMainOutput ? '(opsional)' : '(wajib)'}
                   </label>
                   {expiryFefo && (
                     <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
@@ -950,9 +922,11 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
                   <div className="sm:col-span-5">
                     <input
                       type="date"
+                      aria-label="Tanggal kedaluwarsa hasil utama"
                       className="form-control w-full text-xs py-1.5 font-medium font-mono"
                       value={expiryDate}
-                      min={new Date().toISOString().split('T')[0]}
+                      min={todayWIB()}
+                      required={Boolean(targetMaterial?.expiry_tracking_enabled)}
                       onChange={(e) => setExpiryDate(e.target.value)}
                     />
                   </div>
@@ -980,6 +954,7 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
                   </div>
                 </div>
               </div>
+              )}
             </div>
 
             {/* STEP 3: AMPAS / WASTE OTOMATIS & TINGGAL BUKTI FOTO */}
@@ -994,12 +969,12 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
                     type="button"
                     onClick={() => { setIsWasteManual(true); setWasteQty('0'); setPhotoWaste(null); setPhotoWastePreview(null); }}
                     className={`text-[11px] font-semibold px-2.5 py-1 rounded-full border cursor-pointer transition-colors ${
-                      Number(wasteQty || 0) <= 0
+                      wasteQty === '0'
                         ? 'bg-emerald-600 text-white border-emerald-600'
                         : 'bg-white text-emerald-700 border-emerald-300 hover:bg-emerald-50'
                     }`}
                   >
-                    {Number(wasteQty || 0) <= 0 ? '✓ 0 Waste (Tanpa Ampas)' : 'Set 0 Waste'}
+                    {wasteQty === '0' ? 'Tanpa ampas' : 'Set 0 Waste'}
                   </button>
                   <span className="text-[11px] font-medium text-red-600 bg-red-100/60 px-2 py-0.5 rounded-full">
                     {isWasteManual ? 'Manual' : 'Otomatis'}
@@ -1010,7 +985,7 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
                 <div className="sm:col-span-7">
                   <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-xs font-bold text-gray-700">Berat Ampas</label>
+                    <label htmlFor="prep-residue-qty" className="text-xs font-bold text-gray-700">Jumlah ampas</label>
                     {isWasteManual && (
                       <button
                         type="button"
@@ -1023,6 +998,7 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
                   </div>
                   <div className="flex gap-2 items-center">
                     <input
+                      id="prep-residue-qty"
                       type="number"
                       step="any"
                       min="0"
@@ -1036,15 +1012,15 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
                       }}
                     />
                     <select
+                      aria-label="Satuan ampas"
                       className="form-control w-24 text-xs font-bold"
                       style={{ width: '96px', flex: '0 0 96px' }}
                       value={wasteUnit}
                       onChange={(e) => {
-                        setIsWasteManual(false);
                         setWasteUnit(e.target.value);
                       }}
                     >
-                      {COMMON_UNITS.map((u) => <option key={u} value={u}>{u}</option>)}
+                      {unitsForPrep(selectedSourceMat?.unit).map((u) => <option key={u} value={u}>{u}</option>)}
                     </select>
                   </div>
                 </div>
@@ -1096,6 +1072,7 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
                     )}
                     <input
                       type="file"
+                        aria-label="Foto ampas"
                       accept="image/*"
                       capture="environment"
                       className="absolute inset-0 opacity-0 cursor-pointer"
@@ -1151,79 +1128,24 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
               </span>
             </div>
 
-            {/* Yield Percentage Display */}
-            <div className="p-4 rounded-xl bg-gray-50 border border-gray-200/80 text-center space-y-2">
-              <div className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Rendemen</div>
-              <div className="flex items-baseline justify-center gap-1">
-                <span className={`text-4xl font-black font-mono ${
-                  analytics.yieldStatus === 'EXCELLENT' ? 'text-emerald-600' :
-                  analytics.yieldStatus === 'LOW' ? 'text-red-600' : 'text-amber-600'
-                }`}>
-                  {analytics.yieldPct}%
-                </span>
-              </div>
-
-              <div className="pt-2">
-                <div className="h-2.5 w-full bg-gray-200 rounded-full overflow-hidden flex">
-                  <div
-                    style={{ width: `${Math.min(100, analytics.yieldPct)}%` }}
-                    className="bg-emerald-500 transition-all duration-300"
-                    title={`Hasil Bersih: ${analytics.yieldPct}%`}
-                  />
-                  <div
-                    style={{ width: `${Math.max(0, 100 - analytics.yieldPct)}%` }}
-                    className="bg-red-400 transition-all duration-300"
-                    title="Ampas & Susut"
-                  />
-                </div>
-                <div className="flex justify-between text-[11px] text-gray-600 font-semibold mt-1.5">
-                  <span className="text-emerald-700">Bersih: {targetQty || 0} {targetUnit} ({analytics.yieldPct}%)</span>
-                  <span className="text-red-600">Ampas: {wasteQty || 0} {wasteUnit} ({analytics.wastePct}%)</span>
-                </div>
-              </div>
+            <div className="p-4 rounded-xl bg-gray-50 border border-gray-200 space-y-2">
+              <p className="m-0">Bahan asal <strong>{sourceQty || '—'} {sourceUnit}</strong></p>
+              {outputMeasurements.map((output, index) => (
+                <p className="m-0" key={index}>
+                  {output.material?.name || `Hasil ke-${index + 1}`} <strong>{output.qty || '—'} {output.unit}</strong>
+                </p>
+              ))}
+              <p className="m-0">
+                {yieldPreview
+                  ? `Perkiraan rendemen ${yieldPreview.percent.toFixed(1)}%`
+                  : 'Rendemen tersedia jika bahan asal dan semua hasil dapat dibandingkan dalam satu satuan ukur.'}
+              </p>
+              {canSeePrices && <p className="m-0 text-sm">HPP per satuan stok dihitung saat batch tersimpan.</p>}
             </div>
+            {savedResult && savedResult.branch === activeBranchId && (
+              <SavedPrepResult result={savedResult.result} payload={savedResult.payload} showCost={canSeePrices} />
+            )}
 
-            {/* Cost & HPP Transfer Preview */}
-            <div className="space-y-3 pt-1">
-              <div className="p-3.5 rounded-xl border border-blue-100 bg-blue-50/40">
-                <div className="text-[11px] font-bold text-blue-900 uppercase tracking-wider mb-1">
-                  1. Modal Bahan Mentah
-                </div>
-                <div className="text-base font-extrabold text-blue-800">
-                  {formatIDR(analytics.totalSourceCost)}
-                </div>
-                <div className="text-[11px] text-blue-700 mt-0.5">
-                  {selectedSourceMat ? `${selectedSourceMat.name}: ${sourceQty || 0} ${sourceUnit}` : 'Belum dipilih'}
-                </div>
-              </div>
-
-              <div className="p-3.5 rounded-xl border border-emerald-100 bg-emerald-50/50">
-                <div className="text-[11px] font-bold text-emerald-900 uppercase tracking-wider mb-1">
-                  2. HPP Hasil Olahan
-                </div>
-                <div className="text-xs font-bold text-emerald-900 mb-1">
-                  {autoTargetMaterialName || 'Hasil Bersih'} ({processedInto})
-                </div>
-                <div className="text-lg font-black text-emerald-800">
-                  {formatIDR(Math.round(analytics.newTargetHppPerUnit))} <span className="text-xs font-semibold text-emerald-600">/ {targetUnit}</span>
-                </div>
-                <div className="text-[10px] text-emerald-700 mt-0.5">
-                  HPP dihitung otomatis dari modal
-                </div>
-              </div>
-
-              {parseFloat(wasteQty) > 0 && (
-                <div className="p-3 rounded-xl border border-red-200 bg-red-50/40 flex justify-between items-center">
-                  <div>
-                    <div className="text-[11px] font-bold text-red-800">3. Nilai Ampas</div>
-                    <div className="text-xs text-red-600 font-mono mt-0.5">{wasteQty} {wasteUnit} terbuang</div>
-                  </div>
-                  <div className="text-sm font-extrabold text-red-700">
-                    {formatIDR(Math.round(analytics.estimatedWasteLoss))}
-                  </div>
-                </div>
-              )}
-            </div>
 
             {/* Status 3 Bukti Foto */}
             <div className="p-3.5 bg-gray-50 rounded-xl border border-gray-200/80 space-y-2">
@@ -1265,6 +1187,8 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
             <RefreshCw size={24} className="animate-spin text-emerald-600" />
             <span>Memuat riwayat olahan bahan...</span>
           </div>
+        ) : historyError ? (
+          <p className="p-4" role="alert">Riwayat olah bahan gagal dimuat. Tekan Refresh untuk mencoba lagi.</p>
         ) : history.length === 0 ? (
           <div className="p-12 text-center text-sm text-[var(--text-muted)]">
             <p className="font-semibold text-gray-600">Belum ada bahan diolah hari ini</p>
@@ -1279,7 +1203,7 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
                   <th className="py-3 px-4">Waktu</th>
                   <th className="py-3 px-4">Bahan Mentah (Input)</th>
                   <th className="py-3 px-4">Diolah Menjadi Apa</th>
-                  <th className="py-3 px-4">Berat Bersih</th>
+                  <th className="py-3 px-4">Jumlah Hasil</th>
                   <th className="py-3 px-4">Ampas (Waste)</th>
                   <th className="py-3 px-4">Rendemen</th>
                   <th className="py-3 px-4 text-center">Bukti Foto (Mentah / Bersih / Ampas)</th>
@@ -1289,8 +1213,10 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
                 {history.map((h, idx) => {
                   const gross = parseFloat(h.gross_weight) || 0;
                   const clean = parseFloat(h.clean_weight) || 0;
-                  const yieldRate = gross > 0 ? Math.min(100, (clean / gross) * 100) : 0;
-                  const dateStr = h.created_at ? new Date(h.created_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : '-';
+                  const batch = prepBatchHistory(h);
+                  const yieldRate = batch?.yieldPercent == null ? null : Number(batch.yieldPercent);
+                  const dateStr = batch?.date || (h.created_at
+                    ? new Date(h.created_at).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }) : '—');
 
                   return (
                     <tr key={h.id || idx} className="hover:bg-gray-50/70 transition-colors">
@@ -1302,30 +1228,27 @@ export default function SimplePrep({ standaloneMode = null } = {}) {
                         {dateStr}
                       </td>
                       <td className="py-3.5 px-4">
-                        <div className="font-bold text-gray-900">{h.materials?.name || `Material #${h.material_id}`}</div>
+                        <div className="font-bold text-gray-900">{batch?.sourceName || h.materials?.name || `Material #${h.material_id}`}</div>
                         <div className="font-mono text-[11px] text-blue-700 font-semibold">
-                          {h.display_source_qty ?? gross} {h.display_source_unit || h.materials?.unit || 'kg'}
+                          {batch?.sourceQty ?? h.display_source_qty ?? gross} {batch?.sourceUnit || h.display_source_unit || h.materials?.unit || '—'}
                         </div>
                       </td>
                       <td className="py-3.5 px-4">
-                        <div className="font-bold text-emerald-900">{h.target_mat_name || `${h.materials?.name || 'Bahan'} (Bersih)`}</div>
-                        <div className="text-[10px] text-emerald-700 font-semibold">{h.processed_into || 'Kupas / Potong Bersih'}</div>
+                        <div className="font-bold text-emerald-900">{batch?.outputs.map(output => output.name).join(', ') || h.target_mat_name || 'Hasil olahan'}</div>
+                        <div className="text-[10px] text-emerald-700 font-semibold">{h.prep_data?.request_payload?.processed_into || h.processed_into}</div>
                       </td>
                       <td className="py-3.5 px-4 font-mono font-bold text-emerald-700">
-                        {h.display_target_qty ?? clean} {h.display_target_unit || h.materials?.unit || 'kg'}
+                        {batch ? batch.outputs.map((output, slot) => (
+                          <div key={slot}>{output.qty} {output.unit} · masuk {output.stockQty} {output.stockUnit}</div>
+                        )) : `${h.display_target_qty ?? clean} ${h.display_target_unit || h.materials?.unit || '—'}`}
                       </td>
                       <td className="py-3.5 px-4 font-mono font-semibold text-red-600">
-                        {(parseFloat(h.display_waste_qty ?? h.waste_weight) || 0) > 0
-                          ? `${h.display_waste_qty ?? h.waste_weight} ${h.display_waste_unit || h.materials?.unit || 'kg'}`
-                          : '0'}
+                        {batch
+                          ? `${batch.residueQty ?? 0} ${batch.residueUnit || ''}`
+                          : `${h.display_waste_qty ?? h.waste_weight ?? 0} ${h.display_waste_unit || ''}`}
                       </td>
                       <td className="py-3.5 px-4">
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold font-mono ${
-                          yieldRate >= 75 ? 'bg-emerald-100 text-emerald-800' :
-                          yieldRate < 50 ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-800'
-                        }`}>
-                          {yieldRate.toFixed(1)}%
-                        </span>
+                        {yieldRate == null ? 'Tidak tersedia' : `${yieldRate.toFixed(1)}%`}
                       </td>
                       <td className="py-3.5 px-4 text-center">
                         <div className="flex items-center justify-center gap-1.5 flex-wrap">

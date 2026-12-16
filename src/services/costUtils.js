@@ -104,10 +104,16 @@ function getPackPriceConversion(material, unitConversionMap, pack) {
   return { reason: 'Full Pack tidak bisa dibaca.' };
 }
 
+export function getMaterialPackPrice(material) {
+  const prepPackCost = Number(material?.avg_cost);
+  if (material?.is_prep_output === true && Number.isFinite(prepPackCost) && prepPackCost > 0) {
+    return prepPackCost;
+  }
+  return Number(material?.new_price) > 0 ? Number(material.new_price) : Number(material?.price ?? 0);
+}
+
 export function getUnitPrice(material, unitConversionMap) {
-  const price = Number(material?.new_price) > 0
-    ? Number(material.new_price)
-    : Number(material?.price ?? 0);
+  const price = getMaterialPackPrice(material);
   const pack = describeMaterialPack(material);
   const basis = getPackPriceConversion(material, unitConversionMap, pack);
 

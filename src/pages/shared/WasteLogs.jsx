@@ -1,5 +1,5 @@
 import { confirmAction } from '../../utils/confirmDialog';
-import { useState, useMemo, useEffect, useCallback } from 'react';
+import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import {
   Search,
   Plus,
@@ -26,7 +26,7 @@ import {
 import { useData } from '../../contexts/DataContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
-import { api } from '../../services/api';
+import { api, createRequestKey } from '../../services/api';
 import Pagination from '../../components/shared/Pagination';
 import MaterialAutocomplete from '../../components/shared/MaterialAutocomplete';
 import { formatIDR, calculateIngredientCost } from '../../services/costUtils';
@@ -62,6 +62,7 @@ export default function WasteLogs() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const wasteRequest = useRef({ key: null, pending: false });
 
   // Modals
   const [showInputModal, setShowInputModal] = useState(false);
@@ -215,7 +216,7 @@ export default function WasteLogs() {
   const fetchLogs = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await api.getWasteLogs();
+      const data = await api.getWasteLogs({ branchId: activeBranchId });
       setWasteLogs(data || []);
     } catch (err) {
       console.error('Failed to fetch waste logs:', err);
@@ -361,6 +362,7 @@ export default function WasteLogs() {
   // Handle Submit Form
   const handleSubmitWaste = async (e) => {
     e?.preventDefault();
+    if (wasteRequest.current.pending) return;
     setError('');
 
     if (!wasteForm.item_id) {
@@ -379,6 +381,9 @@ export default function WasteLogs() {
       return;
     }
 
+    const request = wasteRequest.current;
+    request.key ??= createRequestKey();
+    request.pending = true;
     setSubmitting(true);
     try {
       await api.recordWaste({
@@ -389,6 +394,8 @@ export default function WasteLogs() {
         reason: wasteForm.reason.trim(),
         notes: wasteForm.notes.trim(),
         date: wasteForm.date,
+        request_key: request.key,
+        branch_id: activeBranchId,
         photo_evidence: wasteForm.photo_evidence
       });
 
@@ -397,6 +404,7 @@ export default function WasteLogs() {
       );
 
       // Reset & close
+      request.key = null;
       setShowInputModal(false);
       setWasteForm({
         item_id: '',
@@ -416,6 +424,7 @@ export default function WasteLogs() {
       console.error('Failed to record waste:', err);
       setError(err.message || 'Gagal mencatat waste.');
     } finally {
+      request.pending = false;
       setSubmitting(false);
     }
   };
@@ -425,7 +434,7 @@ export default function WasteLogs() {
     if (!logToDelete) return;
     setDeleting(true);
     try {
-      await api.deleteTransactionAndReverseStock(logToDelete.raw_id || logToDelete.id);
+      await api.deleteTransactionAndReverseStock(logToDelete.raw_id || logToDelete.id, activeBranchId);
       toast.showSuccess(
         `Catatan waste dibatalkan. Stok ${logToDelete.item_name} sebesar ${logToDelete.quantity} ${logToDelete.unit} telah dikembalikan ke ${logToDelete.location}.`
       );
@@ -905,7 +914,7 @@ export default function WasteLogs() {
                             <Eye size={15} />
                           </button>
 
-                          {canManageWaste && (
+                          {canManageWaste && log.can_cancel && (
                             <button
                               type="button"
                               className="btn-icon p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-red-600 hover:bg-red-500/10 transition-colors"
@@ -1000,7 +1009,7 @@ export default function WasteLogs() {
                     >
                       <Eye size={12} /> Detail
                     </button>
-                    {canManageWaste && (
+                    {canManageWaste && log.can_cancel && (
                       <button
                         type="button"
                         className="btn btn-secondary text-xs py-1 px-2.5 text-red-500 hover:text-red-600 flex items-center gap-1"
@@ -1561,7 +1570,7 @@ export default function WasteLogs() {
             </div>
 
             <div className="flex items-center justify-between border-t border-[var(--border)] pt-3">
-              {canManageWaste && (
+              {canManageWaste && selectedDetailLog.can_cancel && (
                 <button
                   type="button"
                   className="btn btn-secondary text-xs py-2 px-3 text-red-600 hover:bg-red-500/10 flex items-center gap-1.5"
@@ -1607,7 +1616,7 @@ export default function WasteLogs() {
 
             <div className="p-3.5 rounded-xl bg-[var(--bg-secondary)]/70 border border-[var(--border)] text-xs text-[var(--text-secondary)] space-y-2">
               <p>
-                Apakah Anda yakin ingin membatalkan dan menghapus catatan waste untuk{' '}
+                Apakah Anda yakin ingin membatalkan catatan waste untuk{' '}
                 <strong className="text-[var(--text-primary)]">{logToDelete.item_name}</strong>?
               </p>
               <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-700 dark:text-emerald-400 font-medium">

@@ -165,12 +165,16 @@ describe('White-Box Verification Suite: Barventis v2 (Kei E2E Findings FT-01.2..
   });
 
   // =========================================================================
-  // 7. FT-06.1: SimplePrep / api.recordOlahBahan saves real compressed photo DataURL fallback
+  // 7. FT-06.1: SimplePrep prepares actual photo data before the atomic post
   // =========================================================================
-  it('[WB-07 | FT-06.1] api.js recordOlahBahan converts uploaded photo File/Blob to compressed WebP DataURL when storage bucket fails and merges photo URLs in history', () => {
+  it('[WB-07 | FT-06.1] prep prepares real photo evidence for the RPC and reads legacy history photos', () => {
     const apiCode = readSrc('services/api.js');
-    expect(apiCode).toContain('fileToCompressedDataUrl');
-    expect(apiCode).toContain("canvas.toDataURL('image/webp', 0.72)");
+    const prep = readSrc('pages/shared/SimplePrep.jsx');
+    const photos = readSrc('services/modules/prepOperations.js');
+    expect(prep).toContain('preparePrepPhoto(photoBefore)');
+    expect(prep).toContain('photo_before: before, photo_clean: clean, photo_waste: waste');
+    expect(photos).toContain("canvas.toDataURL('image/webp', 0.72)");
+    expect(photos).not.toContain('data:image/svg');
     expect(apiCode).toContain('gross_photo_url: row.gross_photo_url || meta.gross_photo_url || null');
   });
 

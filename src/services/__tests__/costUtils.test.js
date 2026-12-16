@@ -92,6 +92,13 @@ describe('isPackUnitConsistent', () => {
 });
 
 describe('getUnitPrice', () => {
+  it('retains precise prepared-material cost before multiplying a recipe quantity', () => {
+    const material = { is_prep_output: true, avg_cost: '0.0042', new_price: '0.00', price: 1, unit: 'ml', full_pack: '1 ml' };
+    expect(getUnitPrice(material).unitPrice).toBe(0.0042);
+    expect(calculateIngredientCost(material, 1000, 'ml')).toBe(4);
+    expect(getUnitPrice({ ...material, is_prep_output: false }).unitPrice).toBe(1);
+  });
+
   it('resolves via full_pack when dimensionally consistent', () => {
     const material = { price: 50000, unit: 'kg', full_pack: '1000 gr' };
     const result = getUnitPrice(material);

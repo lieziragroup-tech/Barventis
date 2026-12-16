@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import HeadBarDashboard from '../HeadBarDashboard';
 import OwnerExecutiveDashboard from '../OwnerExecutiveDashboard';
@@ -15,7 +15,10 @@ vi.mock('../../../services/modules/stakeholderV4Service', () => ({
   costControlAdjustmentService: { listByPeriod: vi.fn() },
 }));
 vi.mock('../../../services/api', () => ({
-  api: { getInvoices: vi.fn(), getTransactions: vi.fn(), getInterBranchShipments: vi.fn() },
+  api: {
+    getInvoices: vi.fn(), getTransactions: vi.fn(), getInterBranchShipments: vi.fn(),
+    getOwnerDashboardFinance: vi.fn(),
+  },
 }));
 vi.mock('../../../contexts/AuthContext', () => ({ useAuth: vi.fn() }));
 vi.mock('../../../contexts/DataContext', () => ({ useData: vi.fn() }));
@@ -144,4 +147,54 @@ it('drops stale Owner documents when the branch changes and distinguishes failur
   resolvePrevious([{ status: 'PENDING' }]);
   await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(2));
   expect(screen.queryByText('1 dokumen menunggu persetujuan.')).toBeNull();
+});
+
+it('uses finance for the selected all-branch period and keeps unavailable theory distinct from zero', async () => {
+  const otherBranch = { id: 'resto-bsd', name: 'BSD' };
+  useAuth.mockReturnValue({ activeUser: { role: 'Owner', tenant_id: 'test-tenant', branch_id: branch.id } });
+  useData.mockReturnValue({ stock: [], activeBranch: branch, branches: [branch, otherBranch], canSwitchBranch: true });
+  beritaAcaraService.listByPeriod.mockResolvedValue([]);
+  costControlAdjustmentService.listByPeriod.mockResolvedValue([]);
+  api.getTransactions.mockImplementation(async period => [
+    { type: 'POS_SALE', date: `${period}-01`, amount: 150 },
+    { type: 'OUT', date: `${period}-01`, amount: 60 },
+    { type: 'POS_DEDUCTION', date: `${period}-01`, amount: 100 },
+  ]);
+  let completeFirstPeriod;
+  api.getOwnerDashboardFinance
+    .mockImplementationOnce(() => new Promise(resolve => { completeFirstPeriod = resolve; }))
+    .mockResolvedValueOnce({ revenue: '400', actual_expense: '150', waste_loss: '10', theoretical_cogs: '130' })
+    .mockResolvedValueOnce({ revenue: '500', actual_expense: '200', waste_loss: '0', theoretical_cogs: null })
+    .mockRejectedValueOnce(new Error('Finance RPC unavailable'));
+
+  render(<MemoryRouter><Dashboard /></MemoryRouter>);
+  const kpis = screen.getByRole('list', { name: 'Ringkasan keuangan Owner' });
+  await within(kpis).findByText('Rp 150');
+  expect(within(kpis).getByText('Rp 60')).toBeTruthy();
+  expect(within(kpis).getByText('-Rp 40')).toBeTruthy();
+  expect(api.getOwnerDashboardFinance).not.toHaveBeenCalled();
+
+  fireEvent.change(screen.getByRole('combobox', { name: 'Cabang' }), { target: { value: 'ALL' } });
+  expect(within(kpis).queryByText('Rp 150')).toBeNull();
+  expect(within(kpis).getAllByText('Memuat…')).toHaveLength(4);
+  const periodInput = screen.getByRole('combobox', { name: 'Periode' });
+  const [firstPeriod, secondPeriod, missingTheoryPeriod, failedPeriod] = [...periodInput.options].map(option => option.value);
+
+  fireEvent.change(periodInput, { target: { value: secondPeriod } });
+  await within(kpis).findByText('Rp 400');
+  expect(within(kpis).getByText('Rp 160')).toBeTruthy();
+  expect(within(kpis).getByText('Rp 240')).toBeTruthy();
+  expect(within(kpis).getByText('Rp 30')).toBeTruthy();
+  await act(async () => completeFirstPeriod({ revenue: 900, actual_expense: 30, waste_loss: 0, theoretical_cogs: 2 }));
+  expect(within(kpis).queryByText('Rp 900')).toBeNull();
+
+  fireEvent.change(periodInput, { target: { value: missingTheoryPeriod } });
+  await within(kpis).findByText('Tidak tersedia');
+  expect(within(kpis).getByText('Rp 200')).toBeTruthy();
+  expect(within(kpis).getByText('Cakupan HPP teoretis belum tersedia untuk periode ini.')).toBeTruthy();
+
+  fireEvent.change(periodInput, { target: { value: failedPeriod } });
+  expect((await screen.findByRole('alert')).textContent).toBe('Ringkasan keuangan Semua Cabang gagal dimuat.');
+  expect(within(kpis).getAllByText('Tidak tersedia')).toHaveLength(4);
+  expect(api.getOwnerDashboardFinance.mock.calls.flat()).toEqual([firstPeriod, secondPeriod, missingTheoryPeriod, failedPeriod]);
 });

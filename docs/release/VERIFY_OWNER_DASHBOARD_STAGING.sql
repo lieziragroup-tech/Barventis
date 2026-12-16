@@ -35,6 +35,9 @@ SELECT 'gate akun aktif pada PostgREST', EXISTS (
 UNION ALL
 SELECT 'perlindungan Storage', EXISTS (
   SELECT 1 FROM pg_policies WHERE schemaname = 'storage' AND tablename = 'objects'
-    AND policyname = 'active_staff_storage_v19'
-), false
+    AND policyname = 'active_staff_storage_v19' AND permissive = 'RESTRICTIVE'
+    AND cmd = 'ALL' AND roles = ARRAY['authenticated']::name[]
+    AND qual LIKE '%staff_account_is_available_v19%'
+    AND with_check LIKE '%staff_account_is_available_v19%'
+), true
 ORDER BY 3 DESC, 1;

@@ -44,6 +44,22 @@ function summarizeOwnerPeriodMetrics(transactions = [], period = '') {
   return { actualExpense: totals.OUT > 0 ? totals.OUT : totals.PURCHASE_IN, wasteLoss: totals.WASTE };
 }
 
+function useOwnerDashboardFinance(period, tenantId, enabled) {
+  const [snapshot, setSnapshot] = useState(null);
+  const scope = `${tenantId || ''}:${period}`;
+  useEffect(() => {
+    if (!enabled) return;
+    let active = true;
+    setSnapshot(null);
+    api.getOwnerDashboardFinance(period)
+      .then(data => { if (active) setSnapshot({ scope, data }); })
+      .catch(() => { if (active) setSnapshot({ scope }); });
+    return () => { active = false; };
+  }, [enabled, period, scope]);
+
+  return snapshot?.scope === scope ? snapshot : null;
+}
+
 export default function Dashboard() {
   const navigate = useNavigate();
   const { activeUser } = useAuth();
@@ -80,6 +96,8 @@ export default function Dashboard() {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   });
+  const ownerAllBranches = isOwnerRole && canSwitchBranch && branchScope === 'ALL';
+  const ownerFinanceSnapshot = useOwnerDashboardFinance(period, activeUser?.tenant_id, ownerAllBranches);
 
   const periodOptions = useMemo(() => {
     const opts = [];
@@ -146,7 +164,7 @@ export default function Dashboard() {
   }, [isOwnerRole, isCentralRole, isPurchasingRole, isHeadBarRole, isRekanBarRole, period, activeBranch?.id]);
 
   useEffect(() => {
-    if (!canSwitchBranch || branchScope !== 'ALL') return;
+    if (isOwnerRole || !canSwitchBranch || branchScope !== 'ALL') return;
     let active = true;
     setLoadingMultiBranch(true);
     api.getMultiBranchSummary(period)
@@ -161,7 +179,7 @@ export default function Dashboard() {
         if (active) setLoadingMultiBranch(false);
       });
     return () => { active = false; };
-  }, [canSwitchBranch, branchScope, period]);
+  }, [isOwnerRole, canSwitchBranch, branchScope, period]);
 
   const branchNameById = useMemo(() => {
     const map = {};
@@ -1002,14 +1020,8 @@ export default function Dashboard() {
   // VIEW 2B: OWNER EXECUTIVE DASHBOARD (v7.0 — Data, Profit vs Expense, & BA Confirm)
   // ============================================================================
   if (isOwnerRole) {
-    const isAllBranches = canSwitchBranch && branchScope === 'ALL' && multiBranchRows.length > 0;
     const singleMetrics = summarizeOwnerPeriodMetrics(transactions, period);
-    const revenueEsbVal = isAllBranches
-      ? multiBranchRows.reduce((s, r) => s + Number(r.pos_sales || 0), 0)
-      : totalSalesBeverage;
-    const actualExpenseVal = isAllBranches
-      ? multiBranchRows.reduce((s, r) => s + Number(r.actual_cogs || 0), 0)
-      : singleMetrics.actualExpense;
+    const finance = ownerFinanceSnapshot?.data;
     return (
       <OwnerExecutiveDashboard
         period={period}
@@ -1021,11 +1033,12 @@ export default function Dashboard() {
         setBranchScope={setBranchScope}
         canSwitchBranch={canSwitchBranch}
         onSwitchBranch={switchBranch}
-        revenueEsb={revenueEsbVal}
-        actualExpense={actualExpenseVal}
-        theoreticalCogs={realCogsCost}
-        wasteLoss={isAllBranches ? 0 : singleMetrics.wasteLoss}
-        loadingMetrics={isAllBranches ? loadingMultiBranch : isLoadingTx}
+        revenueEsb={ownerAllBranches ? Number(finance?.revenue ?? 0) : totalSalesBeverage}
+        actualExpense={ownerAllBranches ? Number(finance?.actual_expense ?? 0) : singleMetrics.actualExpense}
+        theoreticalCogs={ownerAllBranches ? finance?.theoretical_cogs ?? null : realCogsCost}
+        wasteLoss={ownerAllBranches ? Number(finance?.waste_loss ?? 0) : singleMetrics.wasteLoss}
+        loadingMetrics={ownerAllBranches ? !ownerFinanceSnapshot : isLoadingTx}
+        metricsUnavailable={ownerAllBranches && Boolean(ownerFinanceSnapshot) && !finance}
         onNavigate={navigate}
       />
     );

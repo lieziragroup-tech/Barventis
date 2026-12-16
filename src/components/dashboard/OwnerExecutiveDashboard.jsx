@@ -7,23 +7,23 @@ import { DashboardAction, DashboardMessage, DashboardMetricStrip, DashboardPanel
 export function computeOwnerProfitSummary(revenue, actualExpense, theoreticalCogs) {
   const rev = Math.max(0, Number(revenue) || 0);
   const exp = Math.max(0, Number(actualExpense) || 0);
-  const theo = Math.max(0, Number(theoreticalCogs) || 0);
+  const theo = theoreticalCogs == null ? null : Math.max(0, Number(theoreticalCogs) || 0);
   const netProfit = rev - exp;
   const profitMarginPct = rev > 0 ? (netProfit / rev) * 100 : 0;
   const costRatioPct = rev > 0 ? (exp / rev) * 100 : 0;
-  const varianceAmount = exp - theo;
+  const varianceAmount = theo == null ? null : exp - theo;
   return { rev, exp, theo, netProfit, profitMarginPct, costRatioPct, varianceAmount };
 }
 
-export function buildProfitComparisonSeries(summary) {
+export function buildProfitComparisonSeries(summary, allBranches = false) {
   const isOverSpend = summary.exp > summary.rev && summary.rev > 0;
   const isLoss = summary.netProfit < 0;
   return [
     {
-      label: 'Omzet (ESB)',
+      label: allBranches ? 'Omzet POS' : 'Omzet (ESB)',
       nilai: Math.round(summary.rev),
       fill: CHART_COLORS.revenue,
-      hint: 'Total penjualan dari file ESB Head Bar'
+      hint: allBranches ? 'Total penjualan tercatat' : 'Total penjualan dari file ESB Head Bar'
     },
     {
       label: 'Pengeluaran Aktual',
@@ -58,20 +58,33 @@ async function fetchExecutiveSnapshot(period, branchId) {
   return { pendingBaCount, varianceNotes };
 }
 
-function OwnerKpiStrip({ summary, loading }) {
-  const display = (value) => loading ? 'Memuat…' : formatRpCompact(value);
+function OwnerKpiStrip({ summary, loading, unavailable, allBranches }) {
+  const ready = !loading && !unavailable;
+  const ratioAvailable = ready && summary.rev > 0;
+  const display = (value) => {
+    if (loading) return 'Memuat…';
+    if (unavailable || value == null) return 'Tidak tersedia';
+    return formatRpCompact(value);
+  };
   const metrics = [
-    { label: 'Omzet ESB', value: display(summary.rev), detail: 'Penjualan dari impor ESB' },
-    { label: 'Pengeluaran aktual', value: display(summary.exp), detail: !loading && summary.rev > 0 ? `${summary.costRatioPct.toFixed(1)}% dari omzet` : undefined },
-    { label: summary.netProfit < 0 && !loading ? 'Estimasi rugi' : 'Estimasi laba', value: display(summary.netProfit), tone: !loading && summary.netProfit < 0 ? 'negative' : 'neutral', detail: !loading && summary.rev > 0 ? `Margin ${summary.profitMarginPct.toFixed(1)}%` : undefined },
-    { label: 'Selisih aktual vs COGS ESB', value: display(summary.varianceAmount), tone: !loading && summary.varianceAmount > 0 ? 'warning' : 'neutral', detail: 'Pengeluaran aktual dikurangi COGS ESB' },
+    { label: allBranches ? 'Omzet POS' : 'Omzet ESB', value: display(summary.rev), detail: allBranches ? 'Penjualan tercatat' : 'Penjualan dari impor ESB' },
+    { label: 'Pengeluaran aktual', value: display(summary.exp), detail: ratioAvailable ? `${summary.costRatioPct.toFixed(1)}% dari omzet` : undefined },
+    { label: summary.netProfit < 0 && ready ? 'Estimasi rugi' : 'Estimasi laba', value: display(summary.netProfit), tone: ready && summary.netProfit < 0 ? 'negative' : 'neutral', detail: ratioAvailable ? `Margin ${summary.profitMarginPct.toFixed(1)}%` : undefined },
+    {
+      label: allBranches ? 'Selisih aktual vs HPP teoretis' : 'Selisih aktual vs COGS ESB',
+      value: display(summary.varianceAmount),
+      tone: ready && summary.varianceAmount > 0 ? 'warning' : 'neutral',
+      detail: allBranches
+        ? ready && summary.theo == null ? 'Cakupan HPP teoretis belum tersedia untuk periode ini.' : undefined
+        : 'Pengeluaran aktual dikurangi COGS ESB',
+    },
   ];
 
   return <DashboardMetricStrip label="Ringkasan keuangan Owner" metrics={metrics} />;
 }
 
-function OwnerComparison({ summary }) {
-  const series = buildProfitComparisonSeries(summary);
+function OwnerComparison({ summary, allBranches }) {
+  const series = buildProfitComparisonSeries(summary, allBranches);
   const values = series.map((entry) => entry.nilai);
   const minimum = Math.min(0, ...values);
   const maximum = Math.max(0, ...values);
@@ -159,14 +172,15 @@ function OwnerDocumentStatus({ snapshot }) {
 export default function OwnerExecutiveDashboard({
   period, setPeriod, periodOptions = [], branches = [], activeBranch, branchScope, setBranchScope,
   canSwitchBranch, onSwitchBranch, revenueEsb = 0, actualExpense = 0, theoreticalCogs = 0,
-  wasteLoss = 0, loadingMetrics = false, onNavigate,
+  wasteLoss = 0, loadingMetrics = false, metricsUnavailable = false, onNavigate,
 }) {
   const [snapshot, setSnapshot] = useState(null);
   const targetBranchId = branchScope === 'ALL' ? null : (activeBranch?.id || null);
   const snapshotKey = `${period}:${targetBranchId || ''}`;
   const scopedSnapshot = snapshot?.key === snapshotKey ? snapshot : null;
   const summary = computeOwnerProfitSummary(revenueEsb, actualExpense + wasteLoss, theoreticalCogs);
-  const scopeLabel = branchScope === 'ALL' ? 'Semua Cabang' : activeBranch?.name;
+  const allBranches = branchScope === 'ALL';
+  const scopeLabel = allBranches ? 'Semua Cabang' : activeBranch?.name;
 
   useEffect(() => {
     let active = true;
@@ -196,15 +210,15 @@ export default function OwnerExecutiveDashboard({
       }
       actions={<DashboardAction onClick={() => onNavigate('/dashboard/kelola-akun')}>Kelola Akun</DashboardAction>}
     >
-      <OwnerKpiStrip summary={summary} loading={loadingMetrics} />
+      <OwnerKpiStrip summary={summary} loading={loadingMetrics} unavailable={metricsUnavailable} allBranches={allBranches} />
       <div className="dashboard-split dashboard-split--owner">
         <DashboardPanel
           title="Omzet, biaya, dan hasil"
           action={<DashboardAction onClick={() => onNavigate('/dashboard/cost-report')}>Buka Cost Control</DashboardAction>}
         >
-          {loadingMetrics
-            ? <DashboardMessage loading>Memuat ringkasan keuangan…</DashboardMessage>
-            : <OwnerComparison summary={summary} />}
+          {loadingMetrics && <DashboardMessage loading>Memuat ringkasan keuangan…</DashboardMessage>}
+          {metricsUnavailable && <DashboardMessage error>Ringkasan keuangan Semua Cabang gagal dimuat.</DashboardMessage>}
+          {!loadingMetrics && !metricsUnavailable && <OwnerComparison summary={summary} allBranches={allBranches} />}
         </DashboardPanel>
         <div className="dashboard-report-rail">
           <DashboardPanel title="Berita Acara Waste dan Breakage">

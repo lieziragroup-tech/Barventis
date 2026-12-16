@@ -5,7 +5,7 @@ import { getExpiryColor } from '../../utils/expiryColor';
 import { Calendar, FileText, PlusCircle, Save, Loader2, Lock, Unlock, Info, Package, Camera, HelpCircle, ChevronDown, X, AlertCircle, Search, ChevronLeft, ChevronRight, CheckCheck, Eye, AlertTriangle, Plus, Check, Clock, Trash2, ArrowLeftRight, FlaskConical } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useData } from '../../contexts/DataContext';
-import { api } from '../../services/api';
+import { api, createRequestKey } from '../../services/api';
 import { locationService } from '../../services/locationService';
 import ExportButton from '../../components/shared/ExportButton';
 import PrintButton from '../../components/shared/PrintButton';
@@ -318,6 +318,7 @@ export default function DailyInventory({ category: _category, initialTab, standa
   const isLockedRef = useRef(isLocked);
   const activeUserRef = useRef(activeUser);
   const performSaveRef = useRef(null);
+  const wasteSubmittingRef = useRef(false);
   // Quick Record Waste Modal State
   const [wasteModal, setWasteModal] = useState({
     isOpen: false,
@@ -1059,6 +1060,7 @@ export default function DailyInventory({ category: _category, initialTab, standa
       type: 'WASTE',
       reason: 'Tumpah / Salah Racik (Spoilage)',
       notes: '',
+      requestKey: createRequestKey(),
       submitting: false,
       error: ''
     });
@@ -1080,23 +1082,27 @@ export default function DailyInventory({ category: _category, initialTab, standa
 
   const handleSaveWasteFromModal = async (e) => {
     e?.preventDefault();
-    if (!wasteModal.item) return;
+    if (!wasteModal.item || wasteSubmittingRef.current) return;
     const qtyNum = parseFloat(wasteModal.qty);
     if (isNaN(qtyNum) || qtyNum <= 0) {
       setWasteModal(prev => ({ ...prev, error: 'Jumlah limbah/waste harus lebih dari 0.' }));
       return;
     }
+    wasteSubmittingRef.current = true;
     setWasteModal(prev => ({ ...prev, submitting: true, error: '' }));
     try {
-      await api.recordWaste({
+      const posted = await api.recordWaste({
         material_id: wasteModal.item.id,
         quantity: qtyNum,
         type: wasteModal.type,
         location,
         reason: wasteModal.reason || 'Limbah Harian Operasional',
         notes: wasteModal.notes || '',
+        request_key: wasteModal.requestKey,
+        branch_id: activeBranchId,
         date
       });
+      const postedQty = posted.quantity;
 
       // Update local row in inventory state so it reflects immediately
       const matId = wasteModal.item.id;
@@ -1107,16 +1113,18 @@ export default function DailyInventory({ category: _category, initialTab, standa
           ...prev,
           [matId]: {
             ...cur,
-            waste: Number((oldWaste + qtyNum).toFixed(4))
+            waste: Number((oldWaste + postedQty).toFixed(4))
           }
         };
       });
 
-      setSuccess(`Limbah untuk ${wasteModal.item.name} (${qtyNum} ${wasteModal.item.unit}) berhasil dicatat dan masuk ke Catatan Limbah!`);
+      setSuccess(`Limbah untuk ${wasteModal.item.name} (${postedQty} ${wasteModal.item.unit}) berhasil dicatat dan masuk ke Catatan Limbah!`);
       closeWasteModal();
       triggerAutoSaveDebounce();
     } catch (err) {
       setWasteModal(prev => ({ ...prev, submitting: false, error: err.message || 'Gagal mencatat limbah.' }));
+    } finally {
+      wasteSubmittingRef.current = false;
     }
   };
 

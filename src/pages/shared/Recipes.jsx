@@ -9,7 +9,7 @@ import Pagination from '../../components/shared/Pagination';
 import { useData } from '../../contexts/DataContext';
 import { api } from '../../services/api';
 import {
-  formatIDR, calculateIngredientCostResult, getRecipeCost, getPackUnitInfo, resolvePackInfo, formatCleanFullPackLabel
+  formatIDR, calculateIngredientCostResult, getRecipeCost, getPackUnitInfo, resolvePackInfo, formatCleanFullPackLabel, getMaterialPackPrice
 } from '../../services/costUtils';
 import ErrorBoundary from '../../components/ErrorBoundary';
 
@@ -148,7 +148,7 @@ function RecipesInner({ categoryFilter } = {}) {
       const packInfo = parseFullPack(item.full_pack, item.unit);
       const { packUnitLabel } = getPackUnitInfo(item.full_pack, item.unit);
       const usageUnits = [...new Set([packInfo.unit, packUnitLabel])];
-      const effectivePrice = Number(item.new_price) > 0 ? Number(item.new_price) : Number(item.price || 0);
+      const effectivePrice = getMaterialPackPrice(item);
 
       const entry = {
         ...item,
@@ -368,7 +368,7 @@ function RecipesInner({ categoryFilter } = {}) {
       ...updated[idx],
       unit: newUnit,
       // Update unit_price reference based on unit choice
-      unit_price: info ? (info.new_price || info.price) : updated[idx].unit_price
+      unit_price: info ? getMaterialPackPrice(info) : updated[idx].unit_price
     };
     setEditedIngredients(updated);
   };
@@ -390,7 +390,7 @@ function RecipesInner({ categoryFilter } = {}) {
       item_name: item.name,
       material_id: item.id,
       unit: defaultUnit,
-      unit_price: Number(item.new_price) > 0 ? Number(item.new_price) : Number(item.price || 0)
+      unit_price: getMaterialPackPrice(item)
     };
     setEditedIngredients(updated);
     setOpenDropdown(null);
@@ -967,7 +967,7 @@ function RecipesInner({ categoryFilter } = {}) {
                                     <span>•</span>
                                     <span>{item.full_pack}</span>
                                     <span>•</span>
-                                    <span style={{ color: 'var(--accent)' }}>{formatIDR(Number(item.new_price) > 0 ? item.new_price : item.price)}</span>
+                                    <span style={{ color: 'var(--accent)' }}>{formatIDR(getMaterialPackPrice(item))}</span>
                                   </div>
                                 </li>
                               ))}
@@ -1012,8 +1012,8 @@ function RecipesInner({ categoryFilter } = {}) {
                       </td>
 
                       {/* Price per pack */}
-                       <td style={{ textAlign: 'right', fontSize: '0.75rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={info ? formatIDR(Number(info.new_price) > 0 ? info.new_price : info.price) : formatIDR(ing.unit_price)}>
-                        {info ? formatIDR(Number(info.new_price) > 0 ? info.new_price : info.price) : formatIDR(ing.unit_price)}
+                       <td style={{ textAlign: 'right', fontSize: '0.75rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={formatIDR(info ? getMaterialPackPrice(info) : ing.unit_price)}>
+                        {formatIDR(info ? getMaterialPackPrice(info) : ing.unit_price)}
                       </td>
 
                       {/* Amount */}

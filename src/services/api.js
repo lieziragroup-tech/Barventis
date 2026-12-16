@@ -175,7 +175,7 @@ const getPackContentUnitFromMaterial = (material) => {
   return fullPack.match(/^([0-9]+(?:\.[0-9]+)?)\s*(.*?)\s*$/)?.[2]?.trim() || material?.unit || '';
 };
 
-const createRequestKey = () => {
+export const createRequestKey = () => {
   try {
     if (typeof globalThis !== 'undefined' && globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
   } catch { /* fallback below */ }
@@ -1541,7 +1541,8 @@ export const api = {
     let query = supabase
       .from('transactions')
       .select('*, materials(name)')
-      .eq('tenant_id', tenantId);
+      .eq('tenant_id', tenantId)
+      .or('is_reversed.is.null,is_reversed.eq.false');
     if (branchId) query = query.eq('branch_id', branchId);
 
     if (period) {
@@ -1581,7 +1582,8 @@ export const api = {
     let query = supabase
       .from('transactions')
       .select('*, materials(name)', { count: 'exact' })
-      .eq('tenant_id', tenantId);
+      .eq('tenant_id', tenantId)
+      .or('is_reversed.is.null,is_reversed.eq.false');
     if (branchId) query = query.eq('branch_id', branchId);
 
     if (materialId != null) {
@@ -2195,7 +2197,7 @@ export const api = {
       throw new Error('Bahan baku tidak ditemukan pada cabang aktif.');
     }
 
-    const { data: result, error } = await supabase.rpc('atomic_record_waste_v2', {
+    const { data: result, error } = await supabase.rpc('atomic_record_waste_v19', {
       p_tenant_id: tenantId,
       p_material_id: Number(material_id),
       p_qty: qty,
@@ -2209,11 +2211,11 @@ export const api = {
     if (error) throw new Error('Gagal mencatat waste secara atomik: ' + error.message);
 
     const costLoss = Number(result?.cost_loss) || 0;
-    await logAudit('RECORD_WASTE', `${result?.duplicate ? 'Retry duplikat diabaikan. ' : ''}Mencatat waste ${qty} ${mat?.unit || ''} "${mat?.name || 'Item'}" (${safeTxType}) di ${locKey}. Kerugian: Rp ${costLoss.toLocaleString('id-ID')}.`);
-    return { success: true, duplicate: Boolean(result?.duplicate), material: mat || null, costLoss, transaction_id: result?.transaction_id };
+    return { success: true, duplicate: Boolean(result?.duplicate), material: mat || null, costLoss,
+      quantity: Number(result?.quantity ?? qty), transaction_id: result?.transaction_id };
   },
 
-  getWasteLogs: async ({ period = null, type = null, branchId: branchIdArg = null } = {}) => {
+  getWasteLogs: async ({ period = null, type = null, branchId: branchIdArg = null, includeReversed = false } = {}) => {
     const tenantId = await getActiveTenantId();
     if (!tenantId) return [];
     const branchId = await requireBranchId(branchIdArg);
@@ -2225,6 +2227,7 @@ export const api = {
       .select('*, materials(id, name, sku, unit, price, category, full_pack, qty_resto, qty_central)')
       .eq('tenant_id', tenantId)
       .in('type', validWasteTypes);
+    if (!includeReversed) query = query.or('is_reversed.is.null,is_reversed.eq.false');
     if (branchId) query = query.eq('branch_id', branchId);
     query = query.order('date', { ascending: false }).order('id', { ascending: false });
 
@@ -2245,7 +2248,10 @@ export const api = {
       const mat = tx.materials;
       const unitPrice = parseFloat(mat?.price || 0);
       const absQty = Math.abs(parseFloat(tx.qty));
-      const amount = parseFloat(tx.amount) || (absQty * unitPrice);
+      const linkedWaste = tx.source_module === 'waste' && tx.source_record_id != null;
+      const storedAmount = tx.amount == null ? null : Number(tx.amount);
+      const storedCost = tx.unit_cost_snapshot == null ? null : Number(tx.unit_cost_snapshot);
+      const amount = linkedWaste ? storedAmount ?? absQty * unitPrice : storedAmount || absQty * unitPrice;
 
       return {
         id: 'WST-' + tx.id,
@@ -2260,9 +2266,13 @@ export const api = {
         unit: mat?.unit || '',
         price: unitPrice,
         type: tx.type,
+        is_reversed: tx.is_reversed === true,
+        can_cancel: !tx.is_reversed && tx.source_module === 'waste' && tx.material_id != null && Number(tx.qty) < 0,
         location: tx.location || 'RESTO',
         quantity: absQty,
         cost_loss: amount,
+        unit_price_snapshot: linkedWaste || storedCost > 0 ? storedCost : null,
+        total_price_snapshot: linkedWaste || storedAmount > 0 ? storedAmount : null,
         notes: tx.notes || '-',
         reason: tx.notes || '-'
       };
@@ -5224,7 +5234,8 @@ export const api = {
       scopeB(supabase.from('stock_opnames').select('*, stock_opname_items(*, materials(*))').eq('tenant_id', tenantId).eq('period_month', month).eq('period_year', year).eq('location', 'RESTO')).maybeSingle(),
       scopeB(supabase.from('stock_opnames').select('*, stock_opname_items(*, materials(*))').eq('tenant_id', tenantId).eq('period_month', month).eq('period_year', year).eq('location', 'CENTRAL')).maybeSingle(),
       scopeB(supabase.from('daily_inventories').select('*, daily_inventory_items(*)').eq('tenant_id', tenantId).gte('date', startDate).lte('date', endDate)).order('date'),
-      scopeB(supabase.from('transactions').select('*, materials(name, category)').eq('tenant_id', tenantId).gte('date', startDate).lte('date', endDate)).order('date'),
+      scopeB(supabase.from('transactions').select('*, materials(name, category)').eq('tenant_id', tenantId)
+        .or('is_reversed.is.null,is_reversed.eq.false').gte('date', startDate).lte('date', endDate)).order('date'),
       scopeB(supabase.from('unit_conversions').select('*').eq('tenant_id', tenantId))
     ]);
 
@@ -5487,7 +5498,7 @@ export const api = {
     const tenantId = await requireTenantId();
     const branchId = await requireBranchId(branchIdArg);
 
-    const rawId = String(txId).replace(/^tx-/, '');
+    const rawId = String(txId).replace(/^(?:tx|WST)-/i, '');
 
     let fetchTxQ = supabase
       .from('transactions')
@@ -5502,29 +5513,22 @@ export const api = {
 
     const resolvedBranchId = branchId || tx.branch_id || null;
 
+    if (['WASTE', 'BREAKAGE', 'EXPIRED', 'COMP'].includes(tx.type)) {
+      const { error } = await supabase.rpc('atomic_cancel_waste_v19', {
+        p_tenant_id: tenantId,
+        p_branch_id: resolvedBranchId,
+        p_transaction_id: rawId,
+      });
+      if (error) throw new Error(error.message || 'Gagal membatalkan waste.');
+      return true;
+    }
+
     if (tx.material_id) {
       const { error: rpcErr } = await supabase.rpc('deduct_stock_atomic', {
         p_material_id: tx.material_id,
         p_deduct_qty: parseFloat(tx.qty)
       });
       if (rpcErr) throw new Error('Gagal membalikkan stok: ' + rpcErr.message);
-
-      const isWasteType = ['WASTE', 'BREAKAGE', 'EXPIRED', 'COMP'].includes(tx.type);
-      if (isWasteType) {
-        const isCentral = tx.location === 'CENTRAL';
-        let curMatQ = supabase.from('materials').select('qty_resto, qty_central').eq('id', tx.material_id).eq('tenant_id', tenantId);
-        if (resolvedBranchId) curMatQ = curMatQ.eq('branch_id', resolvedBranchId);
-        const { data: curMat } = await curMatQ.maybeSingle();
-        if (curMat) {
-          const restoreQty = Math.abs(parseFloat(tx.qty));
-          const updFields = isCentral
-            ? { qty_central: parseFloat(curMat.qty_central || 0) + restoreQty, updated_at: new Date().toISOString() }
-            : { qty_resto: parseFloat(curMat.qty_resto || 0) + restoreQty, updated_at: new Date().toISOString() };
-          let matUpdQ = supabase.from('materials').update(updFields).eq('id', tx.material_id).eq('tenant_id', tenantId);
-          if (resolvedBranchId) matUpdQ = matUpdQ.eq('branch_id', resolvedBranchId);
-          await matUpdQ;
-        }
-      }
     }
 
     if (tx.type === 'PURCHASE_IN') {
@@ -6676,6 +6680,35 @@ export const api = {
     return { success: true, synced_count: syncedCount };
   },
 
+  recordPrepBatch: async ({ location = 'RESTO', branchId: requestedBranch, requestKey, payload }) => {
+    const tenantId = await requireTenantId();
+    const branchId = await requireBranchId(requestedBranch, { requiredForAdmin: true });
+    const { data, error } = await supabase.rpc('record_olah_bahan_atomic_v18', {
+      p_tenant_id: tenantId, p_branch_id: branchId, p_location: location,
+      p_request_key: requestKey, p_payload: payload,
+    });
+    if (error?.code === 'PGRST202') throw new Error('Migrasi Olah Bahan belum terpasang. Data belum tersimpan.');
+    if (error) throw error;
+    if (!data?.success || !data?.batch_id || !Array.isArray(data?.outputs)) {
+      throw new Error('Hasil penyimpanan belum dapat dikonfirmasi. Coba simpan ulang tanpa mengubah isian.');
+    }
+    return data;
+  },
+
+  getPrepSplitHistory: async (branchIdArg = null) => {
+    const tenantId = await requireTenantId();
+    const branchId = await requireBranchId(branchIdArg, { requiredForAdmin: true });
+    const { data, error } = await supabase.from('production_trimming_batches')
+      .select('id, batch_number, material_id, created_at, prep_data')
+      .eq('tenant_id', tenantId)
+      .eq('branch_id', branchId)
+      .eq('prep_data->>kind', 'SPLIT')
+      .order('created_at', { ascending: false })
+      .limit(30);
+    if (error) throw error;
+    return data || [];
+  },
+
   getOlahBahanHistory: async (branchIdArg = null) => {
     const tenantId = await getActiveTenantId();
     if (!tenantId) return [];
@@ -6689,14 +6722,11 @@ export const api = {
       const { data, error } = await q
         .order('created_at', { ascending: false })
         .limit(30);
-      if (error) {
-        console.warn("Error fetching olah bahan history:", error);
-        return [];
-      }
+      if (error) throw error;
       let localMeta = {};
       if (typeof window !== 'undefined') {
         try {
-          localMeta = JSON.parse(localStorage.getItem(`barventis_prep_batch_meta_v54_${((() => { try { return localStorage.getItem('bv_active_branch_id') || 'default'; } catch { return 'default'; } })())}`) || '{}');
+          localMeta = JSON.parse(localStorage.getItem(`barventis_prep_batch_meta_v54_${branchId || 'default'}`) || '{}');
         } catch (_) {
           /* ignore malformed prep batch metadata */
         }
@@ -6720,9 +6750,7 @@ export const api = {
         };
       });
     } catch (err) {
-      if (String(err?.message || '').includes('branch_id')) throw err;
-      console.warn("Error fetching olah bahan history:", err);
-      return [];
+      throw new Error(err?.message || 'Riwayat olah bahan gagal dimuat.', { cause: err });
     }
   },
 
@@ -7099,6 +7127,16 @@ export const api = {
     const { data, error } = await supabase.storage.from('branch-receipts').createSignedUrl(path, 60);
     if (error) throw new Error('Gagal memuat bukti penerimaan: ' + error.message);
     return data.signedUrl;
+  },
+
+  getOwnerDashboardFinance: async (period) => {
+    const [year, month] = period.split('-');
+    const { data, error } = await supabase.rpc('get_owner_dashboard_finance_v19', {
+      p_start_date: `${period}-01`,
+      p_end_date: getMonthEndYmd(year, month),
+    }).single();
+    if (error) throw error;
+    return data;
   },
 
   getMultiBranchSummary: async (period) => {

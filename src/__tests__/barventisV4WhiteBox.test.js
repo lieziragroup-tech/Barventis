@@ -18,11 +18,20 @@ describe('Barventis v4.0 White-Box Hardening Verification (DEF-01 .. DEF-10)', (
     expect(sql).toContain('SET unit_price=v_price');
   });
 
-  it('DEF-02 & DEF-04: BeritaAcara, CostControlDual, ZeroWasteSplit, & PettyCash terhubung ke stakeholderV4Service', () => {
+  it('DEF-02 & DEF-04: dokumen tersimpan melalui servicenya dan posting prep memakai satu RPC', () => {
     expect(readSrc('src/pages/shared/BeritaAcaraMonthly.jsx')).toContain('beritaAcaraService.saveDocument');
     expect(readSrc('src/components/shared/CostControlDualComparison.jsx')).toContain('costControlAdjustmentService');
-    expect(readSrc('src/components/shared/ZeroWasteSplitAndBarcode.jsx')).toContain('zeroWasteSplitService.executeAtomicSplit');
     expect(readSrc('src/components/shared/PurchasingMatrixAndPettyCash.jsx')).toContain('pettyCashService');
+    const split = readSrc('src/components/shared/ZeroWasteSplitAndBarcode.jsx');
+    const prep = readSrc('src/pages/shared/SimplePrep.jsx');
+    const api = readSrc('src/services/api.js');
+    const posting = api.slice(api.indexOf('  recordPrepBatch:'), api.indexOf('  getPrepSplitHistory:'));
+    expect(split).toContain('api.recordPrepBatch');
+    expect(split).not.toMatch(/executeAtomicSplit|api\.(?:updateMaterial|createMaterial)/);
+    expect(prep).toContain('api.recordPrepBatch');
+    expect(prep).not.toContain('api.recordOlahBahan');
+    expect(posting).toContain("supabase.rpc('record_olah_bahan_atomic_v18'");
+    expect(posting).not.toMatch(/\.from\(|updateMaterial|createMaterial/);
   });
 
   it('DEF-06: api.js revalidateProfile memuat kolom sub_role dan nip', () => {

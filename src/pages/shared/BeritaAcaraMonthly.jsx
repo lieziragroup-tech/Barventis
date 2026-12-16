@@ -11,7 +11,7 @@ import { api } from '../../services/api';
 import { supabase } from '../../lib/supabase';
 import { formatIDR } from '../../services/costUtils';
 import { beritaAcaraService } from '../../services/modules/stakeholderV4Service';
-import { mergeWasteRowsById } from '../../services/modules/beritaAcaraWasteRows';
+import { mergeBreakageRowsById, mergeWasteRowsById, productionResidueRows, wasteLogDayKey } from '../../services/modules/beritaAcaraWasteRows';
 import { resolveDashboardRole, isOwnerReadOnlyMode } from '../../services/modules/roleBoundaryUtils';
 import OwnerBeritaAcaraView from '../../components/shared/OwnerBeritaAcaraView';
 import PdfBrandingSettingsCard from '../../components/shared/PdfBrandingSettingsCard';
@@ -73,7 +73,9 @@ export default function BeritaAcaraMonthly() {
   const fetchLiveDatabaseRecap = useCallback(async (targetPeriod) => {
     const syncedWaste = [];
     const syncedBreakage = [];
-    const wasteLogMaterialIds = new Set();
+    const canceledIds = new Set();
+    const wasteLogDays = new Set();
+    let residueUnavailable = false;
     const [yStr, mStr] = String(targetPeriod || '').split('-');
     const yearNum = Number(yStr) || new Date().getFullYear();
     const monthNum = Number(mStr) || (new Date().getMonth() + 1);
@@ -81,9 +83,9 @@ export default function BeritaAcaraMonthly() {
     const startDate = `${targetPeriod}-01`;
     const endDate = `${targetPeriod}-${String(lastDay).padStart(2, '0')}`;
 
-    // 1. Sumber: waste_logs (catatan limbah & gelas pecah harian)
+    // 1. Catatan limbah historis, termasuk pembatalan yang sudah dikonfirmasi.
     try {
-      const allLogs = await api.getWasteLogs({ period: targetPeriod, branchId: activeBranchId });
+      const allLogs = await api.getWasteLogs({ period: targetPeriod, branchId: activeBranchId, includeReversed: true });
       const monthLogs = (allLogs || []).filter((l) => {
         const d = String(l.date || l.created_at || '').slice(0, 10);
         return d.startsWith(targetPeriod);
@@ -91,10 +93,19 @@ export default function BeritaAcaraMonthly() {
 
       monthLogs.forEach((log, idx) => {
         const materialId = log.material_id ?? log.item_id;
+        const logDate = String(log.date || log.created_at || startDate).slice(0, 10);
+        if (materialId != null) wasteLogDays.add(wasteLogDayKey(materialId, logDate, log.location));
+        if (log.is_reversed) {
+          if (log.id) {
+            canceledIds.add(`wl-w-${log.id}`);
+            canceledIds.add(`wl-b-${log.id}`);
+          }
+          return;
+        }
         const mat = (stock || []).find((s) => Number(s.id) === Number(materialId));
-        const unitPrice = Number(log.unit_price_snapshot) || Number(mat?.new_price) || Number(mat?.price) || 0;
+        const unitPrice = Number(log.unit_price_snapshot ?? (Number(mat?.new_price) || Number(mat?.price) || 0));
         const qtyNum = Number(log.quantity) || 1;
-        const totalHarga = Number(log.total_price_snapshot) || Math.round(qtyNum * unitPrice);
+        const totalHarga = Number(log.total_price_snapshot ?? Math.round(qtyNum * unitPrice));
         const typeUpper = String(log.ba_category || log.type || log.source_type || 'WASTE').toUpperCase();
         const isBreakage = typeUpper === 'BREAKAGE' || String(log.reason || '').toLowerCase().includes('pecah');
 
@@ -103,13 +114,12 @@ export default function BeritaAcaraMonthly() {
             id: `wl-b-${log.id || idx}`,
             nama_karyawan: log.staff_responsible_name || log.recorded_by_name || 'Staf Bar',
             nama_barang: log.material_name || mat?.name || 'Gelas / Alat Bar',
-            tanggal: String(log.date || log.created_at || startDate).slice(0, 10),
+            tanggal: logDate,
             jumlah: qtyNum,
             harga: unitPrice,
             total_harga: totalHarga
           });
         } else if (log.id) {
-          if (materialId != null) wasteLogMaterialIds.add(String(materialId));
           syncedWaste.push({
             id: `wl-w-${log.id}`,
             nama_barang: log.material_name || mat?.name || log.item_name || 'Bahan Waste',
@@ -131,7 +141,7 @@ export default function BeritaAcaraMonthly() {
       if (activeTenantId) {
         let diQ = supabase
           .from('daily_inventory_items')
-          .select('id, material_id, waste_qty, unit_cost_snapshot, notes, daily_inventories!inner(date, branch_id), materials(name, unit, full_pack, price, new_price)')
+          .select('id, material_id, waste_qty, unit_cost_snapshot, notes, daily_inventories!inner(date, branch_id, location), materials(name, unit, full_pack, price, new_price)')
           .eq('tenant_id', activeTenantId)
           .gt('waste_qty', 0)
           .gte('daily_inventories.date', startDate)
@@ -142,7 +152,9 @@ export default function BeritaAcaraMonthly() {
         const groupedWaste = new Map();
         (diRows || []).forEach((r) => {
           const key = String(r.material_id);
-          if (r.material_id == null || wasteLogMaterialIds.has(key)) return;
+          if (r.material_id == null || wasteLogDays.has(wasteLogDayKey(
+            r.material_id, r.daily_inventories?.date, r.daily_inventories?.location,
+          ))) return;
           const name = r.materials?.name || 'Bahan Bar';
           const qty = Number(r.waste_qty) || 0;
           const price = Number(r.unit_cost_snapshot || r.materials?.new_price || r.materials?.price || 0);
@@ -213,7 +225,18 @@ export default function BeritaAcaraMonthly() {
       // ignore asset_opname_items error
     }
 
-    return { syncedWaste, syncedBreakage };
+    if (activeTenantId) {
+      const { data, error } = await supabase.rpc('get_production_residues_v18', {
+        p_tenant_id: activeTenantId,
+        p_branch_id: activeBranchId || null,
+        p_start_date: startDate,
+        p_end_date: endDate,
+      });
+      residueUnavailable = Boolean(error);
+      syncedWaste.push(...productionResidueRows(data || []));
+    }
+
+    return { syncedWaste, syncedBreakage, canceledIds, residueUnavailable };
   }, [activeBranchId, activeTenantId, activeUserName, stock]);
 
   // Auto-load BA tersimpan + otomatis isi rekap dari database jika belum disimpan / masih kosong
@@ -248,14 +271,20 @@ export default function BeritaAcaraMonthly() {
         setStatus('DRAFT');
       }
 
-      // Gunakan data tersimpan jika sudah ada; jika kosong, otomatis isi langsung dari rekap database bulan ini
-      const finalWaste = savedWaste.length > 0 ? savedWaste : mergeWasteRowsById([], liveRecap.syncedWaste);
-      const finalBreakage = savedBreakage.length > 0 ? savedBreakage : liveRecap.syncedBreakage;
+      const canceledIds = doc?.status === 'APPROVED' ? new Set() : liveRecap.canceledIds;
+      const finalWaste = savedWaste.length > 0
+        ? mergeWasteRowsById(savedWaste, [], canceledIds)
+        : mergeWasteRowsById([], liveRecap.syncedWaste);
+      const finalBreakage = savedBreakage.length > 0
+        ? mergeWasteRowsById(savedBreakage, [], canceledIds)
+        : liveRecap.syncedBreakage;
 
       setWasteItems(finalWaste);
       setBreakageItems(finalBreakage);
 
-      if (savedWaste.length === 0 && savedBreakage.length === 0 && (finalWaste.length > 0 || finalBreakage.length > 0)) {
+      if (liveRecap.residueUnavailable) {
+        setRecapSourceNote('Ampas produksi belum dapat dimuat. Tarik ulang untuk melengkapi rekap.');
+      } else if (savedWaste.length === 0 && savedBreakage.length === 0 && (finalWaste.length > 0 || finalBreakage.length > 0)) {
         setRecapSourceNote(`Rekap otomatis ditarik dari data bulan ${targetPeriod} (${finalWaste.length} waste, ${finalBreakage.length} gelas pecah). Tinggal cek/edit jika ada yang perlu disesuaikan lalu klik Simpan.`);
       } else if (doc) {
         setRecapSourceNote(`Memuat dokumen tersimpan bulan ${targetPeriod}. Kamu tetap bisa edit langsung atau klik Tarik Ulang Data.`);
@@ -275,23 +304,24 @@ export default function BeritaAcaraMonthly() {
   const handleSyncFromDailyWasteLogs = async () => {
     setLoadingSync(true);
     try {
-      const { syncedWaste, syncedBreakage } = await fetchLiveDatabaseRecap(periodMonth);
-      if (syncedWaste.length === 0 && syncedBreakage.length === 0) {
-        if (toast?.showInfo) {
+      const { syncedWaste, syncedBreakage, canceledIds, residueUnavailable } = await fetchLiveDatabaseRecap(periodMonth);
+      const removed = status === 'APPROVED' ? new Set() : canceledIds;
+      if (syncedWaste.length === 0 && syncedBreakage.length === 0 && removed.size === 0) {
+        if (!residueUnavailable && toast?.showInfo) {
           toast.showInfo(`Belum ada catatan Waste atau Gelas Pecah di database untuk periode ${periodMonth}.`);
         }
       } else {
         // Gabungkan item baru yang belum ada di daftar tanpa menghapus edit manual Head Bar
-        setWasteItems((prev) => mergeWasteRowsById(prev, syncedWaste));
-        setBreakageItems((prev) => {
-          const existingKeys = new Set(prev.map((b) => `${String(b.nama_barang || '').toLowerCase()}|${b.tanggal}|${String(b.nama_karyawan || '').toLowerCase()}`));
-          const additions = syncedBreakage.filter((b) => !existingKeys.has(`${String(b.nama_barang || '').toLowerCase()}|${b.tanggal}|${String(b.nama_karyawan || '').toLowerCase()}`));
-          return prev.length === 0 ? syncedBreakage : [...prev, ...additions];
-        });
+        setWasteItems((prev) => mergeWasteRowsById(prev, syncedWaste, removed));
+        setBreakageItems((prev) => mergeBreakageRowsById(prev, syncedBreakage, removed));
         setRecapSourceNote(`Data terbaru dari database bulan ${periodMonth} sudah digabungkan. Silakan cek/edit lalu klik Simpan.`);
-        if (toast?.showSuccess) {
+        if (!residueUnavailable && toast?.showSuccess) {
           toast.showSuccess(`Rekap diperbarui: ${syncedWaste.length} item Waste & ${syncedBreakage.length} item Gelas Pecah.`);
         }
+      }
+      if (residueUnavailable) {
+        setRecapSourceNote('Ampas produksi belum dapat dimuat. Tarik ulang untuk melengkapi rekap.');
+        toast?.showError?.('Ampas produksi belum dapat dimuat.');
       }
     } catch (err) {
       if (toast?.showError) toast.showError(err.message || 'Gagal menarik data rekap dari database.');
@@ -796,7 +826,6 @@ export default function BeritaAcaraMonthly() {
             />
           </div>
 
-          {/* 7-Column Table: NO | NAMA BARANG | KEMASAN | JUMLAH | MASA EXPIRED | HARGA | TOTAL HARGA */}
           <div className="table-container" style={{ marginBottom: '12px' }}>
             <table className="custom-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.84rem' }}>
               <thead>
@@ -805,7 +834,7 @@ export default function BeritaAcaraMonthly() {
                   <th>NAMA BARANG</th>
                   <th>KEMASAN</th>
                   <th>JUMLAH</th>
-                  <th>MASA EXPIRED</th>
+                  <th>MASA EXPIRED / REFERENSI</th>
                   <th style={{ textAlign: 'right' }}>HARGA</th>
                   <th style={{ textAlign: 'right' }}>TOTAL HARGA</th>
                   <th className="no-print" style={{ width: '50px', textAlign: 'center' }}>Aksi</th>

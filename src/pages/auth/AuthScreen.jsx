@@ -168,17 +168,18 @@ export default function AuthScreen() {
           <>
             <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
               <div>
-                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                <label htmlFor="login-email" style={{ display: 'block', fontSize: '0.78rem', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '6px' }}>
                   ALAMAT EMAIL
                 </label>
                 <div style={{ position: 'relative' }}>
                   <Mail size={18} style={{ position: 'absolute', left: '14px', top: '12px', color: 'var(--text-muted)' }} />
                   <input
+                    id="login-email"
                     type="email"
-                  autoComplete="email"
-                  spellCheck={false}
-                  autoCapitalize="none"
-                  autoCorrect="off"
+                    autoComplete="email"
+                    spellCheck={false}
+                    autoCapitalize="none"
+                    autoCorrect="off"
                     required
                     placeholder="nama@perusahaan.com"
                     value={loginData.email}
@@ -194,12 +195,13 @@ export default function AuthScreen() {
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                <label htmlFor="login-password" style={{ display: 'block', fontSize: '0.78rem', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '6px' }}>
                   KATA SANDI
                 </label>
                 <div style={{ position: 'relative' }}>
                   <Lock size={18} style={{ position: 'absolute', left: '14px', top: '12px', color: 'var(--text-muted)' }} />
                   <input
+                    id="login-password"
                     type={showLoginPassword ? 'text' : 'password'}
                     required
                     placeholder="••••••••"
@@ -267,7 +269,7 @@ export default function AuthScreen() {
             </div>
             <button
               type="button"
-              onClick={() => { setMode('login'); setError(''); }}
+              onClick={() => { setError(''); navigate('/login', { replace: true }); }}
               style={{
                 width: '100%', padding: '12px',
                 background: 'var(--accent)', color: 'var(--text-inverse)',
@@ -288,12 +290,13 @@ export default function AuthScreen() {
             </div>
 
             <div>
-              <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '6px' }}>
+              <label htmlFor="invite-name" style={{ display: 'block', fontSize: '0.8rem', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '6px' }}>
                 NAMA LENGKAP STAF
               </label>
               <div style={{ position: 'relative' }}>
                 <User size={18} style={{ position: 'absolute', left: '14px', top: '12px', color: 'var(--text-muted)' }} />
                 <input
+                  id="invite-name"
                   type="text"
                   required
                   placeholder="Andi Barista"
@@ -309,12 +312,13 @@ export default function AuthScreen() {
             </div>
 
             <div>
-              <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '6px' }}>
+              <label htmlFor="invite-email" style={{ display: 'block', fontSize: '0.8rem', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '6px' }}>
                 EMAIL STAF
               </label>
               <div style={{ position: 'relative' }}>
                 <Mail size={18} style={{ position: 'absolute', left: '14px', top: '12px', color: 'var(--text-muted)' }} />
                 <input
+                  id="invite-email"
                   type="email"
                   required
                   placeholder="staf@restoran.com"
@@ -331,12 +335,13 @@ export default function AuthScreen() {
             </div>
 
             <div>
-              <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '6px' }}>
+              <label htmlFor="invite-password" style={{ display: 'block', fontSize: '0.8rem', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '6px' }}>
                 BUAT KATA SANDI
               </label>
               <div style={{ position: 'relative' }}>
                 <Lock size={18} style={{ position: 'absolute', left: '14px', top: '12px', color: 'var(--text-muted)' }} />
                 <input
+                  id="invite-password"
                   type={showInvitePassword ? 'text' : 'password'}
                   required
                   placeholder="Minimal 6 karakter"

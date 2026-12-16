@@ -81,6 +81,29 @@ test('Berita Acara menampilkan bagian waste, gelas pecah, dan mode cetak', async
   await expect(page.getByRole('button', { name: /Mode PDF Lengkap/i })).toBeVisible();
 });
 
+test('Berita Acara memuat dua ampas satu bahan berdasarkan batch dan bisa ditarik ulang', async ({ page, context }) => {
+  await context.route('**/rpc/get_production_residues_v18', async route => {
+    const request = route.request().postDataJSON();
+    expect(request).toMatchObject({ p_tenant_id: tenantId, p_branch_id: branchId });
+    const row = { material_name: 'Jeruk QA', residue_qty: 120, residue_unit: 'gr', production_date: request.p_start_date, location: 'RESTO' };
+    await route.fulfill({ json: [
+      { ...row, batch_id: 'prep-qa-a', batch_number: 'QA-PREP-A' },
+      { ...row, batch_id: 'prep-qa-b', batch_number: 'QA-PREP-B' },
+    ] });
+  });
+  await page.goto('/dashboard/excel-berita-acara');
+  const pull = page.getByRole('button', { name: 'Tarik dari Log Harian' });
+  const rows = page.locator('tr').filter({ has: page.locator('input[value="Jeruk QA"]') });
+  await expect(rows).toHaveCount(2);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await pull.click();
+    await expect(pull).toBeEnabled();
+    await expect(rows).toHaveCount(2);
+  }
+  await expect(rows.locator('input[value*="QA-PREP-A"]')).toHaveCount(1);
+  await expect(rows.locator('input[value*="QA-PREP-B"]')).toHaveCount(1);
+});
+
 test('Preset olah bahan dan perbandingan Cost Control bekerja tanpa dialog native', async ({ page }) => {
   const dialogs: string[] = [];
   page.on('dialog', async (dialog) => {

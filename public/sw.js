@@ -3,7 +3,7 @@
 
 const CACHE_NAME = 'barventis-app-shell-v2';
 const PRECACHE_ASSETS = [
-  '/src/barventis-icon-favicon.png'
+  '/barventis-icon-favicon.png'
 ];
 
 // Install: precache essential non-HTML shell assets and activate immediately

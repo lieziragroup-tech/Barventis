@@ -1,60 +1,61 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { zeroWasteSplitService } from '../../services/modules/stakeholderV4Service';
-import { Layers, QrCode, Plus, Trash2, Printer, ArrowRightLeft, CheckCircle2, Search, Sparkles } from 'lucide-react';
+import { Layers, QrCode, Plus, Trash2, Printer, ArrowRightLeft, Search } from 'lucide-react';
 import { useData } from '../../contexts/DataContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
-import { api } from '../../services/api';
-import { formatIDR } from '../../services/costUtils';
+import { api, todayWIB } from '../../services/api';
+import { buildPrepPayload, NEW_PREP_MATERIAL, prepBatchHistory, prepOutputMeasurement, unitsForPrep } from '../../services/modules/prepOperations';
+import { canViewFinancialMetrics, resolveDashboardRole } from '../../services/modules/roleBoundaryUtils';
+import SavedPrepResult from './SavedPrepResult';
+
+const emptyOutput = () => ({ key: globalThis.crypto.randomUUID(), materialId: '', name: '', qty: '', unit: '', expiryDate: '' });
+
+function localLegacySplits(branchId) {
+  try {
+    const rows = JSON.parse(localStorage.getItem(`bv_zero_waste_splits_v54_${branchId}`) || '[]');
+    return Array.isArray(rows) ? rows.filter(row => !String(row.id).startsWith('zw-seed')) : [];
+  } catch {
+    return [];
+  }
+}
 
 export default function ZeroWasteSplitAndBarcode({ mode = 'SPLIT' }) {
-  const { stock, refreshData, activeBranchId } = useData();
+  const { stock, refreshData, activeBranchId, unitConversionMap } = useData();
   const { activeUser } = useAuth();
   const toast = useToast();
   const materials = useMemo(() => stock || [], [stock]);
 
-  // --- STATE: ZERO-WASTE MATERIAL SPLIT (REQ-SH-03: Kasus Kelapa Urgent -> Air + Daging, Waste 0%) ---
-  const [parentSearch, setParentSearch] = useState('');
-  const [selectedParent, setSelectedParent] = useState(null);
-  const [parentQty, setParentQty] = useState('10');
-  const [childOutputs, setChildOutputs] = useState([
-    { id: 'out-1', material_id: null, name: 'Air Kelapa Murni (Hasil Split)', qty: '1', unit: 'L', cost_share_pct: 50 },
-    { id: 'out-2', material_id: null, name: 'Daging Kelapa Bersih (Hasil Split)', qty: '2.5', unit: 'kg', cost_share_pct: 50 }
-  ]);
-  const [splitNotes, setSplitNotes] = useState('Split Bahan Zero-Waste (Cutting Portion 0% - Tidak Masuk Berita Acara Waste)');
+  const branchMaterials = materials.filter(item => item.branch_id === activeBranchId && item.is_active !== false);
+  const [parentId, setParentId] = useState('');
+  const [parentUnit, setParentUnit] = useState('');
+  const [parentQty, setParentQty] = useState('');
+  const [childOutputs, setChildOutputs] = useState(() => [emptyOutput(), emptyOutput()]);
+  const [splitNotes, setSplitNotes] = useState('');
   const [savingSplit, setSavingSplit] = useState(false);
-  const [splitHistory, setSplitHistory] = useState(() => {
-    try {
-      const raw = localStorage.getItem(`bv_zero_waste_splits_v54_${((() => { try { return localStorage.getItem('bv_active_branch_id') || 'default'; } catch { return 'default'; } })())}`);
-      return raw ? JSON.parse(raw) : [
-        {
-          id: 'zw-seed-1',
-          date: '2026-10-20',
-          parent_name: 'Bahan Induk Utuh',
-          parent_qty: 10,
-          parent_unit: 'pck',
-          outputs: [
-            { name: 'Air Kelapa Murni', qty: 1, unit: 'L' },
-            { name: 'Daging Kelapa', qty: 2.5, unit: 'kg' }
-          ],
-          waste_qty: 0,
-          actor: 'Head Bar'
-        }
-      ];
-    } catch {
-      return [];
-    }
-  });
+  const [historyVersion, reloadHistory] = useState(0);
+  const [history, setHistory] = useState(null);
+  const [saved, setSaved] = useState(null);
+  const request = useRef({ key: null, date: null, busy: false });
+  const selectedParent = branchMaterials.find(item => String(item.id) === parentId);
+  const canSeePrices = canViewFinancialMetrics(resolveDashboardRole(activeUser));
+  const sourceForOutput = id => branchMaterials.find(item => String(item.id) === id);
 
   useEffect(() => {
+    if (!activeBranchId || mode !== 'SPLIT') return;
     let active = true;
-    zeroWasteSplitService.listRecent(activeBranchId)
-      .then((rows) => {
-        if (active && Array.isArray(rows) && rows.length > 0) setSplitHistory(rows);
-      })
-      .catch(() => {});
+    Promise.allSettled([
+      api.getPrepSplitHistory(activeBranchId), zeroWasteSplitService.listRecent(activeBranchId),
+    ]).then(([current, old]) => {
+      if (!active) return;
+      setHistory({
+        branch: activeBranchId, version: historyVersion, failed: current.status === 'rejected',
+        batches: current.status === 'fulfilled' ? current.value.map(prepBatchHistory).filter(Boolean) : [],
+        oldBatches: old.status === 'fulfilled' ? old.value || [] : [],
+      });
+    });
     return () => { active = false; };
-  }, [activeBranchId]);
+  }, [activeBranchId, mode, historyVersion]);
 
   // --- STATE: BARCODE LOT CENTRAL (REQ-SH-04: Cetak & Scan Barcode Gudang Central) ---
   const [barcodeSearch, setBarcodeSearch] = useState('');
@@ -94,176 +95,66 @@ export default function ZeroWasteSplitAndBarcode({ mode = 'SPLIT' }) {
     );
   }, [centralLots, barcodeSearch]);
 
-  const handleLoadKelapaPreset = () => {
-    const kelapaMat =
-      materials.find((m) => String(m.name || '').toLowerCase().includes('kelapa')) ||
-      materials[0] || { id: 9991, name: 'Bahan Induk Utuh', unit: 'pck', qty_resto: 15, price: 15000 };
-    const airMat = materials.find((m) => String(m.name || '').toLowerCase().includes('air kelapa'));
-    const dagingMat = materials.find((m) => String(m.name || '').toLowerCase().includes('daging kelapa'));
+  const updateOutput = (key, patch) => {
+    setChildOutputs(rows => rows.map(row => row.key === key ? { ...row, ...patch } : row));
+  };
 
-    setSelectedParent(kelapaMat);
-    setParentSearch(kelapaMat.name);
+  const loadCoconutPreset = () => {
+    const parent = branchMaterials.find(item => /kelapa (batok|urgent)/i.test(item.name));
+    const outputs = [
+      { name: 'Air Kelapa Murni', match: /air kelapa/i, qty: '1', unit: 'L' },
+      { name: 'Daging Kelapa', match: /daging kelapa/i, qty: '2.5', unit: 'kg' },
+    ];
+    setParentId(parent ? String(parent.id) : '');
+    setParentUnit(parent?.unit || 'pck');
     setParentQty('10');
-    setChildOutputs([
-      {
-        id: 'out-1',
-        material_id: airMat?.id || null,
-        name: airMat?.name || 'Air Kelapa Murni',
-        qty: '1',
-        unit: airMat?.unit || 'L',
-        cost_share_pct: 50
-      },
-      {
-        id: 'out-2',
-        material_id: dagingMat?.id || null,
-        name: dagingMat?.name || 'Daging Kelapa',
-        qty: '2.5',
-        unit: dagingMat?.unit || 'kg',
-        cost_share_pct: 50
-      }
-    ]);
-    if (toast?.showInfo) {
-      toast.showInfo('Contoh preset Urgent Cutting Portion dimuat.');
-    }
+    setChildOutputs(outputs.map(output => {
+      const material = branchMaterials.find(item => output.match.test(item.name));
+      return {
+        ...emptyOutput(),
+        materialId: material ? String(material.id) : NEW_PREP_MATERIAL,
+        name: output.name,
+        qty: output.qty,
+        unit: output.unit,
+      };
+    }));
+    toast?.showInfo?.('Contoh Kelapa Urgent dimuat. Setarakan satuan hasil sebelum membukukan stok.');
   };
 
-  const handleAddOutputRow = () => {
-    setChildOutputs((prev) => [
-      ...prev,
-      { id: `out-${Date.now()}`, material_id: null, name: '', qty: '1', unit: 'kg', cost_share_pct: 0 }
-    ]);
-  };
-
-  const handleUpdateOutputRow = (idx, field, value) => {
-    setChildOutputs((prev) =>
-      prev.map((row, i) => {
-        if (i !== idx) return row;
-        const next = { ...row, [field]: value };
-        if (field === 'name') {
-          const matched = materials.find((m) => String(m.name || '').toLowerCase().trim() === String(value || '').toLowerCase().trim());
-          if (matched) {
-            next.material_id = matched.id;
-            next.unit = matched.unit || next.unit;
-          }
-        }
-        return next;
-      })
-    );
-  };
-
-  const handleRemoveOutputRow = (idx) => {
-    if (childOutputs.length <= 2) return;
-    setChildOutputs((prev) => prev.filter((_, i) => i !== idx));
-  };
-
-  const handleSubmitZeroWasteSplit = async (e) => {
-    e.preventDefault();
-    const pQty = parseFloat(parentQty);
-    if (!selectedParent && !parentSearch.trim()) {
-      return toast?.showError?.('Pilih bahan induk terlebih dahulu.');
-    }
-    if (!Number.isFinite(pQty) || pQty <= 0) {
-      return toast?.showError?.('Kuantitas bahan induk harus lebih dari 0.');
-    }
-    const validOutputs = childOutputs.filter((o) => String(o.name || '').trim() && parseFloat(o.qty) > 0);
-    if (validOutputs.length < 2) {
-      return toast?.showError?.('Minimal harus ada 2 bahan turunan hasil split (mis. Air Kelapa & Daging Kelapa).');
-    }
-
+  const handleSubmitZeroWasteSplit = async (event) => {
+    event.preventDefault();
+    if (request.current.busy) return;
+    request.current.busy = true;
     setSavingSplit(true);
     try {
-      // DEF-04 FIX: Panggil RPC live atomic_split_material_zero_waste_v18 terlebih dahulu
-      let rpcHandled = false;
-      if (selectedParent?.id) {
-        try {
-          const rpcPayload = validOutputs.map((o) => ({
-            material_id: o.material_id || null,
-            name: o.name,
-            qty: parseFloat(o.qty) || 0,
-            unit: o.unit || 'kg'
-          }));
-          const rpcRes = await zeroWasteSplitService.executeAtomicSplit({
-            sourceMaterialId: selectedParent.id,
-            sourceQty: pQty,
-            outputs: rpcPayload,
-            notes: splitNotes,
-            actorName: activeUser?.name || 'Head Barista',
-            branchId: activeBranchId
-          });
-          if (rpcRes?.success) rpcHandled = true;
-        } catch {
-          rpcHandled = false;
-        }
-      }
-      if (!rpcHandled && selectedParent?.id) {
-        const nextParentResto = Math.max(0, Number(selectedParent.qty_resto || 0) - pQty);
-        try {
-          await api.updateMaterial(selectedParent.id, { qty_resto: nextParentResto }, activeUser?.id);
-        } catch {
-          // ignore if offline
-        }
-      }
+      const date = request.current.date || todayWIB();
+      const payload = buildPrepPayload({
+        kind: 'SPLIT', date, source: { material: selectedParent, qty: parentQty, unit: parentUnit },
+        outputs: childOutputs.map(row => prepOutputMeasurement(
+          sourceForOutput(row.materialId), row.qty, row.unit, row.expiryDate,
+          row.materialId === NEW_PREP_MATERIAL ? row.name : '',
+        )),
+        residueQty: 0, residueUnit: parentUnit, notes: splitNotes,
+      }, unitConversionMap);
+      request.current.date = date;
+      request.current.key ||= globalThis.crypto.randomUUID();
+      const result = await api.recordPrepBatch({
+        branchId: activeBranchId, requestKey: request.current.key, payload,
+      });
 
-      for (const out of validOutputs) {
-        const existingTarget =
-          materials.find((m) => Number(m.id) === Number(out.material_id)) ||
-          materials.find((m) => String(m.name || '').toLowerCase().trim() === String(out.name || '').toLowerCase().trim());
-        const addQty = parseFloat(out.qty) || 0;
-        if (existingTarget?.id) {
-          try {
-            await api.updateMaterial(
-              existingTarget.id,
-              { qty_resto: Number(existingTarget.qty_resto || 0) + addQty },
-              activeUser?.id
-            );
-          } catch {
-            // ignore
-          }
-        } else {
-          try {
-            await api.createMaterial({
-              name: out.name.trim(),
-              category: 'Prep / Bahan Olahan',
-              unit: out.unit || 'kg',
-              full_pack: `1 ${out.unit || 'kg'}`,
-              price: Math.round(((Number(selectedParent?.price) || 15000) * pQty) / validOutputs.length),
-              qty_resto: addQty,
-              qty_central: 0,
-              min_stock: 5,
-              supplier: selectedParent?.supplier || 'Internal Prep Bar'
-            });
-          } catch {
-            // ignore
-          }
-        }
-      }
-
-      const newRecord = {
-        id: `zw-${Date.now()}`,
-        date: new Date().toISOString().split('T')[0],
-        parent_name: selectedParent?.name || parentSearch.trim(),
-        parent_qty: pQty,
-        parent_unit: selectedParent?.unit || 'pck',
-        outputs: validOutputs.map((o) => ({ name: o.name, qty: parseFloat(o.qty), unit: o.unit })),
-        waste_qty: 0,
-        actor: activeUser?.name || 'Head Barista'
-      };
-
-      const updatedHistory = [newRecord, ...splitHistory];
-      setSplitHistory(updatedHistory);
-      try {
-        localStorage.setItem(`bv_zero_waste_splits_v54_${((() => { try { return localStorage.getItem('bv_active_branch_id') || 'default'; } catch { return 'default'; } })())}`, JSON.stringify(updatedHistory));
-      } catch {
-        // ignore
-      }
-
-      if (typeof refreshData === 'function') await refreshData();
-      toast?.showSuccess?.(
-        `Split Zero-Waste berhasil: ${pQty} ${newRecord.parent_unit} "${newRecord.parent_name}" dipecah menjadi ${validOutputs.map((o) => `${o.qty} ${o.unit} ${o.name}`).join(' & ')} (Waste = 0%).`
-      );
+      request.current = { key: null, date: null, busy: true };
+      setSaved({ result, payload, branch: activeBranchId });
+      setParentId('');
+      setParentQty('');
+      setChildOutputs([emptyOutput(), emptyOutput()]);
+      setSplitNotes('');
+      reloadHistory(version => version + 1);
+      toast.showSuccess(`Split bahan ${result.batch_number} tersimpan.`);
+      void refreshData?.();
     } catch (err) {
-      toast?.showError?.(err.message || 'Gagal memproses Split Bahan Zero-Waste.');
+      toast.showError(err.message || 'Gagal menyimpan Split Bahan.');
     } finally {
+      request.current.busy = false;
       setSavingSplit(false);
     }
   };
@@ -489,220 +380,162 @@ export default function ZeroWasteSplitAndBarcode({ mode = 'SPLIT' }) {
     );
   }
 
+  const currentHistory = history?.branch === activeBranchId && history?.version === historyVersion ? history : null;
+  const legacyOnDevice = activeBranchId ? localLegacySplits(activeBranchId) : [];
+
   return (
-    <div className="glass-card" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px' }}>
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-            <Layers size={20} style={{ color: 'var(--accent)' }} />
-            <h3 style={{ fontSize: '1.1rem', fontWeight: 800, margin: 0 }}>
-              Urgent Cutting Portion
-            </h3>
-          </div>
-          <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', margin: 0 }}>
-            Memecah 1 bahan induk (mis. <strong>Kelapa Batok / Kelapa Urgent 10 pack</strong>) menjadi 2 atau lebih stok bahan jadi di Bar/Resto (<strong>Air Kelapa</strong> &amp; <strong>Daging Kelapa</strong>) dengan <strong>Waste = 0% (Tidak Masuk Berita Acara Waste)</strong>.
-          </p>
-        </div>
-        <button
-          type="button"
-          className="btn btn-secondary"
-          style={{ fontSize: '0.8rem', fontWeight: 700, borderColor: 'var(--accent)', color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-          onClick={handleLoadKelapaPreset}
-        >
-          <Sparkles size={14} /> Muat Contoh Riil: Kelapa Urgent 10 Pack &rarr; Air + Daging (Waste 0%)
+    <section className="glass-card space-y-5 p-4 sm:p-6" aria-label="Split Bahan">
+      <header>
+        <h3 className="m-0 inline-flex items-center gap-2 text-lg font-bold">
+          <Layers size={20} aria-hidden="true" /> Urgent Cutting Portion
+        </h3>
+        <p className="mt-1 mb-0 text-sm text-[var(--text-secondary)]">
+          Pecah satu bahan asal menjadi minimal dua hasil, tanpa ampas. Biaya dibagi setelah satuan hasil disetarakan.
+        </p>
+        <button type="button" className="btn btn-secondary mt-2" disabled={savingSplit} onClick={loadCoconutPreset}>
+          Muat Contoh Riil: Kelapa Urgent
         </button>
-      </div>
+      </header>
 
-      <form onSubmit={handleSubmitZeroWasteSplit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px', padding: '16px', borderRadius: '12px', background: 'var(--bg-secondary)', border: '1px solid var(--border)' }}>
-          <div>
-            <label className="form-label" style={{ fontSize: '0.78rem', fontWeight: 700 }}>
-              1. Pilih Bahan Induk yang Dipecah (Stok Resto/Bar) *
-            </label>
-            <input
-              type="text"
-              list="zw-parent-materials"
-              className="form-control"
-              placeholder="Ketik mis. Kelapa Batok Segar / Kelapa Urgent..."
-              value={parentSearch}
-              onChange={(e) => {
-                const val = e.target.value;
-                setParentSearch(val);
-                const found = materials.find((m) => String(m.name || '').toLowerCase() === val.toLowerCase().trim());
-                if (found) setSelectedParent(found);
-              }}
-              required
-            />
-            <datalist id="zw-parent-materials">
-              {materials.map((m) => (
-                <option key={m.id} value={m.name}>
-                  Stok Resto: {m.qty_resto || 0} {m.unit}
-                </option>
-              ))}
-            </datalist>
-          </div>
-          <div>
-            <label className="form-label" style={{ fontSize: '0.78rem', fontWeight: 700 }}>
-              Jumlah Induk Dipakai *
-            </label>
-            <input
-              type="number"
-              step="any"
-              min="0.01"
-              className="form-control"
-              value={parentQty}
-              onChange={(e) => setParentQty(e.target.value)}
-              required
-            />
-          </div>
-          <div>
-            <label className="form-label" style={{ fontSize: '0.78rem', fontWeight: 700 }}>
-              Cutting Portion / Waste
-            </label>
-            <div style={{ padding: '9px 12px', borderRadius: '8px', background: 'rgba(16,185,129,0.12)', color: 'var(--success)', fontWeight: 800, fontSize: '0.84rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <CheckCircle2 size={15} /> 0% (Zero-Waste)
-            </div>
-          </div>
-        </div>
+      <form className="space-y-4" onSubmit={handleSubmitZeroWasteSplit}>
+        <fieldset disabled={savingSplit} className="grid gap-3 sm:grid-cols-3">
+          <legend className="mb-2 font-semibold">Stok yang keluar dari Resto</legend>
+          <label className="grid gap-1">
+            <span>Bahan asal</span>
+            <select className="form-control" value={parentId} required onChange={event => {
+              const id = event.target.value;
+              setParentId(id);
+              setParentUnit(sourceForOutput(id)?.unit || '');
+            }}>
+              <option value="">Pilih bahan asal</option>
+              {branchMaterials.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+            {selectedParent && <small>Stok Resto {selectedParent.qty_resto || 0} {selectedParent.unit}</small>}
+          </label>
+          <label className="grid content-start gap-1">
+            <span>Jumlah keluar</span>
+            <input type="number" min="0" step="any" inputMode="decimal" className="form-control" value={parentQty}
+              required onChange={event => setParentQty(event.target.value)} />
+          </label>
+          <label className="grid content-start gap-1">
+            <span>Satuan bahan asal</span>
+            <select className="form-control" value={parentUnit} required onChange={event => setParentUnit(event.target.value)}>
+              <option value="">Pilih satuan</option>
+              {unitsForPrep(selectedParent?.unit).map(unit => <option key={unit}>{unit}</option>)}
+            </select>
+          </label>
+        </fieldset>
 
-        {/* Target Outputs Table */}
-        <div style={{ padding: '16px', borderRadius: '12px', background: 'var(--bg-secondary)', border: '1px solid var(--border)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-            <span style={{ fontSize: '0.84rem', fontWeight: 800 }}>
-              2. Hasil Pecahan Stok Masuk ke Bar / Resto (Minimal 2 Item Turunan)
-            </span>
-            <button type="button" className="btn btn-secondary" style={{ fontSize: '0.76rem', padding: '4px 10px' }} onClick={handleAddOutputRow}>
-              <Plus size={13} style={{ marginRight: '4px' }} /> Tambah Item Turunan
-            </button>
-          </div>
-
-          <table className="custom-table" style={{ fontSize: '0.83rem' }}>
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>Nama Bahan Turunan (Otomatis Menambah Stok Resto)</th>
-                <th style={{ width: '130px' }}>Qty Hasil Masuk</th>
-                <th style={{ width: '110px' }}>Satuan</th>
-                <th style={{ width: '60px' }}></th>
-              </tr>
-            </thead>
-            <tbody>
-              {childOutputs.map((row, idx) => (
-                <tr key={row.id || idx}>
-                  <td style={{ fontWeight: 700 }}>{idx + 1}</td>
-                  <td>
-                    <input
-                      type="text"
-                      list="zw-parent-materials"
-                      className="form-control"
-                      value={row.name}
-                      placeholder="Contoh: Air Kelapa Murni / Daging Kelapa"
-                      onChange={(e) => handleUpdateOutputRow(idx, 'name', e.target.value)}
-                      required
-                    />
-                  </td>
-                  <td>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0.01"
-                      className="form-control"
-                      value={row.qty}
-                      onChange={(e) => handleUpdateOutputRow(idx, 'qty', e.target.value)}
-                      required
-                    />
-                  </td>
-                  <td>
-                    <input
-                      type="text"
-                      className="form-control"
-                      value={row.unit}
-                      onChange={(e) => handleUpdateOutputRow(idx, 'unit', e.target.value)}
-                      required
-                    />
-                  </td>
-                  <td style={{ textAlign: 'center' }}>
-                    {childOutputs.length > 2 && (
-                      <button
-                        type="button"
-                        className="btn"
-                        style={{ padding: '4px', color: 'var(--danger)', background: 'transparent' }}
-                        onClick={() => handleRemoveOutputRow(idx)}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-          <input
-            type="text"
-            className="form-control"
-            style={{ flex: 1, minWidth: '240px', fontSize: '0.83rem' }}
-            value={splitNotes}
-            onChange={(e) => setSplitNotes(e.target.value)}
-          />
-          <button type="submit" className="btn btn-primary" style={{ fontWeight: 700, padding: '10px 20px' }} disabled={savingSplit}>
-            {savingSplit ? 'Memproses Split...' : 'Simpan Split Bahan (Zero-Waste 0%)'}
+        <fieldset disabled={savingSplit} className="space-y-3">
+          <legend className="mb-2 font-semibold">Stok yang masuk ke Resto</legend>
+          {childOutputs.map((row, index) => {
+            const target = sourceForOutput(row.materialId);
+            const isNew = row.materialId === NEW_PREP_MATERIAL;
+            return (
+              <div key={row.key} className="grid grid-cols-2 gap-3 rounded-lg border border-[var(--border)] p-3 sm:grid-cols-4">
+                <label className="col-span-2 grid gap-1">
+                  <span>Bahan hasil {index + 1}</span>
+                  <select className="form-control" required value={row.materialId} onChange={event => {
+                    const materialId = event.target.value;
+                    updateOutput(row.key, { materialId, name: '', unit: sourceForOutput(materialId)?.unit || '', expiryDate: '' });
+                  }}>
+                    <option value="">Pilih bahan hasil</option>
+                    <option value={NEW_PREP_MATERIAL}>Daftarkan bahan baru</option>
+                    {branchMaterials.filter(item => String(item.id) !== parentId)
+                      .map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  </select>
+                </label>
+                <label className="grid gap-1">
+                  <span>Jumlah hasil {index + 1}</span>
+                  <input type="number" min="0" step="any" inputMode="decimal" required className="form-control"
+                    value={row.qty} onChange={event => updateOutput(row.key, { qty: event.target.value })} />
+                </label>
+                <label className="grid gap-1">
+                  <span>Satuan hasil {index + 1}</span>
+                  <select className="form-control" required value={row.unit}
+                    onChange={event => updateOutput(row.key, { unit: event.target.value })}>
+                    <option value="">Pilih satuan</option>
+                    {unitsForPrep(target?.unit).map(unit => <option key={unit}>{unit}</option>)}
+                  </select>
+                </label>
+                {isNew && (
+                  <label className="col-span-2 grid gap-1">
+                    <span>Nama bahan baru {index + 1}</span>
+                    <input required className="form-control" value={row.name}
+                      onChange={event => updateOutput(row.key, { name: event.target.value })} />
+                    <small>Stok bahan baru disimpan dalam gram, mL, atau pcs.</small>
+                  </label>
+                )}
+                {(target?.expiry_tracking_enabled || isNew) && (
+                  <label className="col-span-2 grid gap-1">
+                    <span>Kedaluwarsa hasil {index + 1}</span>
+                    <input type="date" required={Boolean(target?.expiry_tracking_enabled)}
+                      min={todayWIB()} className="form-control" value={row.expiryDate}
+                      onChange={event => updateOutput(row.key, { expiryDate: event.target.value })} />
+                  </label>
+                )}
+                {childOutputs.length > 2 && (
+                  <button type="button" className="btn btn-secondary justify-self-start" aria-label={`Hapus bahan hasil ${index + 1}`}
+                    onClick={() => setChildOutputs(rows => rows.filter(output => output.key !== row.key))}>
+                    <Trash2 size={16} aria-hidden="true" /> Hapus
+                  </button>
+                )}
+              </div>
+            );
+          })}
+          <button type="button" className="btn btn-secondary" onClick={() => setChildOutputs(rows => [...rows, emptyOutput()])}>
+            <Plus size={16} aria-hidden="true" /> Tambah hasil
           </button>
-        </div>
+        </fieldset>
+
+        <label className="grid gap-1">
+          <span>Catatan (opsional)</span>
+          <input className="form-control" value={splitNotes} disabled={savingSplit}
+            onChange={event => setSplitNotes(event.target.value)} />
+        </label>
+        <button type="submit" className="btn btn-primary" disabled={savingSplit || !activeBranchId}>
+          {savingSplit ? 'Menyimpan…' : 'Simpan Split Bahan'}
+        </button>
       </form>
 
-      {/* Split History */}
-      <div>
-        <h4 style={{ fontSize: '0.92rem', fontWeight: 800, marginBottom: '8px' }}>
-          Riwayat Urgent Cutting Portion
-        </h4>
-        <div className="table-container">
-          <table className="custom-table" style={{ fontSize: '0.82rem' }}>
-            <thead>
-              <tr>
-                <th>Tanggal</th>
-                <th>Bahan Induk Dipotong</th>
-                <th>Hasil Stok Turunan Masuk (Resto/Bar)</th>
-                <th>Waste Tercatat</th>
-                <th>Petugas</th>
-              </tr>
-            </thead>
-            <tbody>
-              {splitHistory.map((h) => (
-                <tr key={h.id}>
-                  <td>{h.date}</td>
-                  <td style={{ fontWeight: 700 }}>
-                    {h.parent_name} ({h.parent_qty} {h.parent_unit})
-                  </td>
-                  <td>
-                    {(h.outputs || []).map((o, i) => (
-                      <span
-                        key={i}
-                        style={{
-                          display: 'inline-block',
-                          padding: '2px 8px',
-                          borderRadius: '999px',
-                          background: 'rgba(16,185,129,0.12)',
-                          color: 'var(--success)',
-                          fontWeight: 700,
-                          fontSize: '0.75rem',
-                          marginRight: '6px'
-                        }}
-                      >
-                        +{o.qty} {o.unit} {o.name}
-                      </span>
-                    ))}
-                  </td>
-                  <td style={{ fontWeight: 700, color: 'var(--success)' }}>0% (Rp 0)</td>
-                  <td>{h.actor}</td>
-                </tr>
+      {saved && saved.branch === activeBranchId && (
+        <SavedPrepResult result={saved.result} payload={saved.payload} showCost={canSeePrices} />
+      )}
+      <section aria-label="Riwayat Split Bahan">
+        <h4 className="font-bold">Riwayat Split Bahan</h4>
+        {activeBranchId && !currentHistory && <p role="status">Memuat riwayat split…</p>}
+        {currentHistory?.failed && (
+          <div role="alert">
+            <p>Riwayat batch baru gagal dimuat.</p>
+            <button type="button" className="btn btn-secondary" onClick={() => reloadHistory(version => version + 1)}>Muat ulang</button>
+          </div>
+        )}
+        {currentHistory && !currentHistory.failed && !currentHistory.batches.length && !currentHistory.oldBatches.length
+          && <p>Belum ada split bahan untuk cabang ini.</p>}
+        <ul className="space-y-2">
+          {currentHistory?.batches.map(batch => (
+            <li key={batch.id} className="rounded-lg border border-[var(--border)] p-3">
+              <div><strong>{batch.batchNumber}</strong> · {batch.date} · {batch.actor || '—'}</div>
+              <div>{batch.sourceName}: {batch.sourceQty} {batch.sourceUnit}</div>
+              {batch.outputs.map((output, index) => (
+                <div key={index}>{output.name}: {output.qty} {output.unit} · stok masuk {output.stockQty} {output.stockUnit}</div>
               ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
+            </li>
+          ))}
+          {currentHistory?.oldBatches.map(batch => <LegacySplitHistoryRow key={batch.id} batch={batch} />)}
+          {legacyOnDevice.map(batch => <LegacySplitHistoryRow key={batch.id} batch={batch} deviceOnly />)}
+        </ul>
+      </section>
+    </section>
+  );
+}
+
+function LegacySplitHistoryRow({ batch, deviceOnly }) {
+  return (
+    <li className="rounded-lg border border-[var(--border)] p-3">
+      <div>{batch.date} · {deviceOnly ? 'Catatan perangkat lama' : 'Riwayat lama'}</div>
+      <div>{batch.parent_name}: {batch.parent_qty} {batch.parent_unit}</div>
+      {(batch.outputs || []).map((output, index) => <div key={index}>{output.name}: {output.qty} {output.unit}</div>)}
+    </li>
   );
 }
