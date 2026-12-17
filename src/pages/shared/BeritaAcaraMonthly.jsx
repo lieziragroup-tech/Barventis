@@ -1,5 +1,5 @@
 import { resolveInternalRole } from '../../services/modules/internalRoles';
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from 'react';
 import {
   FileText, Printer, Eye, EyeOff, Plus, Trash2, Save, RefreshCw,
   CheckCircle2, AlertTriangle, Camera, Users, Calendar
@@ -59,6 +59,8 @@ export default function BeritaAcaraMonthly() {
   // Mode Cetak: 'COMPACT_1PAGE' (tanpa foto agar hemat kertas 1 lembar) vs 'FULL_WITH_PHOTOS' (dengan foto kecil)
   const [printMode, setPrintMode] = useState('COMPACT_1PAGE');
   const [loadingSync, setLoadingSync] = useState(false);
+  const recapRequest = useRef(0);
+  const nextRecapRequest = useCallback(() => ++recapRequest.current, []);
   const [recapSourceNote, setRecapSourceNote] = useState('');
   const [showWatermarkPanel, setShowWatermarkPanel] = useState(false);
   const [pdfBrand, setPdfBrand] = useState(() => getActivePdfBranding());
@@ -241,12 +243,14 @@ export default function BeritaAcaraMonthly() {
 
   // Auto-load BA tersimpan + otomatis isi rekap dari database jika belum disimpan / masih kosong
   const loadSavedBaDocument = useCallback(async (targetPeriod) => {
+    const request = nextRecapRequest();
     setLoadingSync(true);
     try {
       const [doc, liveRecap] = await Promise.all([
         beritaAcaraService.getByPeriod(targetPeriod, activeBranchId).catch(() => null),
         fetchLiveDatabaseRecap(targetPeriod)
       ]);
+      if (request !== recapRequest.current) return;
 
       const savedWaste = Array.isArray(doc?.waste_items) ? doc.waste_items : [];
       const savedBreakage = Array.isArray(doc?.breakage_items) ? doc.breakage_items : [];
@@ -254,7 +258,7 @@ export default function BeritaAcaraMonthly() {
       if (doc) {
         setDocumentDate(doc.document_date || new Date().toISOString().split('T')[0]);
         setLocationDivision(doc.location_division || 'Resto - Bar');
-        setSubmitterName(doc.submitter_name || activeUser?.name || 'Head Bar');
+        setSubmitterName(doc.submitter_name || activeUserName || 'Head Bar');
         setSubmitterNip(doc.submitter_nip || '-');
         setSubmitterTitle(doc.submitter_title || 'Head Barista');
         setIntroStatement(doc.intro_statement || 'Dengan ini melaporkan barang yang sudah melewati masa Expired/Rusak yaitu :');
@@ -291,20 +295,32 @@ export default function BeritaAcaraMonthly() {
       } else {
         setRecapSourceNote('');
       }
+    } catch {
+      if (request === recapRequest.current) {
+        setSavedDocId(null);
+        setStatus('DRAFT');
+        setWasteItems([]);
+        setBreakageItems([]);
+        setRecapSourceNote('Rekap periode ini gagal dimuat. Coba buka kembali Berita Acara.');
+      }
     } finally {
-      setLoadingSync(false);
+      if (request === recapRequest.current) setLoadingSync(false);
     }
-  }, [activeBranchId, activeUser?.name, fetchLiveDatabaseRecap]);
+  }, [activeBranchId, activeUserName, fetchLiveDatabaseRecap, nextRecapRequest]);
 
-  useEffect(() => {
-    loadSavedBaDocument(periodMonth);
-  }, [periodMonth, loadSavedBaDocument]);
+  useLayoutEffect(() => {
+    void loadSavedBaDocument(periodMonth);
+    // Invalidate reads when the selected period or branch changes, before paint.
+    return () => { nextRecapRequest(); };
+  }, [periodMonth, loadSavedBaDocument, nextRecapRequest]);
 
   // Tombol Tarik Ulang / Gabungkan Data Terbaru dari Database
   const handleSyncFromDailyWasteLogs = async () => {
+    const request = nextRecapRequest();
     setLoadingSync(true);
     try {
       const { syncedWaste, syncedBreakage, canceledIds, residueUnavailable } = await fetchLiveDatabaseRecap(periodMonth);
+      if (request !== recapRequest.current) return;
       const removed = status === 'APPROVED' ? new Set() : canceledIds;
       if (syncedWaste.length === 0 && syncedBreakage.length === 0 && removed.size === 0) {
         if (!residueUnavailable && toast?.showInfo) {
@@ -324,9 +340,11 @@ export default function BeritaAcaraMonthly() {
         toast?.showError?.('Ampas produksi belum dapat dimuat.');
       }
     } catch (err) {
-      if (toast?.showError) toast.showError(err.message || 'Gagal menarik data rekap dari database.');
+      if (request === recapRequest.current && toast?.showError) {
+        toast.showError(err.message || 'Gagal menarik data rekap dari database.');
+      }
     } finally {
-      setLoadingSync(false);
+      if (request === recapRequest.current) setLoadingSync(false);
     }
   };
 
@@ -452,6 +470,7 @@ export default function BeritaAcaraMonthly() {
   };
 
   const handleSaveBeritaAcara = async (nextStatus = status) => {
+    if (loadingSync) return;
     setSavingDoc(true);
     const localKey = `bv_ba_doc_${periodMonth}_${activeBranchId || 'default'}`;
     const payload = {
@@ -516,7 +535,7 @@ export default function BeritaAcaraMonthly() {
         wasteItems={wasteItems}
         breakageItems={breakageItems}
         dispositionStatement={dispositionStatement}
-        saving={savingDoc}
+        saving={savingDoc || loadingSync}
         onPrint={() => window.print()}
         onApprove={async (note) => {
           if (!savedDocId) return;
@@ -684,7 +703,7 @@ export default function BeritaAcaraMonthly() {
               className="btn btn-primary"
               style={{ fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
               onClick={() => handleSaveBeritaAcara('SUBMITTED')}
-              disabled={savingDoc}
+              disabled={savingDoc || loadingSync}
             >
               <Save size={14} />
               {savingDoc ? 'Menyimpan...' : 'Kirim Berita Acara ke Owner'}

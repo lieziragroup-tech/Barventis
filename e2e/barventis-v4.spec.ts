@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test as base, expect, type Request } from '@playwright/test';
 
 const tenantId = '11111111-1111-4111-8111-111111111111';
 const branchId = '22222222-2222-4222-8222-222222222222';
@@ -7,10 +7,12 @@ const email = 'headbar@example.test';
 const password = 'qa-fixture-password';
 const appOrigin = 'http://127.0.0.1:3000';
 const fixtureOrigin = 'http://127.0.0.1:3311';
+const fixtureTime = new Date('2026-12-16T08:00:00Z');
 const authUser = { id: userId, email, aud: 'authenticated', role: 'authenticated', user_metadata: {} };
 const profile = { id: userId, email, name: 'Head Bar QA', role: 'Bar', sub_role: 'HEAD_BAR', tenant_id: tenantId, branch_id: branchId };
 const branch = { id: branchId, tenant_id: tenantId, name: 'BSD QA', is_active: true };
 const tenant = { id: tenantId, name: 'barventis_qa', company_name: 'Barventis QA', status: 'active' };
+const test = base.extend<{ actor: typeof profile }>({ actor: [profile, { option: true }] });
 
 const headBarMenus = [
   'Dashboard', 'Daily Inventory', 'Olah Bahan', 'Permintaan PO', 'Mutasi Gudang',
@@ -18,7 +20,8 @@ const headBarMenus = [
   'Upload Penjualan ESB', 'Cost Control', 'Berita Acara', 'Pengaturan',
 ];
 
-test.beforeEach(async ({ page, context }) => {
+test.beforeEach(async ({ page, context, actor }) => {
+  await page.clock.setFixedTime(fixtureTime);
   await page.addInitScript((id) => {
     localStorage.setItem(`barventis_spotlight_done_${id}`, 'true');
     sessionStorage.setItem(`bv_urgent_seen_${id}`, 'true');
@@ -33,14 +36,15 @@ test.beforeEach(async ({ page, context }) => {
       expect(request.postDataJSON()).toMatchObject({ email, password });
       return route.fulfill({ json: {
         user: authUser, access_token: 'qa-local-access-token', refresh_token: 'qa-local-refresh-token',
-        token_type: 'bearer', expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600,
+        token_type: 'bearer', expires_in: 3600, expires_at: Math.floor(fixtureTime.getTime() / 1000) + 3600,
       } });
     }
     if (url.pathname === '/auth/v1/user') return route.fulfill({ json: authUser });
+    if (url.pathname.endsWith('/rpc/get_expected_usage_for_range_v18')) return route.fulfill({ json: [] });
     if (request.method() !== 'GET') return route.fulfill({ status: 405, json: { message: 'Fixture ini hanya untuk baca.' } });
 
     const table = url.pathname.split('/').at(-1);
-    const rows = table === 'users' ? [profile]
+    const rows = table === 'users' ? [actor]
       : table === 'tenants' ? [tenant]
         : table === 'branches' ? [branch]
           : [];
@@ -53,8 +57,38 @@ test.beforeEach(async ({ page, context }) => {
   await page.getByPlaceholder('nama@perusahaan.com').fill(email);
   await page.locator('input[type=password]').fill(password);
   await page.getByRole('button', { name: 'Masuk Sekarang' }).click();
-  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(page).toHaveURL(actor.role === 'Super Admin' ? /\/superadmin$/ : /\/dashboard$/);
 });
+
+const roleChecks = [
+  { name: 'Owner', role: 'Owner', subRole: '', path: '/dashboard/kelola-akun', heading: 'Tim operasional', forbidden: '/superadmin' },
+  { name: 'Head Bar', role: 'Bar', subRole: 'HEAD_BAR', path: '/dashboard/transfer', heading: 'Mutasi Gudang',
+    forbidden: '/dashboard/kelola-akun', action: 'Minta Barang' },
+  { name: 'Bar', role: 'Bar', subRole: '', path: '/dashboard/transfer', heading: 'Mutasi Gudang',
+    forbidden: '/dashboard/excel-berita-acara', noTransferAction: true },
+  { name: 'Central', role: 'Central', subRole: '', path: '/dashboard/transfer', heading: 'Mutasi Gudang',
+    forbidden: '/dashboard/excel-berita-acara', action: 'Buat Mutasi' },
+  { name: 'Purchasing', role: 'Purchasing', subRole: '', path: '/dashboard/transfer', heading: 'Mutasi Gudang',
+    forbidden: '/dashboard/kelola-akun', noTransferAction: true },
+  { name: 'Superadmin', role: 'Super Admin', subRole: '', path: '/superadmin', heading: 'Daftar Client Resto / Tenant',
+    forbidden: '/dashboard/kelola-akun' },
+];
+
+for (const check of roleChecks) {
+  test.describe(`P0 ${check.name}`, () => {
+    test.use({ actor: { ...profile, name: `${check.name} QA`, role: check.role, sub_role: check.subRole } });
+
+    test('membuka halaman sah dan menolak akses di luar role', async ({ page }) => {
+      await page.goto(check.path);
+      await expect(page.getByRole('heading', { name: check.heading, exact: true }).first()).toBeVisible();
+      if (check.action) await expect(page.getByRole('button', { name: check.action, exact: true }).first()).toBeVisible();
+      if (check.noTransferAction) await expect(page.getByRole('button', { name: /^(Minta Barang|Buat Mutasi)$/ })).toHaveCount(0);
+      await page.goto(check.forbidden);
+      await expect(page).toHaveURL(/\/unauthorized$/);
+      await expect(page.getByRole('heading', { name: 'Akses Dibatasi' })).toBeVisible();
+    });
+  });
+}
 
 test('Head Bar melihat menu operasional yang ditetapkan', async ({ page, isMobile }) => {
   const sidebar = isMobile ? page.getByRole('navigation', { name: 'Menu Sidebar Mobile' }) : page;
@@ -102,6 +136,87 @@ test('Berita Acara memuat dua ampas satu bahan berdasarkan batch dan bisa ditari
   }
   await expect(rows.locator('input[value*="QA-PREP-A"]')).toHaveCount(1);
   await expect(rows.locator('input[value*="QA-PREP-B"]')).toHaveCount(1);
+});
+
+test('Berita Acara mengabaikan respons November yang tiba setelah Desember', async ({ page, context }) => {
+  const wasteMaterial = { id: 61, name: 'Waste QA Satu Bahan', unit: 'pcs', full_pack: '1 pcs', price: 100 };
+  await context.route('**/rest/v1/transactions?*', async route => {
+    const query = new URL(route.request().url()).searchParams;
+    const rows = query.getAll('date').includes('gte.2026-12-01') ? [1, 2].map(qty => ({
+      id: 3308 + qty, date: '2026-12-16', material_id: 61, materials: wasteMaterial,
+      type: 'WASTE', qty: -qty, location: 'RESTO', notes: `Waste QA ${qty}`,
+      source_module: 'waste', source_record_id: `qa-${qty}`, amount: qty * 100,
+    })) : [];
+    await route.fulfill({ json: rows });
+  });
+
+  let releaseNovember: () => void;
+  const novemberGate = new Promise<void>(resolve => { releaseNovember = resolve; });
+  let holdDecember = false;
+  let releaseDecember: () => void;
+  const decemberGate = new Promise<void>(resolve => { releaseDecember = resolve; });
+  await context.route('**/rpc/get_production_residues_v18', async route => {
+    const date = route.request().postDataJSON().p_start_date;
+    if (date === '2026-11-01') await novemberGate;
+    if (date === '2026-12-01' && holdDecember) await decemberGate;
+    await route.fulfill({ json: date === '2026-12-01' ? [{
+      material_name: 'Ampas QA', residue_qty: 100, residue_unit: 'gr', production_date: '2026-12-16',
+      location: 'RESTO', batch_id: 'prep-qa-december', batch_number: 'QA-PREP-DEC',
+    }] : [] });
+  });
+
+  const residueRequestFor = (period: string) => (request: Request) =>
+    request.url().endsWith('/rpc/get_production_residues_v18') && request.postDataJSON().p_start_date === `${period}-01`;
+  const month = page.locator('input[type="month"]');
+  const waste = page.locator('input[value="Waste QA Satu Bahan"]');
+  const residue = page.locator('input[value*="Ampas produksi · QA-PREP-DEC"]');
+  const pull = page.getByRole('button', { name: 'Tarik dari Log Harian' });
+  await page.goto('/dashboard/excel-berita-acara');
+  await expect(waste).toHaveCount(2);
+  const novemberRequest = page.waitForRequest(residueRequestFor('2026-11'));
+  await month.fill('2026-11');
+  await novemberRequest;
+  await month.fill('2026-12');
+  await expect(pull).toBeEnabled();
+
+  const novemberResponse = page.waitForResponse(response => residueRequestFor('2026-11')(response.request()));
+  releaseNovember!();
+  await (await novemberResponse).finished();
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await expect(month).toHaveValue('2026-12');
+  await expect(waste).toHaveCount(2);
+  await expect(residue).toHaveCount(1);
+
+  await month.fill('2026-11');
+  await expect(waste).toHaveCount(0);
+  await expect(residue).toHaveCount(0);
+  await month.fill('2026-12');
+  await expect(waste).toHaveCount(2);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await pull.click();
+    await expect(pull).toBeEnabled();
+    await expect(waste).toHaveCount(2);
+    await expect(residue).toHaveCount(1);
+  }
+
+  holdDecember = true;
+  const decemberPull = page.waitForRequest(residueRequestFor('2026-12'));
+  await pull.click();
+  await decemberPull;
+  await month.fill('2026-11');
+  await expect(pull).toBeEnabled();
+  await expect(waste).toHaveCount(0);
+  const decemberResponse = page.waitForResponse(response => residueRequestFor('2026-12')(response.request()));
+  releaseDecember!();
+  await (await decemberResponse).finished();
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await expect(waste).toHaveCount(0);
+  await expect(residue).toHaveCount(0);
+
+  holdDecember = false;
+  await page.reload();
+  await expect(waste).toHaveCount(2);
+  await expect(residue).toHaveCount(1);
 });
 
 test('Preset olah bahan dan perbandingan Cost Control bekerja tanpa dialog native', async ({ page }) => {

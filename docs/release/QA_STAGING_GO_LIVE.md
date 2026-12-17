@@ -1,7 +1,34 @@
 # Barventis · QA staging dan keputusan go-live
 
-**Keputusan saat ini NO-GO produksi.** Empat belas migrasi aplikasi dan satu migrasi policy Storage sudah diterapkan di staging. Lot fixture Oktober juga sudah direkonsiliasi. Bukti staging mencakup idempotensi ESB, closing FEFO dan GAP, pengelolaan akun di database, serta isolasi view laporan. Waste, Olah Bahan, dan Split Bahan lulus retest database staging. Penerimaan frontend tindak lanjut, pemulihan database penuh, dan uji transaksi lintas role masih terbuka.
+**Keputusan 16 Desember 2026 WIB tetap NO-GO produksi.** Vercel staging sudah memakai build `9ba1fd6`. Retest Waste Resto, Olah Bahan, Split dan deduplikasi Berita Acara lulus pada sesi Head Bar. Uji web P0 lintas role, pergantian cepat periode Berita Acara, dan restore database penuh masih terbuka.
 
+## Kandidat perbaikan Berita Acara `ecb2d28`
+
+| Pemeriksaan | Actual | Status |
+|---|---|---|
+| Respons periode tiba tidak berurutan | Pada baseline `9ba1fd6`, respons November yang diperlambat mengosongkan Desember. Dengan kandidat baru, hasil Desember bertahan. Tarik Ulang Desember yang selesai setelah pindah ke November juga diabaikan. | PASS Chromium desktop dan ponsel |
+| Periode dan deduplikasi | November 0 baris fixture. Desember 2 Waste material sama dan 1 ampas dengan ID terpisah. Dua tarikan dan reload mempertahankan 3 baris. | PASS Chromium desktop dan ponsel |
+| P0 role | Enam role × dua perangkat lulus pembukaan rute sah dan penolakan rute di luar izin. Aksi Minta Barang dan Buat Mutasi cocok dengan role. Vercel build `9ba1fd6` juga mengembalikan 403 saat Head Bar membuka konsol Superadmin. | PASS fixture browser dan satu guard live |
+| Pemasangan dan sign-off | Build `ecb2d28` tersedia di ZIP. Vercel yang teramati masih `9ba1fd6`. Uji versi terbaru di web menunggu pemasangan dan sesi browser role lain. | PENDING staging |
+
+Build hasil ekstraksi ZIP lulus bersama 408/408 Vitest dan 22/22 Chromium, termasuk 12 skenario guard lintas role. Paket ini hanya mengubah frontend dan tes browser. Staging tetap memakai 14 migrasi yang sudah terpasang.
+
+## Requirement vs Actual di web build 9ba1fd6
+
+| Pemeriksaan | Requirement | Actual | Status |
+|---|---|---|---|
+| Identitas rilis | Vercel memuat source revision kandidat | Manifest memuat SHA `9ba1fd6ce1082727a6195818bff9a7ca534b85ca` dan 14 migrasi aplikasi | PASS |
+| Waste Resto | Dua catatan sah untuk material sama memotong stok sesuai jumlah dan mempertahankan ID berbeda | WST-3309 −1 pcs dan WST-3310 −2 pcs. Master dan lot berakhir 1 pcs dari 4. Central 0. | PASS web + ledger |
+| Olah Bahan | 500 gr menghasilkan 300 ml dan ampas 100 gr ditautkan tanpa debit tambahan | Batch trimming membuat satu OUT −0,5 kg dan satu IN +0,3 L. Satu lot hasil 0,3 L. Tiga foto diterima, rendemen lintas dimensi kosong dan HPP Rp20.000/L. | PASS web + ledger |
+| Split Bahan | Biaya dibagi menurut kuantitas setelah satuan hasil disetarakan | Satu OUT −0,5 kg Rp6.000. Dua IN untuk 220 ml Rp2.000 dan 0,44 L Rp4.000. Total dua batch menyisakan 2 kg pada master dan lot asal. | PASS web + ledger |
+| Berita Acara | Dua Waste dengan ID berbeda dan satu ampas tetap tampil satu kali, dengan periode dan cabang tepat | Dua kali Tarik Ulang dan reload tetap 3 baris. Perpindahan setelah muat selesai menghasilkan November 0 dan Desember 3. Backend menolak ampas lintas cabang dan menyembunyikan Waste Kasuna dari Head Bar BSD. Satu kali perpindahan November → Desember dengan cepat membiarkan baris kosong sampai Tarik Ulang. | PARTIAL · deduplikasi PASS, pemuatan cepat perlu perbaikan |
+| Head Bar dan rute | Role operasional sesuai aksesnya | Kelola Akun memberi 403. Permintaan PO membuka aksi ajukan. Transfer memblokir keranjang kosong, menyimpan satu permintaan fixture Menunggu, dan membatalkannya. Database mengonfirmasi 0 permintaan aktif, 0 kiriman, dan stok tetap 1 pcs. | PASS skenario web Head Bar |
+| P0 dispatch dan receipt | Dispatch hanya Central. Retry satu posting. Penerima hanya dari cabang tujuan dengan bukti | Fixture rollback mengonfirmasi enam role dikenali, satu OUT Central 4 → 2, retry merujuk IBT yang sama. Bar dan cabang lain dibatasi pada tindakan masing-masing. Retry Bar dan Head Bar pada kiriman historis C tetap satu IN dan pengesah sama. | PASS backend pada skenario tersebut |
+| P0 PO dan laporan Owner | Central melihat harga PO Central sendiri. Purchasing memiliki akses PO. Ringkasan finance Owner dibatasi. | Jalur RPC yang dipakai UI Central mengembalikan total dan item yang membentuk subtotal, serta mengecualikan Resto. Purchasing membaca PO melalui aksesnya sendiri dan ditolak saat meminta laporan khusus Owner. Owner mendapat satu baris laporan. | PASS backend pada skenario tersebut |
+
+Posting produksi dan Waste web menggunakan lima material berlabel QA dalam tenant staging uji. Catatan web tetap tersedia sebagai bukti. Fixture P0 untuk dispatch dibatalkan setelah perbandingan ledger. Penerimaan baru dari dua sesi dan verifikasi PO tuntas lewat akun role yang berwenang masih perlu dilakukan pada build ini.
+
+## Bukti sebelum retest web build 9ba1fd6
 ## Requirement vs Actual di staging
 
 | Area | Requirement | Actual terverifikasi | Status |

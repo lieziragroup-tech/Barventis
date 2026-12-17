@@ -1,5 +1,11 @@
 # Barventis · Paket tindak lanjut staging
 
+## Perbaikan pergantian periode Berita Acara
+
+Respons rekap yang terlambat untuk bulan atau cabang sebelumnya diabaikan. Tarik Ulang memakai cakupan yang sedang dipilih, dan pengiriman dokumen dinonaktifkan selama data dimuat. Uji desktop dan ponsel memakai dua Waste dengan material sama dan satu ampas produksi. Cakupan bulan, dua tarikan ulang, dan reload diverifikasi terhadap tiga baris yang sama.
+
+Untuk staging yang sudah memakai build `9ba1fd6`, perbarui frontend dengan ZIP ini. Paket memakai 14 migrasi aplikasi yang sudah terpasang. Sesudah pemasangan, cocokkan SHA di `/barventis-release.json`, lalu buka Berita Acara Kasuna dan ulangi November → Desember dengan cepat. Verifikasi tiga baris Desember serta hasil dua kali Tarik Ulang dan reload.
+
 ## Isi paket
 
 - Label dan navigasi login serta link undangan sudah diperbaiki. Dashboard Owner memakai total pengeluaran aktual per cabang, waste, dan teori dari periode yang sama.
