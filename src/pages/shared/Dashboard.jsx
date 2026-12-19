@@ -28,21 +28,7 @@ import {
   RekanBarDashboardView,
 } from '../../components/dashboard/RoleOperationalDashboards';
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, PieChart, Pie, Cell } from 'recharts';
-
-const OWNER_WASTE_TYPES = new Set(['WASTE', 'BREAKAGE', 'EXPIRED']);
-
-// McCabe-safe pure helper (V(G) <= 8) for Owner Executive financial breakdown
-function summarizeOwnerPeriodMetrics(transactions = [], period = '') {
-  const totals = { OUT: 0, PURCHASE_IN: 0, WASTE: 0 };
-  for (const tx of transactions) {
-    if (!String(tx?.date ?? '').startsWith(period)) continue;
-    const amt = Math.abs(Number(tx?.amount) || 0);
-    const key = String(tx?.type ?? '').toUpperCase();
-    if (key === 'OUT' || key === 'PURCHASE_IN') totals[key] += amt;
-    else if (OWNER_WASTE_TYPES.has(key)) totals.WASTE += amt;
-  }
-  return { actualExpense: totals.OUT > 0 ? totals.OUT : totals.PURCHASE_IN, wasteLoss: totals.WASTE };
-}
+import { summarizeOwnerPeriodMetrics } from '../../services/ownerPeriodMetrics';
 
 function useOwnerDashboardFinance(period, tenantId, enabled) {
   const [snapshot, setSnapshot] = useState(null);

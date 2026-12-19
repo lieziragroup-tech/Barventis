@@ -13,6 +13,7 @@ import { useData } from '../../contexts/DataContext';
 import CostControlDualComparison from '../../components/shared/CostControlDualComparison';
 import VarianceNotesPanel from '../../components/shared/VarianceNotesPanel';
 import { resolveDashboardRole, canWriteVarianceNotes } from '../../services/modules/roleBoundaryUtils';
+import { hppDeficit } from '../../services/hppFormula';
 
 export default function CostControl() {
   const location = useLocation();
@@ -70,8 +71,8 @@ export default function CostControl() {
   }, [canSwitchBranch, branchScope, period]);
 
   // Re-calculate all metrics dynamically on the frontend to support Tab Filtering
-  const { openingStock, totalPembelian, closingStock, pemakaianBulan, totalSalesBeverage, beverageCostPct, wasteValuation, statusLabel, filteredOpnameItems, actualDailyUsageCost, theoreticalCogsCost, theoreticalUsageItems, reconciliationDifference, closedEodSessions, openingStockEstimated, closingStockEstimated } = useMemo(() => {
-    if (!reportData) return { openingStock: 0, totalPembelian: 0, closingStock: 0, pemakaianBulan: 0, totalSalesBeverage: 0, beverageCostPct: 0, wasteValuation: 0, statusLabel: 'SAFE', filteredOpnameItems: [], actualDailyUsageCost: 0, theoreticalCogsCost: 0, theoreticalUsageItems: 0, reconciliationDifference: 0, closedEodSessions: 0, openingStockEstimated: false, closingStockEstimated: false };
+  const { openingStock, totalPembelian, closingStock, pemakaianBulan, totalSalesBeverage, beverageCostPct, wasteValuation, statusLabel, filteredOpnameItems, actualDailyUsageCost, theoreticalCogsCost, theoreticalUsageItems, reconciliationDifference, closedEodSessions, openingStockEstimated, closingStockEstimated, hppFormulaDeficit } = useMemo(() => {
+    if (!reportData) return { openingStock: 0, totalPembelian: 0, closingStock: 0, pemakaianBulan: 0, totalSalesBeverage: 0, beverageCostPct: 0, wasteValuation: 0, statusLabel: 'SAFE', filteredOpnameItems: [], actualDailyUsageCost: 0, theoreticalCogsCost: 0, theoreticalUsageItems: 0, reconciliationDifference: 0, closedEodSessions: 0, openingStockEstimated: false, closingStockEstimated: false, hppFormulaDeficit: 0 };
 
     let purchases = 0;
     let cogsIngredients = 0;
@@ -143,7 +144,8 @@ export default function CostControl() {
       reconciliationDifference: Number(reportData.metrics?.reconciliation_difference_after_usage_and_waste) || 0,
       closedEodSessions: Number(reportData.metrics?.closed_eod_sessions) || 0,
       openingStockEstimated: Boolean(reportData.metrics?.opening_stock_estimated),
-      closingStockEstimated: Boolean(reportData.metrics?.closing_stock_estimated)
+      closingStockEstimated: Boolean(reportData.metrics?.closing_stock_estimated),
+      hppFormulaDeficit: hppDeficit(opening, purchases, closing)
     };
   }, [reportData, period]);
   const hasUnallocatedTheory = Number(reportData?.metrics?.theoretical_rows_unallocated) > 0;
@@ -614,6 +616,15 @@ export default function CostControl() {
                 <span>{showMethodNote ? 'Tutup Metodologi' : 'Info Metodologi'}</span>
               </button>
             </div>
+            {hppFormulaDeficit > 0 && (
+              <div
+                role="alert"
+                data-testid="hpp-negative-warning"
+                className="mt-2.5 pt-2.5 border-t border-[var(--border)] text-[11px] font-semibold text-rose-600 leading-relaxed"
+              >
+                Hasil rumus negatif ({formatIDR(hppFormulaDeficit)}): Stok Akhir lebih besar dari Stok Awal + Belanja periode ini, jadi HPP ditampilkan Rp0. Periksa Stok Awal (saldo warisan) dan Stok Akhir sebelum memakai angka HPP ini.
+              </div>
+            )}
             {showMethodNote && (
               <div
                 role="note"

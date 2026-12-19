@@ -36,6 +36,7 @@ import Pagination from '../../components/shared/Pagination';
 import MaterialAutocomplete from '../../components/shared/MaterialAutocomplete';
 import useIsMobile from '../../hooks/useIsMobile';
 import { locationService } from '../../services/locationService';
+import { transferItemName, transferItemUnit } from '../../services/transferItemLabel';
 
 const formatTransferRef = (rawId) => {
   const s = String(rawId || '-');
@@ -843,7 +844,7 @@ export default function InterBranchTransfer() {
                   <div>
                     <div className="font-mono text-xs font-bold">{s.transfer_number} • Dari {senderName}</div>
                     <div className="text-xs text-[var(--text-secondary)]">
-                      {itemsList.map(i => `${i.materials?.name || 'Item'} (${i.qty_dispatched})`).join(', ')}
+                      {itemsList.map(i => `${transferItemName(i, 'Item')} (${i.qty_dispatched})`).join(', ')}
                     </div>
                   </div>
                   <button
@@ -1018,7 +1019,7 @@ export default function InterBranchTransfer() {
                           <span className="text-[var(--text-secondary)]">• {itemsList.length} item</span>
                         </div>
                         <div className="text-xs text-[var(--text-secondary)] line-clamp-2">
-                          {itemsList.map(i => `${i.materials?.name || 'Item'} (${i.qty_dispatched} ${i.materials?.unit || ''})`).join(', ')}
+                          {itemsList.map(i => `${transferItemName(i, 'Item')} (${i.qty_dispatched} ${transferItemUnit(i)})`).join(', ')}
                         </div>
                       </div>
                       <button
@@ -1127,7 +1128,7 @@ export default function InterBranchTransfer() {
                           <td className="py-3 px-4 text-xs text-[var(--text-primary)]">
                             <div className="font-semibold tabular-nums">{items.length} bahan</div>
                             <div className="text-[11px] text-[var(--text-secondary)] truncate max-w-[260px]">
-                              {items.map(i => `${i.materials?.name || 'Bahan'} (${i.qty_dispatched})`).join(', ')}
+                              {items.map(i => `${transferItemName(i)} (${i.qty_dispatched})`).join(', ')}
                             </div>
                           </td>
                           <td className="py-3 px-4 text-xs text-[var(--text-secondary)] max-w-[160px] truncate">{s.notes || '-'}</td>
@@ -1206,7 +1207,7 @@ export default function InterBranchTransfer() {
                         <span className="px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-600">{toName}</span>
                       </div>
                       <div className="text-xs text-[var(--text-secondary)]">
-                        {items.map(i => `${i.materials?.name || 'Bahan'} (${i.qty_dispatched})`).join(', ')}
+                        {items.map(i => `${transferItemName(i)} (${i.qty_dispatched})`).join(', ')}
                       </div>
                       {s.receipt_photo_url && (
                         <button type="button" className="btn btn-secondary text-xs"
@@ -2343,7 +2344,7 @@ export default function InterBranchTransfer() {
                         const hasVariance = Math.abs(receivedVal - dispatched) > 0.001;
                         return (
                           <tr key={it.id}>
-                            <td className="font-semibold text-[var(--text-primary)]">{it.materials?.name || 'Bahan'}</td>
+                            <td className="font-semibold text-[var(--text-primary)]">{transferItemName(it)}</td>
                             <td className="text-right tabular-nums text-[var(--text-secondary)]">{dispatched.toLocaleString('id-ID')}</td>
                             <td>
                               <input
@@ -2357,7 +2358,7 @@ export default function InterBranchTransfer() {
                                 onChange={(e) => setReceiveQtys(prev => ({ ...prev, [it.id]: e.target.value }))}
                               />
                             </td>
-                            <td>{it.materials?.unit || '-'}</td>
+                            <td>{transferItemUnit(it, '-')}</td>
                           </tr>
                         );
                       })}

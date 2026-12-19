@@ -1565,7 +1565,8 @@ export const api = {
       location: tx.location,
       qty: parseFloat(tx.qty),
       amount: parseFloat(tx.amount),
-      notes: tx.notes
+      notes: tx.notes,
+      source_module: tx.source_module ?? null
     }));
   },
 
@@ -4308,7 +4309,8 @@ export const api = {
       .from('audit_logs')
       .select('*, users(name, role)')
       .eq('tenant_id', tenantId)
-      
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
       .limit(100);
 
     if (error) throw new Error("Gagal mengambil log audit: " + error.message);
@@ -4353,7 +4355,8 @@ export const api = {
     }
 
     const { data, error, count } = await query
-      
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
       .range(from, to);
 
     if (error) throw new Error("Gagal mengambil log audit superadmin: " + error.message);
@@ -4406,7 +4409,8 @@ export const api = {
     }
 
     const { data, error, count } = await query
-      
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
       .range(from, to);
 
     if (error) throw new Error("Gagal mengambil log audit: " + error.message);
