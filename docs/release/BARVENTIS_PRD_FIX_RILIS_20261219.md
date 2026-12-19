@@ -6,7 +6,7 @@
 | Basis kode | Build staging `ecb2d28` (identik dengan `Barventis-main_1.zip` yang diunggah) |
 | Sumber kebutuhan | `BARVENTIS_RETEST_P0_LINTAS_ROLE_20261219.md` (temuan F-1..F-7, observasi O-a..O-f, BLOCKED) |
 | Rencana teknis | `BARVENTIS_BLUEPRINT_FIX_SISTEM_20261219.md` |
-| Keputusan rilis | **Tetap NO-GO** sampai migrasi dijalankan di staging dan langkah retest di bagian 9 lulus |
+| Keputusan rilis | Go live atas perintah Owner pada 19 Des 2026 (lihat bagian 13: yang terbukti dan risiko yang masih terbuka). Gerbang G1 penuh, G3 dan sign-off **belum** terpenuhi |
 
 ## 1. Latar belakang
 
@@ -23,7 +23,7 @@ Retest P0 lintas role di staging menemukan 3 FAIL, 3 PARTIAL, dan 11 BLOCKED dar
 
 ## 3. Bukan tujuan
 
-- Menjalankan atau mengubah staging/produksi. Migrasi **belum dijalankan di Supabase hosted** (staging maupun produksi); hanya dijalankan pada PostgreSQL 16 lokal sekali pakai (bagian 9).
+- Mengubah data transaksi yang sudah ada. Migrasi hanya menambah kolom, mengisi snapshot nama/satuan, dan mengganti tiga fungsi (bagian 13 mencatat penerapannya).
 - Mengubah rumus HPP, aturan closing, FEFO, atau konversi satuan.
 - Memperbaiki F-1, F-5, F-6, O-a, O-b, O-e, O-f (butuh diagnosis atau keputusan; lihat bagian 6 dan 8).
 - Membuka kasus BLOCKED (butuh akun, fixture, atau gerbang G3 dari pemilik sistem).
@@ -92,7 +92,7 @@ Yang sudah terbukti pada pekerjaan ini:
 - `eslint` pada berkas yang diubah: 0 error; 34 peringatan, jumlah sama dengan sebelum perubahan. `npm run build` berhasil.
 - Parser PostgreSQL asli (`pglast`) menerima seluruh migrasi dan tiga badan PL/pgSQL-nya.
 - **Eksekusi nyata di PostgreSQL 16 lokal** (`supabase/tests/retest-p0-ibt/run.sh`, skema minimal, bukan skema Supabase): 26 asersi lulus. Mencakup WAC 9 vs harga terakhir 17, fallback harga saat WAC kosong/0, snapshot dan backfill, satu audit per kiriman, retry dispatch dan receive tanpa efek ganda, penolakan peran lain, kiriman dengan varians, dan laporan Owner (Rp162 dengan fungsi baru vs Rp249 dengan fungsi lama pada data uji yang sama). Migrasi juga dijalankan dua kali tanpa error.
-- **Belum terbukti:** perilaku di Supabase hosted (RLS, trigger guard asli, fungsi bantu asli seperti `central_material_candidates_v16`), dan UI di browser. Itu tugas retest staging di atas.
+- **Belum terbukti:** tampilan di browser untuk F-7 (form terima) dan F-3 sisi klien pada akun asli, dan alur penerimaan dengan foto bukti asli. Lihat bagian 13 untuk apa yang sudah dibuktikan langsung di database Supabase.
 
 Gerbang rilis lain (G1 lintas role penuh, G3 restore, sign-off) tidak berubah dan tetap menahan GO.
 
@@ -126,3 +126,18 @@ Gerbang rilis lain (G1 lintas role penuh, G3 restore, sign-off) tidak berubah da
 | O-c | FR-6 | `hppFormula.js`, `CostControl.jsx` | › O-c |
 | F-1, F-5, F-6, O-a, O-b, O-e, O-f | belum ada | lihat Blueprint Task 7–10 | - |
 | BLOCKED | belum ada | lihat Blueprint Task 11 | - |
+
+## 13. Status eksekusi (19 Des 2026)
+
+| Langkah | Hasil |
+|---|---|
+| Definisi fungsi live dibaca sebelum migrasi | Identik dengan definisi di migrasi lama; disimpan sebagai `supabase/rollback/20261219000000_rollback_ibt_audit_wac_owner_expense.sql` (lolos parser PostgreSQL) |
+| Migrasi diterapkan ke project Supabase `nooqzgaagmiaykxjqoaj` ("Barventis", dipakai Vercel `barventis-v2`) | Berhasil, tercatat di `schema_migrations` sebagai `20261219000000_fix_retest_p0_ibt_audit_wac_owner_expense` |
+| Verifikasi live (baca saja) | Tiga fungsi memuat audit, WAC dan filter Owner; `anon` tidak bisa mengeksekusi, `authenticated` bisa; kolom snapshot ada; backfill 10 dari 10 baris terisi; 10 OUT mutasi lama (Rp209.785) tidak berubah |
+| Uji fungsional pada data asli dalam transaksi yang dibatalkan (tanpa jejak) | 9 asersi lulus: dispatch MAT-5790 bernilai WAC Rp9 (bukan Rp17), snapshot item terisi, saldo Central 3 → 2, satu audit dispatch, receive RECEIVED dengan IN Rp9, satu audit receive, retry receive tanpa efek, Head Bar ditolak dispatch (42501), laporan Owner Des 2026 Rp56.038 cocok dengan hitungan independen tanpa OUT mutasi. Sesudahnya saldo, jumlah kiriman, audit dan objek bukti kembali seperti semula |
+| Build Vercel dari kode baru | Preview untuk `9ca9239` sukses |
+| Advisor keamanan Supabase | Satu temuan menyebut objek yang diubah: fungsi `SECURITY DEFINER` dapat dieksekusi `authenticated`. Disengaja dan sama dengan sebelumnya (akses dijaga di dalam fungsi) |
+
+Angka Owner yang berubah akibat F-3: sebelum migrasi OUT mutasi Rp209.785 (10 transaksi) ikut dihitung sebagai pengeluaran; sesudahnya tidak. Nilai pasti per periode dihitung dari ledger oleh fungsi.
+
+**Risiko yang masih terbuka saat go live** (tidak dibuktikan di sini): F-1 (saldo/ledger Central basi, penyebab belum diketahui), F-5, F-6, O-a, O-b, O-e, O-f, kasus BLOCKED (Superadmin, Bar Kasuna, closing, ESB, restore G3), dan keputusan default F-3/F-4 yang belum Anda konfirmasi secara tertulis. Jika F-3/F-4 ditolak, jalankan berkas rollback di atas.

@@ -70,7 +70,7 @@
 - [x] **Langkah 2: implementasi.** Kolom yang dipakai: `tenant_id,user_id,action,description,table_name,target_entity,target_id,actor_name,new_data,is_system,created_at`. `record_id` tidak dipakai karena bertipe `bigint` sedangkan id IBT bertipe `uuid`; id IBT disimpan di `target_id` (teks).
 - [x] **Langkah 3: verifikasi.** `npx vitest run src/services/__tests__/retestP0Fixes.test.js` lulus.
 - [x] **Langkah 4a: eksekusi lokal.** `supabase/tests/retest-p0-ibt/run.sh` (26 asersi, termasuk satu audit per kiriman dan retry tanpa duplikat) lulus pada PostgreSQL 16 dengan skema minimal.
-- [ ] **Langkah 4b: verifikasi Supabase staging (belum dilakukan).** Di Supabase staging: dispatch satu permintaan QA, lalu `SELECT action, target_id, actor_name FROM audit_logs WHERE action LIKE 'INTER_BRANCH_%' ORDER BY id DESC LIMIT 4;` harus menampilkan satu pasang. Ulangi dispatch yang sama (idempoten): jumlah baris tidak bertambah.
+- [x] **Langkah 4b: verifikasi Supabase (selesai 19 Des 2026, uji dibatalkan; lihat PRD bagian 13).** Di Supabase staging: dispatch satu permintaan QA, lalu `SELECT action, target_id, actor_name FROM audit_logs WHERE action LIKE 'INTER_BRANCH_%' ORDER BY id DESC LIMIT 4;` harus menampilkan satu pasang. Ulangi dispatch yang sama (idempoten): jumlah baris tidak bertambah.
 
 ### Task 2: Snapshot nama dan satuan baris kiriman (F-7)
 
@@ -92,7 +92,7 @@
 - [x] **Langkah 1: tes gagal dulu.** Dispatch memuat `FROM public.material_location_costs c` dengan `location='CENTRAL'`, `v_unit_cost := COALESCE(v_wac, v_price, 0)`, dan tidak lagi `round(v_qty*v_price)`. Receive memakai `COALESCE(NULLIF(v_item.unit_cost,0), v_source.new_price, v_source.price, 0)`.
 - [x] **Langkah 2: implementasi** di migrasi.
 - [x] **Langkah 3a: eksekusi lokal.** Gula (WAC 9, harga 17) → OUT 9 dan IN 9; bahan tanpa WAC atau WAC 0 → fallback harga terakhir.
-- [ ] **Langkah 3b: verifikasi Supabase staging (belum dilakukan).** Untuk MAT-5790 (WAC Rp9, harga terakhir Rp17): dispatch 1 unit harus menghasilkan OUT `amount=9`, `unit_cost_snapshot=9`, dan IN `amount=9` di BSD.
+- [x] **Langkah 3b: verifikasi Supabase (selesai: OUT dan IN Rp9, snapshot 9).** Untuk MAT-5790 (WAC Rp9, harga terakhir Rp17): dispatch 1 unit harus menghasilkan OUT `amount=9`, `unit_cost_snapshot=9`, dan IN `amount=9` di BSD.
 - **Di luar cakupan (dicatat):** WAC lokasi RESTO di cabang tujuan belum diperbarui saat penerimaan. Itu perubahan costing terpisah dan perlu keputusan sendiri.
 
 ### Task 4: Pengeluaran aktual Owner tidak menghitung mutasi (F-3)
@@ -104,7 +104,7 @@
 - [x] **Langkah 1: tes gagal dulu.** Central murni mutasi jatuh ke belanja; OUT pemakaian biasa tetap dihitung; data lama tanpa `source_module` tidak berubah; tipe `IN` tidak pernah dihitung; SQL memuat filter yang sama.
 - [x] **Langkah 2: implementasi.** Helper dipindah dari `Dashboard.jsx` ke modul sendiri agar dapat dites; `getTransactions` menambah `source_module` (kolom tambahan, tidak merusak pemanggil lain).
 - [x] **Langkah 3a: eksekusi lokal.** Pada data uji yang sama: fungsi lama Rp249, fungsi baru Rp162 (selisih = OUT mutasi Rp105 di ledger periode).
-- [ ] **Langkah 3b: verifikasi Supabase staging (belum dilakukan).** Bandingkan "Semua Cabang" sebelum dan sesudah migrasi untuk Desember 2026; selisihnya harus sama dengan total OUT dispatch periode itu (pada data retest Rp209.785), dikurangi belanja Central yang kini menjadi dasar Central.
+- [x] **Langkah 3b: verifikasi Supabase (selesai: Rp56.038 cocok hitungan independen).** Bandingkan "Semua Cabang" sebelum dan sesudah migrasi untuk Desember 2026; selisihnya harus sama dengan total OUT dispatch periode itu (pada data retest Rp209.785), dikurangi belanja Central yang kini menjadi dasar Central.
 
 ### Task 5: Urutan Audit Trail (O-d)
 
