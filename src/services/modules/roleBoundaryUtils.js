@@ -148,7 +148,7 @@ export function formatCleanQty(value) {
 
 /**
  * Canonical 7-stage PO Workflow Status Visual Registry (WCAG AA contrast >= 4.5:1):
- * Requested -> On Review -> Validation Supplier -> In Order -> Completed | Rejected | Canceled
+ * Requested -> On Review -> Validation Supplier -> In Order -> On Checked -> Accepted -> Completed | Rejected | Selesai (Rejected) | Canceled
  */
 export function getWorkflowStatusVisual(status) {
   const wf = String(status || 'REQUESTED').trim().toUpperCase();
@@ -156,11 +156,22 @@ export function getWorkflowStatusVisual(status) {
   if (['COMPLETED', 'RECEIVED', 'GOODS_RECEIVED', 'SELESAI'].includes(wf)) {
     return { label: 'Completed', bg: 'rgba(16, 185, 129, 0.14)', color: '#047857', dot: '#10b981' };
   }
+  // F-26: PO ditolak yang sudah ditutup. Label sama dengan layar PO (PO_STATUS_BADGE_META) agar operator
+  // tidak mengira PO masih harus diproses. Sebelumnya jatuh ke label bawaan "Requested".
+  if (wf === 'CLOSED_REJECTED') {
+    return { label: 'Selesai (Rejected)', bg: 'rgba(239, 68, 68, 0.18)', color: '#b91c1c', dot: '#ef4444' };
+  }
   if (wf === 'REJECTED' || wf === 'DITOLAK') {
     return { label: 'Rejected', bg: 'rgba(239, 68, 68, 0.12)', color: '#b91c1c', dot: '#ef4444' };
   }
   if (['CANCELED', 'CANCELLED', 'DIBATALKAN'].includes(wf)) {
     return { label: 'Canceled', bg: 'rgba(225, 29, 72, 0.12)', color: '#be123c', dot: '#e11d48' };
+  }
+  if (wf === 'ACCEPTED') {
+    return { label: 'Accepted', bg: 'rgba(34, 197, 94, 0.14)', color: '#15803d', dot: '#22c55e' };
+  }
+  if (wf === 'ON_CHECKED') {
+    return { label: 'On Checked', bg: 'rgba(234, 179, 8, 0.16)', color: '#a16207', dot: '#eab308' };
   }
   if (wf === 'VALIDATION_SUPPLIER') {
     return { label: 'Validation Supplier', bg: 'rgba(99, 102, 241, 0.14)', color: '#4338ca', dot: '#6366f1' };

@@ -124,7 +124,7 @@ Angka ini adalah acuan, bukan kebenaran mutlak. Bila transaksi baru masuk, angka
 
 ```bash
 npm ci
-npm test                      # Vitest: 49 berkas, 601 tes, semua lulus
+npm test                      # Vitest: 50 berkas, 609 tes, semua lulus
 npm run build                 # vite build + bundle server, harus sukses
 npm run lint                  # 0 error; 244 warning lama (baseline, bukan defect)
 export PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=<jalur chromium Anda>
@@ -203,6 +203,7 @@ Mode: **R** baca-saja (L0/L1/L3), **W** butuh tulis di fixture (L2). Prioritas: 
 | CX-REG-12 | O-e | Owner login baru | Dashboard memilih cabang BSD (bukan "Semua Cabang") | R | P2 |
 | CX-REG-13 | O-a | Stock Ledger per role | Menampilkan WAC; Central hanya stok Central; Head Bar BSD hanya stok BSD | R | P1 |
 | CX-REG-14 | F-14 | Upload POS ESB: impor ulang berkas yang sama (butuh berkas dan izin W-aman: ditolak sebelum menulis) | Ditolak dengan "File ESB sudah pernah diimpor. Penjualan dan pemakaian tetap sama. Referensi impor #…"; total penjualan tidak berubah | W | P1 |
+| CX-REG-15 | F-26 | Setelah CX-FLOW-05 menghasilkan PO `CLOSED_REJECTED` (PO ditolak lalu ditutup), muat ulang dua kali dan buka Dashboard Central, Dashboard Purchasing, dan Dashboard Head Bar pada periode PO itu | Baris PO berlabel "Selesai (Rejected)", sama dengan layar PO Central; bukan "Requested"; tidak dihitung sebagai antrean PO. PO berstatus `ACCEPTED` berlabel "Accepted", `ON_CHECKED` berlabel "On Checked". Ditemukan Codex pada putaran 1 dan diperbaiki sebagai F-26 | W | P1 |
 
 ### 5.4 Alur bisnis P0 lintas role (semua W, tenant fixture saja)
 
@@ -259,6 +260,7 @@ Uji mutasi pada salinan kerja terpisah (jangan dikomit). Setelah tiap mutasi jal
 | CX-MUT-04 | `BULK_ACCEPT_MIN_SCORE` di `src/utils/materialNameMatch.js` diubah dari `0.85` menjadi `0.1` | `materialNameMatch.test.js` | 2 gagal dari 17 |
 | CX-MUT-05 | `splitFullBroken` di `src/utils/opnameImportUnits.js`: `const full = Math.floor(value + 1e-9)` diganti `const full = value` | `opnameImportUnits.test.js` | 1 gagal dari 17 |
 | CX-MUT-06 | Tambahkan `'Owner'` dan `'Admin / Owner'` ke `allowedRoles` rute `/superadmin` di `src/App.jsx` | Suite unit penuh (1 tes gagal) dan e2e `P0 Owner` | 1 gagal dari 601 pada suite penuh; e2e `P0 Owner` gagal |
+| CX-MUT-07 | Hapus cabang `CLOSED_REJECTED` pada `getWorkflowStatusVisual` di `src/services/modules/roleBoundaryUtils.js` | `src/components/__tests__/poStatusVisualDashboard.test.jsx` | 6 gagal dari 8 |
 
 Hasil kolom terakhir adalah hasil pembuat dokumen. Codex mengulangnya sendiri; angka yang berbeda dari kolom itu layak dicatat. Setelah tiap mutasi, kembalikan berkas (`git checkout -- <berkas>`) dan pastikan `git status` bersih sebelum mutasi berikutnya.
 
@@ -326,7 +328,7 @@ Setiap PASS pada kasus P0 minimal E2. Kasus ledger dan saldo (CX-FLOW-*) minimal
 
 | Rekomendasi | Syarat |
 |---|---|
-| **GO** | L0 hijau (601 tes, build, 0 error lint, e2e 22/22); semua kasus P0 R berstatus PASS; 0 temuan P0 dan 0 temuan P1 terbuka pada halaman presentasi; CX-SWEEP-01 bersih untuk keenam role; CX-DATA-06 = 0 label QA; CX-SEC-01 sampai 05 PASS |
+| **GO** | L0 hijau (609 tes, build, 0 error lint, e2e 22/22); semua kasus P0 R berstatus PASS; 0 temuan P0 dan 0 temuan P1 terbuka pada halaman presentasi; CX-SWEEP-01 bersih untuk keenam role; CX-DATA-06 = 0 label QA; CX-SEC-01 sampai 05 PASS |
 | **GO DENGAN CATATAN** | Syarat GO terpenuhi kecuali: kasus W atau kasus yang butuh workbook berstatus BLOCKED (bukan FAIL), atau ada temuan P2/P3. Catatan wajib menyebut apa yang tidak terbukti |
 | **NO-GO** | Ada satu saja: FAIL pada kasus P0, temuan P0 terbuka, temuan P1 pada halaman presentasi, CX-ENV-02 gagal, atau L0 merah |
 
@@ -486,3 +488,9 @@ Pasca uji:
 - [ ] Bagian "Data yang dibuat" lengkap (atau tertulis "tidak ada")
 - [ ] Bagian "Permintaan tulis yang digugurkan" terisi
 - [ ] Tidak ada push ke `main`, tidak ada PR yang tidak diminta
+
+## Riwayat putaran
+
+| Putaran | Commit yang diuji | Hasil | Tindak lanjut |
+|---|---|---|---|
+| 1 (20 Des 2026) | `4eae30e` | 52 kasus: 13 PASS, 1 FAIL, 29 PARTIAL, 9 BLOCKED. NO-GO untuk presentasi klien. FAIL: Dashboard Central melabeli PO `CLOSED_REJECTED` sebagai "Requested". Sweep enam akun demo terblokir (secret demo belum ada di runner) | F-26 diperbaiki di cabang kerja (CX-REG-15 dan CX-MUT-07 ditambahkan). Putaran 2 harus mengulang CX-REG-15, CX-SWEEP-01 untuk keenam role, dan kasus PARTIAL yang bisa dibuka |
