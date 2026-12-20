@@ -24,7 +24,5 @@
     "20261222000000",
     "20261222000001"
   ],
-  "purpose": "staging-qa",
-  "frontend_patch": "f22-purchase-master-price",
-  "patch_sha256": "3826a1fc37eb0e5df37b36128917bb8f5b780e2095d4b0a72b9549dbbc490ab2"
+  "purpose": "staging-qa"
 }

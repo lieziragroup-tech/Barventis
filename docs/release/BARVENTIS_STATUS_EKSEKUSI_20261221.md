@@ -49,6 +49,7 @@ Lapisan bukti dipisah supaya tidak tertukar:
 | F-20 | Sheet MARKETLIST ikut terdaftar pada opname; kolom TOTAL pembelian yang diketik manual (4 baris, Rp106.000) tidak terdeteksi; satuan pembelian yang tak bisa dikonversi menggagalkan penyimpanan di RPC | `sheetExclude` untuk MARKETLIST; peringatan TOTAL vs QTY x harga (sistem memakai QTY x harga); satuan yang tak bisa dikonversi menunggu keputusan faktor (qty dikali N, harga dibagi N), bukan diganti label | **Live di Vercel** (verifikasi produksi, lihat "Keadaan rilis produksi"). Tes otomatis dan browser lokal |
 | F-21 | Tampilan kuantitas opname dibulatkan ke bilangan bulat (`toFixed(0)`): 0,2 pck tampil 0 dengan selisih 0 (bug lama) | `formatQty` (maks. 3 desimal) pada buku, fisik, selisih, dan ringkasan | **Live di Vercel** (verifikasi produksi, lihat "Keadaan rilis produksi"). Browser lokal: Cinamon powder total 0,2 |
 | F-22 | Impor pembelian menyimpan harga file sebagai harga master tanpa pemeriksaan harga (mis. Nutrijelly Lychee Rp50.000 vs master Rp5.600) sehingga HPP resep bergeser diam-diam | Peringatan penyimpangan harga >25% (per satuan master) di panel peringatan impor | **Live di Vercel** (verifikasi produksi, lihat "Keadaan rilis produksi"). Tes otomatis dan browser lokal: 3 baris ditandai pada workbook Oktober |
+| F-23 | Pembelian (termasuk impor) menimpa `price/new_price` master dengan harga nota, sehingga HPP resep dan nilai stok bergeser tiap pembelian. Dikerjakan Codex dan disebut "F-22" pada WBS v29 miliknya; di repo diberi nomor F-23 karena F-22 sudah dipakai peringatan harga | DB: migrasi `20261222000001` (RPC `atomic_record_purchase_location_wac` tidak lagi mengubah harga master). Klien: Master Bahan hanya mengirim harga bila diubah eksplisit, audit pembelian tidak ditulis ulang pada retry duplikat, teks peringatan harga diperbarui | **DB live** (versi `20261220092455`, diverifikasi MD5 dengan berkas repo). **Klien: belum di Vercel** sampai push ke `main` disetujui. Bukti Codex di Vercel Preview `5f7e79b`: 6 dari 6 pemeriksaan lulus; spot-check DB oleh saya: nota #958 2 pck x Rp110.000, `prev_unit_price` Rp220.000, harga master akhir Rp240.000 (edit eksplisit) |
 
 ### Hasil verifikasi per perbaikan keamanan (rolled-back, akun demo asli)
 
@@ -83,7 +84,7 @@ Catatan: "Bar Kasuna" diuji lewat profil `barista.kasuna@umatis.id` (terhubung k
 
 ## 5. Tes otomatis dan build
 
-- Vitest penuh: **48 berkas, 591 tes lulus**.
+- Vitest penuh: **49 berkas, 596 tes lulus**.
 - ESLint pada berkas yang diubah: 0 error (peringatan lama tetap ada).
 - `npm run build`: lulus.
 - Tes baru: `retestDecisions20Des`, `hardening21Des` (31), `superAdminPanel.destructive` (6), `confirmDialogPrompt`, `systemAdminHubTabs` (4), `periodLockDelete22Des` (10), `excelImportParsing` (18), `BulkImport.workbookSheets` (5), `materialNameMatch` (17), `opnameImportUnits` (17), `opnameImportApply` (10), `purchaseImportChecks` (15), `BulkImport.resolutions` (8).
