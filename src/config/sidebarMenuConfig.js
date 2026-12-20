@@ -13,7 +13,10 @@ import {
   Building2,
   AlertCircle,
   Users,
-  Tag
+  Tag,
+  FileSpreadsheet,
+  ScrollText,
+  ShieldAlert
 } from 'lucide-react';
 
 /**
@@ -41,6 +44,24 @@ export function getSidebarGroupsForRole({
           label: 'Kelola Tenant',
           subtitle: 'Kelola database dan lisensi resto',
           icon: Building2
+        },
+        {
+          to: '/superadmin/reset-approvals',
+          label: 'Persetujuan Reset',
+          subtitle: 'Setujui atau tolak permintaan reset data tenant',
+          icon: ShieldAlert
+        },
+        {
+          to: '/superadmin/logs',
+          label: 'Log Audit Sistem',
+          subtitle: 'Jejak tindakan lintas tenant',
+          icon: ScrollText
+        },
+        {
+          to: '/superadmin/templates',
+          label: 'Template POS',
+          subtitle: 'Pemetaan kolom Excel POS',
+          icon: FileSpreadsheet
         }
       ]
     });

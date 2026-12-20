@@ -1,4 +1,5 @@
-import { confirmAction } from '../../utils/confirmDialog';
+import { confirmAction, promptAction } from '../../utils/confirmDialog';
+import { describeResetOutcome } from './resetOutcome';
 /* eslint-disable react-hooks/set-state-in-effect */
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { supabase } from '../../lib/supabase';
@@ -227,11 +228,18 @@ export default function SuperAdminPanel({ tab }) {
       return;
     }
     
-    // Konfirmasi ganda
-    const confirmName = 'Revisi sesuai catatan review';
-    
+    // Konfirmasi ganda: nama tenant harus diketik persis (tombol baru aktif bila cocok).
+    const confirmName = await promptAction({
+      title: 'Hapus permanen tenant',
+      message: `PERINGATAN!\nMenghapus tenant ini akan MENGHAPUS SEMUA transaksi, material, dan resep milik "${tenant.company_name}". Tindakan ini tidak dapat dibatalkan.\n\nKetik "${tenant.name}" untuk melanjutkan:`,
+      placeholder: tenant.name,
+      expected: tenant.name,
+      confirmLabel: 'Hapus permanen',
+      tone: 'danger',
+    });
+    if (confirmName === null) return; // dibatalkan
     if (confirmName !== tenant.name) {
-      if (confirmName !== null) displayToast('Penghapusan dibatalkan: Nama tenant tidak cocok.', 'error');
+      displayToast('Penghapusan dibatalkan: Nama tenant tidak cocok.', 'error');
       return;
     }
 
@@ -458,28 +466,24 @@ export default function SuperAdminPanel({ tab }) {
   // (typed tenant name) rather than a plain window.confirm.
   const handleApproveReset = async (request) => {
     const tenantLabel = request.tenants?.company_name || request.tenants?.name || request.tenant_id;
-    const typed = 'Revisi sesuai catatan review';
+    const typed = await promptAction({
+      title: 'Setujui reset data tenant',
+      message: `Anda akan MENYETUJUI penghapusan data untuk resto "${tenantLabel}". Tindakan ini PERMANEN dan TIDAK BISA dibatalkan.\n\nKetik ulang nama resto di atas untuk melanjutkan:`,
+      placeholder: String(tenantLabel),
+      expected: String(tenantLabel),
+      confirmLabel: 'Setujui & hapus data',
+      tone: 'danger',
+    });
     if (typed === null) return; // cancelled
-    if (typed.trim() !== tenantLabel) {
+    if (typed.trim() !== String(tenantLabel)) {
       displayToast('Nama resto tidak cocok — persetujuan dibatalkan demi keamanan.', 'error');
       return;
     }
     try {
       setProcessingRequestId(request.id);
       const result = await api.reviewTenantResetRequest(request.id, true);
-      if (result?.status === 'executed') {
-        const parts = Object.entries(result.result || {})
-          .filter(([, count]) => count > 0)
-          .map(([table, count]) => `${table}: ${count}`);
-        displayToast(
-          parts.length > 0
-            ? `Reset untuk "${tenantLabel}" berhasil dieksekusi. Baris terhapus — ${parts.join(', ')}.`
-            : `Reset untuk "${tenantLabel}" dieksekusi, tapi tidak ada baris yang terhapus (data mungkin sudah kosong).`,
-          'success'
-        );
-      } else {
-        displayToast(`Reset untuk "${tenantLabel}" GAGAL dieksekusi: ${result?.error || 'unknown error'}`, 'error');
-      }
+      const outcome = describeResetOutcome(result, tenantLabel);
+      displayToast(outcome.message, outcome.ok ? 'success' : 'error');
       fetchData();
     } catch (err) {
       displayToast('Gagal memproses persetujuan: ' + err.message, 'error');
@@ -1175,6 +1179,7 @@ export default function SuperAdminPanel({ tab }) {
                     pending: { bg: colors.warningGlow, fg: colors.warning, label: 'Menunggu Persetujuan' },
                     approved: { bg: colors.successGlow, fg: colors.success, label: 'Disetujui & Dieksekusi' },
                     executed: { bg: colors.successGlow, fg: colors.success, label: 'Disetujui & Dieksekusi' },
+                    completed: { bg: colors.successGlow, fg: colors.success, label: 'Disetujui & Dieksekusi' },
                     rejected: { bg: colors.dangerGlow, fg: colors.danger, label: 'Ditolak' },
                     failed: { bg: colors.dangerGlow, fg: colors.danger, label: 'Gagal Dieksekusi' },
                   }[r.status?.toLowerCase()] || { bg: 'rgba(0,0,0,0.05)', fg: colors.textMuted, label: r.status };

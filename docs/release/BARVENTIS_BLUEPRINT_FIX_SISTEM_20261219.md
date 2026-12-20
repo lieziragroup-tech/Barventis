@@ -182,3 +182,7 @@ Urutan: jalankan migrasi di staging, lalu ulangi hanya langkah ini (build baru h
 - Verifikasi lokal: `npx vitest run` (semua tes), `npx eslint <berkas yang diubah>`, `npm run build`, dan `PGHOST=... bash supabase/tests/retest-p0-ibt/run.sh` (PostgreSQL lokal sekali pakai; database `bvtest` dihapus dan dibuat ulang).
 - Rollback database: jalankan ulang definisi fungsi lama dari `20261213000000_central_flow_readiness.sql` (dispatch), `20261211000001_internal_roles_po_and_receipts.sql` (receive), dan `20261214010600_owner_dashboard_finance.sql` (Owner). Kolom baru nullable dan boleh dibiarkan.
 - Rollback klien: revert commit; tidak ada perubahan skema klien.
+
+## Pembaruan 20–21 Des 2026
+
+Task 8–10 (F-5, F-6, O-a, O-b, O-e) sudah diputuskan pemilik dan dieksekusi atau dinyatakan tanpa perubahan. Penambahan di luar rencana awal: hardening keamanan DB (S-1, S-1b, S-2, S-3), pemulihan konfirmasi destruktif Superadmin (F-8..F-10), tab Cabang untuk Owner (F-11) dan penundaan RPC ampas (F-13). Lihat `BARVENTIS_STATUS_EKSEKUSI_20261221.md` untuk bukti, migrasi dan butir yang masih terbuka.

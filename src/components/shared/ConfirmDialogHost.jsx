@@ -2,21 +2,27 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
 import { CONFIRM_EVENT } from '../../utils/confirmDialog';
 
+// Hasil bila dialog dibatalkan/digantikan: null untuk prompt (isian), false untuk konfirmasi biasa.
+const cancelResult = (request) => (request && request.kind === 'prompt' ? null : false);
+
 /**
  * Clean, minimalist, accessible global confirmation modal host.
- * Mounted once in App.jsx to replace all native window.confirm() popups.
+ * Mounted once in App.jsx to replace all native window.confirm() and window.prompt() popups.
  */
 export default function ConfirmDialogHost() {
   const [req, setReq] = useState(null);
+  const [value, setValue] = useState('');
   const pending = useRef(null);
   const dialogRef = useRef(null);
   const cancelRef = useRef(null);
+  const inputRef = useRef(null);
 
   useEffect(() => {
     const handler = ({ detail }) => {
       if (!detail) return;
-      pending.current?.resolve(false);
+      if (pending.current) pending.current.resolve(cancelResult(pending.current));
       pending.current = detail;
+      setValue('');
       setReq(detail);
     };
 
@@ -25,7 +31,7 @@ export default function ConfirmDialogHost() {
     return () => {
       window.__bvConfirmHostMounted = false;
       window.removeEventListener(CONFIRM_EVENT, handler);
-      pending.current?.resolve(false);
+      if (pending.current) pending.current.resolve(cancelResult(pending.current));
       pending.current = null;
     };
   }, []);
@@ -34,19 +40,30 @@ export default function ConfirmDialogHost() {
     const dialog = dialogRef.current;
     if (!req || !dialog) return;
     if (!dialog.open) dialog.showModal();
-    cancelRef.current?.focus();
+    if (req.kind === 'prompt') inputRef.current?.focus();
+    else cancelRef.current?.focus();
   }, [req]);
 
   if (!req) return null;
 
   const isDanger = req.tone === 'danger' || /hapus|delete|reset|batalkan/i.test(req.message || '');
 
-  const closeWith = (result) => {
+  const isPrompt = req.kind === 'prompt';
+  const trimmed = value.trim();
+  const confirmDisabled = isPrompt && (
+    (req.expected !== null && req.expected !== undefined && trimmed !== req.expected)
+    || (req.required && !trimmed)
+  );
+
+  // confirmed=true: konfirmasi (prompt mengembalikan isian); false: batal (prompt mengembalikan null).
+  const closeWith = (confirmed) => {
     if (pending.current !== req) return;
+    if (confirmed && confirmDisabled) return;
     pending.current = null;
     dialogRef.current?.close();
     setReq(null);
-    req.resolve(result);
+    setValue('');
+    req.resolve(isPrompt ? (confirmed ? trimmed : null) : confirmed);
   };
 
   return (
@@ -93,9 +110,30 @@ export default function ConfirmDialogHost() {
           </button>
         </div>
 
-        <p id="bv-confirm-message" className="text-sm text-[var(--text-secondary)] leading-relaxed m-0 mb-5 whitespace-pre-line">
+        <p id="bv-confirm-message" className={`text-sm text-[var(--text-secondary)] leading-relaxed m-0 whitespace-pre-line ${isPrompt ? 'mb-3' : 'mb-5'}`}>
           {req.message}
         </p>
+
+        {isPrompt && (
+          <input
+            ref={inputRef}
+            type="text"
+            value={value}
+            onChange={(event) => setValue(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                closeWith(true);
+              }
+            }}
+            placeholder={req.placeholder || ''}
+            aria-labelledby="bv-confirm-title"
+            aria-describedby="bv-confirm-message"
+            autoComplete="off"
+            spellCheck={false}
+            className="w-full mb-5 px-3 py-2.5 text-sm rounded-lg border border-[var(--border)] bg-[var(--bg-primary)] text-[var(--text-primary)] min-h-[44px]"
+          />
+        )}
 
         <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
           <button
@@ -109,11 +147,14 @@ export default function ConfirmDialogHost() {
           <button
             type="button"
             onClick={() => closeWith(true)}
+            disabled={confirmDisabled}
             className="btn px-4 py-2.5 text-sm font-bold min-h-[44px]"
             style={{
               background: isDanger ? '#dc2626' : 'var(--accent)',
               color: '#ffffff',
               border: 'none',
+              opacity: confirmDisabled ? 0.5 : 1,
+              cursor: confirmDisabled ? 'not-allowed' : 'pointer',
             }}
           >
             {req.confirmLabel}

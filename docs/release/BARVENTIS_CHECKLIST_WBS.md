@@ -370,6 +370,44 @@ Build `ecb2d28` pada https://barventis-v2.vercel.app, enam akun demo, web stagin
 - [ ] **Sign-off QA, pemilik proses dan maintainer · belum ada.**
 - [ ] **Keputusan rilis · NO-GO.**
 
+### Tindak lanjut keputusan pemilik dan hardening · 20–21 Desember 2026
+
+Rincian, bukti dan lapisan uji: BARVENTIS_STATUS_EKSEKUSI_20261221.md. Lapisan: DB live (migrasi sudah diterapkan), browser lokal dengan Supabase live, dan tes otomatis. Kode klien belum dideploy ke Vercel sampai dipush. Keputusan rilis tetap tergantung G1 penuh, G3 dan sign-off.
+
+#### WBS-04 · Transfer antar cabang
+- [x] **F-2 / F-4 / F-7 · PASS (DB live + browser lokal).** Alur Head Bar BSD minta, Central kirim, Bar BSD terima dengan foto: satu OUT Central −1 @ Rp9 (WAC), satu IN Resto +1 @ Rp9, audit `INTER_BRANCH_DISPATCH` dan `INTER_BRANCH_RECEIVE`, dialog terima menampilkan nama bahan dan satuan.
+- [x] **F-5 · Keputusan pemilik.** Hanya foto bukti terima dan jumlah diterima yang wajib. Tanpa perubahan kode.
+- [ ] **F-1 · Masih terbuka.** Penyebab saldo/ledger Central basi belum terbukti.
+
+#### WBS-03 · Penerimaan dan penutupan PO
+- [x] **F-6 · Keputusan pemilik: PO merujuk stok masuk (jumlah diterima).** Perilaku dipertahankan. Tafsir waste pada penerimaan perlu dikonfirmasi pemilik.
+- [x] **O-b · PASS (DB live + browser lokal).** PO ditolak memakai satu acuan `CLOSED_REJECTED`, dijaga migrasi `20261220000000`. Tolak oleh Central lalu "Selesaikan PO" oleh Purchasing berakhir "Selesai (Rejected)".
+
+#### WBS-07 · Laporan dan Stock Ledger
+- [x] **O-a · Selesai.** WAC tampil di samping harga terakhir; kolom stok mengikuti lokasi role.
+- [x] **O-e · Tanpa perubahan.** Dashboard Owner default BSD. Toast checklist PO muncul sekitar 5 detik setelah simpan karena unggah foto.
+- [x] **F-13 · Selesai.** RPC ampas Berita Acara tidak lagi dipanggil dengan cabang kosong oleh peran cabang (sebelumnya 403 dua kali per kunjungan).
+- [ ] **O-c · Menunggu berkas pemilik.**
+- [ ] **ESB dan closing · Menunggu berkas pemilik.**
+
+#### WBS-01 · Akses dan isolasi (keamanan DB)
+- [x] **S-1 · Live.** `anon` tidak lagi dapat mengeksekusi `factory_reset_atomic`, `request_tenant_reset`, `bulk_pos_sync`; approve reset hanya Superadmin.
+- [x] **S-3 · Live.** Permintaan reset hanya lewat RPC; approve hanya untuk `PENDING`.
+- [x] **S-2 · Live.** 17 fungsi `SECURITY DEFINER` ber-`p_tenant_id` kini menolak tenant bukan miliknya; hapus dan salin cabang khusus Owner/Superadmin.
+- [x] **S-1b · Live.** 17 RPC penulis tidak lagi dapat dieksekusi `anon`.
+- [x] **Isolasi RLS antar cabang dan tenant · PASS (DB live, simulasi role).** Head Bar dan Bar BSD/Kasuna, Central, Purchasing, Owner; tidak ada baris tenant lain.
+- [ ] **T-5 · Audit lanjutan** fungsi legacy yang sudah punya cek identitas parsial.
+- [ ] **Bar Kasuna di browser · BLOCKED.** `bar.kasuna@umatis.id` tidak terhubung ke cabang; kredensial `barista.kasuna@umatis.id` bukan akun demo.
+
+#### WBS-08 · Administrasi tenant
+- [x] **F-8 / F-9 / F-10 · Selesai (tes komponen + browser lokal).** Konfirmasi ketik-nama, alasan tolak, rute dan hasil `COMPLETED` Superadmin.
+- [x] **F-11 · Selesai (tes + browser lokal).** Owner mengelola cabang lewat tab "Cabang": tambah, buka Salin Data, hapus dengan ketik kode, tanpa sisa data.
+- [ ] **F-12 · Keputusan.** Menu "Pengaturan" Head Bar buntu (cek `sub_role` tidak cocok).
+- [ ] **T-1 / T-2 · Keputusan.** "Reset Data Permanen" lama di panel Akses & Toko dan tidak ada UI `requestTenantReset`.
+- [ ] **T-3 · Audit untuk `delete_tenant_permanently` dan `approve_tenant_reset`.**
+- [ ] **T-4 / T-6 · Backup dan restore.** `restore_tenant_backup_atomic` hanya stub; tidak ada bukti restore.
+- [ ] **Superadmin · Pengujian manual pemilik** memakai BARVENTIS_QA_CHECKLIST_SUPERADMIN_20261221.md.
+
 ### Kartu review per PR
 
 - [ ] Tujuan tunggal, ID WBS/TC, branch, file yang disentuh, serta oracle yang telah disetujui.

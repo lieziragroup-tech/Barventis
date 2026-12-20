@@ -68,6 +68,9 @@ export default function BeritaAcaraMonthly() {
   const [sixMonthBreakageHistory, setSixMonthBreakageHistory] = useState([]);
 
   const isHeadBar = resolveInternalRole(activeUser) === 'Head Bar';
+  // RPC ampas produksi hanya menerima p_branch_id kosong dari Owner/Super Admin; peran cabang
+  // wajib menunggu cabang aktif terpilih (kalau tidak, DB menolak 403 pada render pertama).
+  const seesAllBranches = ['Admin / Owner', 'Super Admin'].includes(resolveInternalRole(activeUser));
   const activeTenantId = activeUser?.tenant_id;
   const activeUserName = activeUser?.name;
 
@@ -227,7 +230,7 @@ export default function BeritaAcaraMonthly() {
       // ignore asset_opname_items error
     }
 
-    if (activeTenantId) {
+    if (activeTenantId && (activeBranchId || seesAllBranches)) {
       const { data, error } = await supabase.rpc('get_production_residues_v18', {
         p_tenant_id: activeTenantId,
         p_branch_id: activeBranchId || null,
@@ -239,7 +242,7 @@ export default function BeritaAcaraMonthly() {
     }
 
     return { syncedWaste, syncedBreakage, canceledIds, residueUnavailable };
-  }, [activeBranchId, activeTenantId, activeUserName, stock]);
+  }, [activeBranchId, activeTenantId, activeUserName, seesAllBranches, stock]);
 
   // Auto-load BA tersimpan + otomatis isi rekap dari database jika belum disimpan / masih kosong
   const loadSavedBaDocument = useCallback(async (targetPeriod) => {

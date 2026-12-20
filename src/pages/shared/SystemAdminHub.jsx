@@ -1,6 +1,6 @@
 import { lazyWithRetry } from '../../utils/lazyWithRetry';
 import React, { Suspense, useState } from 'react';
-import { BookOpen, Settings, Database, ShieldAlert, Eye, EyeOff } from 'lucide-react';
+import { BookOpen, Settings, Database, ShieldAlert, Eye, EyeOff, Store } from 'lucide-react';
 import TabContainer from '../../components/shared/TabContainer';
 import { useAuth } from '../../contexts/AuthContext';
 
@@ -12,6 +12,7 @@ const BackupCenter = lazyWithRetry(() => import('./BackupCenter'));
 const TABS = [
   { key: 'stock-ledger', label: 'Buku Stok', icon: BookOpen },
   { key: 'config', label: 'Akses & Toko', icon: Settings },
+  { key: 'branches', label: 'Cabang', icon: Store },
   { key: 'audit-backup', label: 'Backup & Keamanan', icon: Database },
 ];
 
@@ -25,13 +26,15 @@ const Loading = () => (
 );
 
 // McCabe-safe pure helper (V(G) <= 6)
+// Tab 'branches' (kelola cabang) khusus Owner: panel penuh 'config' memuat reset data & undangan
+// lama sehingga tidak dibuka untuk Owner. Peran yang sudah punya 'config' sudah memuat sub-menu Cabang.
 export function resolveSystemAdminTabs(activeUser) {
   const rawRole = String(activeUser?.role || '').trim().toLowerCase();
   const subRole = String(activeUser?.sub_role || '').trim().toLowerCase();
   const canManageConfig = HEAD_BAR_OR_SUPER.has(rawRole) || subRole === 'head bar';
   const canViewAudit = OWNER_ROLES.has(rawRole) || canManageConfig;
 
-  if (canManageConfig) return { visibleTabs: TABS, canViewAudit };
+  if (canManageConfig) return { visibleTabs: TABS.filter(t => t.key !== 'branches'), canViewAudit };
   if (canViewAudit) return { visibleTabs: TABS.filter(t => t.key !== 'config'), canViewAudit };
   return { visibleTabs: TABS.filter(t => t.key === 'stock-ledger'), canViewAudit: false };
 }
@@ -83,6 +86,7 @@ export default function SystemAdminHub() {
         <Suspense fallback={<Loading />}>
           {activeTab === 'stock-ledger' && <StockLedger readOnly={String(activeUser?.role || '').trim().toLowerCase() === 'purchasing'} />}
           {activeTab === 'config' && <TenantAdminPanel />}
+          {activeTab === 'branches' && <TenantAdminPanel onlyTabs={['branches']} />}
           {activeTab === 'audit-backup' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
               <BackupCenter />

@@ -1,0 +1,122 @@
+# Barventis · Status Eksekusi Lanjutan (20–21 Des 2026)
+
+Tindak lanjut dari `BARVENTIS_RETEST_P0_LINTAS_ROLE_20261219.md`, `BARVENTIS_PRD_FIX_RILIS_20261219.md` dan jawaban pemilik atas 12 pertanyaan. Semua data uji adalah data uji (tenant `test1`, "Resto Umatis"). Tidak ada kata sandi, token, atau tautan bertanda tangan di dokumen ini.
+
+Lapisan bukti dipisah supaya tidak tertukar:
+
+- **DB live** = project Supabase "Barventis" (`nooqzgaagmiaykxjqoaj`), migrasi sudah diterapkan langsung.
+- **Browser lokal** = kode di repo ini dijalankan lokal (Vite) tetapi memakai Supabase live dan akun demo.
+- **Tes otomatis** = Vitest, tanpa jaringan.
+- **Belum di Vercel**: kode klien pada dokumen ini belum dideploy sampai Anda push. Matriks 86 TC (`..._20261219.csv`) sengaja **tidak** diubah putaran ini, karena belum ada eksekusi TC pada build yang terpasang.
+
+## 1. Keputusan pemilik → hasil
+
+| Butir | Keputusan | Hasil | Bukti |
+|---|---|---|---|
+| F-3 | Pengeluaran Owner tidak menghitung OUT mutasi antar cabang | Sudah berlaku (migrasi `20261219000000`, live) | DB: laporan Des Rp56.038 cocok hitungan independen (19 Des) |
+| F-4 | Dispatch bernilai WAC | Sudah berlaku. Putaran ini: Central OUT −1 @ Rp9 (tx-3328), Resto IN +1 @ Rp9 (tx-3329). Sebelum perbaikan OUT bernilai 0 (tx-3323) | DB live + browser lokal |
+| F-2 | Audit dispatch/receive | `INTER_BRANCH_DISPATCH` dan `INTER_BRANCH_RECEIVE` tercatat pada alur baru (05:40 dan 05:42 UTC) | DB live + browser lokal |
+| F-7 | Form terima menampilkan nama dan satuan | Dialog memuat "QA Staging Isolasi Cabang D 20261211", dikirim 1, diterima 1, satuan pck | Tangkapan layar browser lokal |
+| F-5 | Hanya foto bukti terima dan jumlah diterima yang wajib; foto pengirim tidak | Perilaku sudah demikian; tidak ada perubahan kode | Browser 19 Des + tes |
+| F-6 | PO merujuk stok masuk | Stok masuk = jumlah diterima, perilaku dipertahankan. **Tafsir saya**: waste pada penerimaan tidak dipotong lagi dari stok masuk. Koreksi bila maksud Anda lain | Tidak ada perubahan |
+| O-a | WAC di samping harga terakhir; kolom stok mengikuti lokasi role | Selesai (commit `4d9d2f0`) | Tes + browser lokal |
+| O-b | PO ditolak = satu acuan (`CLOSED_REJECTED`) dan cek dampak ke kasus lain | Selesai: klien memakai satu acuan, migrasi `20261220000000` menjaga di DB (live). PO `INV-20261219-001` berakhir `CLOSED_REJECTED`; "Total Belanja" lokal Rp209.043 (produksi lama Rp259.047 karena ikut menghitung PO ditolak) | DB live + browser lokal |
+| O-e | Dashboard Owner default BSD, bukan semua cabang | Sudah berlaku; "Semua Cabang" tidak disimpan, pilihan cabang per tab. Toast checklist PO muncul sekitar 5 detik setelah Simpan (unggah foto) dan tampil 4 detik: bukan defect | Browser lokal |
+| O-c | Anda akan kirim berkas | **Menunggu berkas** | - |
+| ESB / closing | Berkas akan dilampirkan | **Menunggu berkas** | - |
+| Superadmin | Anda cek sendiri | Checklist `BARVENTIS_QA_CHECKLIST_SUPERADMIN_20261221.md` disiapkan, dengan fixture tenant `qafixture20des` | - |
+| Bar / Head Bar per cabang, RLS terpisah | Dibuktikan lewat simulasi role di DB live (bagian 4) | PASS | DB live |
+
+## 2. Temuan baru dan perbaikannya
+
+| ID | Temuan | Perbaikan | Status |
+|---|---|---|---|
+| F-8 | Konfirmasi ketik-nama untuk hapus tenant dan setujui reset hilang; alasan tolak penyesuaian stok tidak diminta | `promptAction` + `ConfirmDialogHost` mode prompt; `SuperAdminPanel` wajib ketik nama; `StockAdjustments` wajib alasan | Fix, tes 6/6 + mutasi (5/6 gagal di kode lama) |
+| F-9 | Rute Superadmin `logs` dan `reset-approvals` tidak terdaftar | Rute dan 4 menu Superadmin ditambahkan; Owner/Purchasing/Head Bar ke `/unauthorized` | Fix, browser lokal |
+| F-10 | Hasil reset `COMPLETED` tidak dikenali | `describeResetOutcome` | Fix, tes |
+| S-1 | `anon` boleh mengeksekusi `factory_reset_atomic`, `request_tenant_reset`, `bulk_pos_sync`; `approve_tenant_reset` bisa dipakai non-Superadmin | Migrasi `20261221000000` | **Live**, diverifikasi |
+| S-3 | Role apa pun (Head Bar, Bar, Purchasing, Central) bisa `INSERT` langsung ke `tenant_reset_requests` dengan status APPROVED; `approve_tenant_reset` tidak memeriksa status | Migrasi `20261221000001`: policy INSERT dihapus, approve hanya untuk `PENDING` | **Live**, diverifikasi |
+| S-2 | 17 fungsi `SECURITY DEFINER` ber-`p_tenant_id` tanpa cek identitas. `delete_branch_cascade_v16` bahkan tanpa otorisasi sama sekali (Head Bar dapat menghapus seluruh data cabang lewat modal UI karena RPC melewati RLS `branches`) | Migrasi `20261221000002`: `bv_assert_tenant_scope_v21` disuntikkan sebagai penginisialisasi DECLARE (agar tidak tertelan `EXCEPTION WHEN OTHERS`); `clone_branch_data` dan `delete_branch_cascade_v16` khusus Owner/Superadmin | **Live**, diverifikasi |
+| S-1b | 17 fungsi penulis lain masih bisa dieksekusi `anon` | Migrasi `20261221000003` mencabut `PUBLIC`/`anon` | **Live**, diverifikasi |
+| F-11 | Owner tidak punya UI untuk tambah/ubah/hapus cabang (tab "Akses & Toko" hanya untuk Head Bar/Supervisor/Superadmin) | Tab "Cabang" khusus Owner pada Pengaturan (`TenantAdminPanel onlyTabs`). Panel penuh tidak dibuka untuk Owner karena memuat "Reset Data Permanen" lama | Fix, tes 4/4 + browser lokal |
+| F-13 | Berita Acara memanggil RPC ampas dengan cabang kosong pada render pertama → 403 dua kali per kunjungan Head Bar (data akhirnya benar) | Panggilan ditunda sampai cabang aktif ada (Owner/Superadmin tetap boleh cabang kosong) | Fix, browser lokal: 0 respons ≥400 |
+
+### Hasil verifikasi per perbaikan keamanan (rolled-back, akun demo asli)
+
+- **S-3**: INSERT langsung oleh Head Bar ditolak (42501). `request_tenant_reset` oleh Head Bar ditolak. Owner mengajukan untuk tenantnya: berhasil. Owner approve: ditolak ("Hanya Super Admin"). Superadmin approve/reject pada baris `COMPLETED`/`APPROVED` ditolak ("sudah diproses"). Approve `PENDING` → `COMPLETED`; reject `PENDING` → `REJECTED`; approve kedua pada baris yang sama ditolak. Tidak ada sisa data.
+- **S-2**: Head Bar hapus cabang ditolak (pesan khusus Owner). Head Bar `generate_invoice_number` tenant lain ditolak. Bar Kasuna `clone_branch_data` dan `atomic_record_waste` tenant lain ditolak. Owner `delete_branch_cascade_v16` dan `bulk_pos_sync` tenant lain ditolak (42501 keras). Owner hapus cabang fixture tenantnya sendiri: berhasil. Purchasing `generate_invoice_number` tenantnya: berhasil. Superadmin lolos. Pemanggil tanpa `auth.uid()` lolos (jalur internal). Skrip rollback mengembalikan 17 fungsi identik byte-per-byte (md5).
+- **Klien**: semua pemanggilan `p_tenant_id` di `src/` memakai tenant sesi (`requireTenantId`, `getActiveTenantId`, `ctx.tenantId`), jadi tidak ada pemanggil sah yang kena guard baru.
+
+## 3. Pengujian browser lokal setelah S-1/S-1b/S-2 (Supabase live, akun demo)
+
+| Alur | Hasil |
+|---|---|
+| Owner: Pengaturan → Cabang → Tambah → Salin Data (membuka modal) → Hapus dengan ketik kode | Berhasil; tombol hapus nonaktif sebelum centang; kode salah menolak; sesudah hapus daftar kembali 3 cabang; tidak ada sisa di DB; 0 respons ≥400 |
+| Navigasi menu seluruh role (Head Bar BSD, Head Bar Kasuna, Bar BSD, Bar tanpa cabang, Central, Purchasing, Owner) | 0 respons ≥400 dan 0 error halaman, kecuali F-13 (sudah diperbaiki, diuji ulang) |
+| Alur transfer: Head Bar BSD minta → Central kirim → Bar BSD terima dengan foto | Berhasil; 1 OUT, 1 IN, 2 audit |
+
+## 4. RLS antar cabang dan tenant (simulasi role di DB live, dibatalkan)
+
+Pembanding tanpa RLS: transactions BSD 2643 / Kasuna 22 / Central 16 / tanpa cabang 4 / tenant lain 428; materials BSD 147 / Kasuna 6 / Central 3 / tenant lain 650.
+
+| Role | Hasil |
+|---|---|
+| Head Bar BSD, Bar BSD | Hanya baris BSD (transactions 2643, invoices 5 semua RESTO) |
+| Head Bar Kasuna, Bar Kasuna | Hanya baris Kasuna (transactions 22, materials 6, waste 2, opname 1, invoices 0) |
+| Central | Hanya baris Central (transactions 16, materials 3, invoices 10 CENTRAL, purchase_entries 2) |
+| Purchasing | Baris BSD dan 15 PO (CENTRAL 10, RESTO 5) |
+| Owner | Semua cabang tenantnya |
+| Semua role | Tidak ada baris tenant lain (0), tenant terlihat 1 |
+| Ubah role/cabang/status sendiri atau akun lain lewat tabel `users` | Ditolak 42501 pada ketujuh akun |
+| UPDATE lintas cabang pada waste_logs/transactions | 0 baris untuk non-admin |
+
+Catatan: "Bar Kasuna" diuji lewat profil `barista.kasuna@umatis.id` (terhubung ke Kasuna). Akun `bar.kasuna@umatis.id` tetap tidak terhubung ke cabang, dan kredensial `barista.kasuna` tidak sama dengan akun demo, sehingga **tidak ada pengujian browser untuk Bar Kasuna**.
+
+## 5. Tes otomatis dan build
+
+- Vitest penuh: **40 berkas, 491 tes lulus**.
+- ESLint pada berkas yang diubah: 0 error (peringatan lama tetap ada).
+- `npm run build`: lulus.
+- Tes baru: `retestDecisions20Des`, `hardening21Des` (31), `superAdminPanel.destructive` (6), `confirmDialogPrompt`, `systemAdminHubTabs` (4).
+
+## 6. Migrasi yang sudah diterapkan langsung ke Supabase
+
+| Versi | Nama | Berkas rollback |
+|---|---|---|
+| 20261220000000 | `fix_po_rejected_guard_central_stock_rpc` | `supabase/rollback/20261220000000_*` |
+| 20261221000000 | `harden_anon_rpc_reset_approval` | `supabase/rollback/20261221000000_*` |
+| 20261221000001 | `harden_reset_request_integrity` | `supabase/rollback/20261221000001_*` |
+| 20261221000002 | `enforce_tenant_boundary_legacy_rpc` | `supabase/rollback/20261221000002_*` |
+| 20261221000003 | `revoke_anon_remaining_writer_rpc` | `supabase/rollback/20261221000003_*` |
+
+Tabel `supabase_migrations.schema_migrations` mencatat **cap waktu penerapan** sebagai versi (mis. `20261221000002` tercatat sebagai `20261220051413`; nama berkas ada di kolom nama), sama seperti migrasi 19 Des dan sebelumnya. Karena itu `supabase db push` akan menganggap versi berprefiks berkas belum diterapkan. Jangan dijalankan ulang tanpa perlu. Bila terlanjur, kelimanya idempoten (`CREATE OR REPLACE`, `DROP POLICY IF EXISTS`, dan penanda `bv-guard-s2` yang dilewati bila sudah ada).
+
+## 7. Masih terbuka (tidak diubah)
+
+| ID | Butir | Perlu |
+|---|---|---|
+| T-1 | Owner masih punya "Reset Data Permanen" di panel lama (`executeTenantResetImmediate`, hapus dari klien, tanpa Superadmin). Tidak terjangkau dari UI Owner maupun Head Bar saat ini (lihat F-12), tetapi tetap ada di kode untuk Supervisor/Superadmin | Keputusan: hapus atau arahkan ke `request_tenant_reset` |
+| T-2 | Tidak ada UI yang memanggil `requestTenantReset` | Keputusan bersama T-1 |
+| T-3 | `delete_tenant_permanently` dan `approve_tenant_reset` tidak menulis audit | Perlu persetujuan menambah audit |
+| T-4/T-6 | Tidak ada bukti backup/restore. `restore_tenant_backup_atomic` hanya **stub** (memvalidasi parameter lalu mengembalikan true tanpa memulihkan apa pun) | Jangan menjanjikan restore sampai diimplementasikan (WBS-08, G3) |
+| T-5 | Fungsi legacy lain ber-`p_tenant_id` yang sudah punya cek identitas parsial belum diaudit satu per satu untuk gerbang role | Audit lanjutan |
+| F-12 | Menu Head Bar "Pengaturan" (`/sistem?tab=config`) buntu: Head Bar nyata memakai `role=Bar, sub_role=HEAD_BAR`, sedangkan cek memakai `'head bar'`; hanya tab Buku Stok tampil. Head Bar juga memang tidak boleh membuat/menghapus cabang (RLS) | Keputusan: apa yang boleh dilihat Head Bar di Pengaturan |
+| O-g | Dashboard Purchasing memakai kode status lama untuk bucket | Persetujuan mengubah |
+| O-c, O-f, F-1 | Menunggu berkas / penyebab F-1 belum terbukti | - |
+| Info | `audit_logs` (10.133 baris), daftar `users`, dan permintaan reset terbaca tenant-wide oleh semua role, tidak per cabang. `pos_templates` dan `seed_data_files` terbaca `anon` (RLS permisif disengaja untuk templat) | Keputusan scoping |
+| ESB, closing | Menunggu berkas | - |
+| Superadmin | UI hanya diuji lewat tes komponen; pengujian nyata di tangan Anda (checklist) | Eksekusi manual |
+
+## 8. Yang tidak terbukti
+
+- Perilaku UI Superadmin pada build yang dideploy.
+- Bar Kasuna di browser.
+- F-1 (saldo/ledger Central basi): penyebab belum diketahui, tidak ada perubahan kode.
+- Catatan: destruktif Superadmin (hapus tenant, setujui reset) kembali aktif di UI lewat F-8 dengan konfirmasi ketik-nama dan RPC khusus Superadmin, tetapi **belum pernah dijalankan end-to-end**. Jalankan hanya pada tenant fixture, dan ingat tidak ada backup.
+
+## 9. Urutan rilis
+
+1. `git push` branch ini lalu promosikan ke `main` (Vercel Production). Migrasi sudah live, jadi klien baru dan DB sudah selaras.
+2. Buka `/barventis-release.json`, cocokkan `source_revision` dan daftar migrasi dengan berkas ini.
+3. Jalankan checklist Superadmin pada tenant `qafixture20des`.
+4. Bila perlu mundur: jalankan berkas rollback bernomor terbalik (`…0003` → `…0000`, lalu `20261220000000`); klien lama kompatibel karena semua perubahan DB bersifat membatasi.

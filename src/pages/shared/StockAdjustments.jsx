@@ -4,6 +4,7 @@ import { adjustmentApi } from '../../services/upgradeModulesApi';
 import { useAuth } from '../../contexts/AuthContext';
 import { useData } from '../../contexts/DataContext';
 import { TableSkeletonRows } from '../../components/shared/TableSkeleton';
+import { promptAction } from '../../utils/confirmDialog';
 
 export default function StockAdjustments() {
   const { activeUser } = useAuth();
@@ -34,7 +35,14 @@ export default function StockAdjustments() {
   };
 
   const handleReject = async (id) => {
-    const notes = 'Revisi sesuai catatan review';
+    const notes = await promptAction({
+      title: 'Tolak penyesuaian stok',
+      message: 'Tulis alasan penolakan penyesuaian stok ini (wajib diisi):',
+      placeholder: 'Contoh: selisih belum dihitung ulang',
+      required: true,
+      confirmLabel: 'Tolak penyesuaian',
+      tone: 'danger',
+    });
     if (notes === null) return;
     try {
       await adjustmentApi.rejectAdjustment(id, notes);

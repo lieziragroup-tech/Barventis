@@ -11,9 +11,11 @@ import { locationService } from '../../services/locationService';
 import { hydrateBrandingFromTenantRecord, savePdfBranding, compressBrandImageFile } from '../../services/pdfBrandingService';
 import { Image as ImageIcon, Upload, ShieldCheck } from 'lucide-react';
 
-export default function TenantAdminPanel() {
+// `onlyTabs` membatasi sub-menu yang tampil (mis. Owner hanya mengelola 'branches').
+// Tanpa prop ini perilaku lama dipertahankan (semua sub-menu).
+export default function TenantAdminPanel({ onlyTabs = null } = {}) {
   const { currentTenant, sessionUser, showToast: displayToast, refreshBranches, refreshData } = useData();
-  const [tab, setTab] = useState('users');
+  const [tab, setTab] = useState(onlyTabs?.[0] || 'users');
   const [loading, setLoading] = useState(false);
   const [tenantUsers, setTenantUsers] = useState([]);
   const [invitations, setInvitations] = useState([]);
@@ -691,8 +693,8 @@ export default function TenantAdminPanel() {
         </p>
       </div>
 
-      {/* Sleek Sub Menu Capsule Navigation Bar */}
-      <div className="flex items-center gap-1.5 p-1.5 bg-[var(--bg-tertiary)]/70 border border-[var(--border)] rounded-2xl mb-4 overflow-x-auto scrollbar-hide shrink-0">
+      {/* Sleek Sub Menu Capsule Navigation Bar (disembunyikan bila hanya ada satu sub-menu) */}
+      <div hidden={onlyTabs?.length === 1} className="flex items-center gap-1.5 p-1.5 bg-[var(--bg-tertiary)]/70 border border-[var(--border)] rounded-2xl mb-4 overflow-x-auto scrollbar-hide shrink-0">
         {[
           { id: 'users', label: 'Pengguna', icon: Users },
           { id: 'invites', label: 'Undangan', icon: LinkIcon },
@@ -700,7 +702,7 @@ export default function TenantAdminPanel() {
           { id: 'addons', label: 'Add-Ons', icon: Store },
           { id: 'locations', label: 'Lokasi Gudang', icon: MapPin },
           { id: 'branches', label: 'Cabang', icon: Store },
-        ].map((item) => {
+        ].filter((item) => !onlyTabs || onlyTabs.includes(item.id)).map((item) => {
           const isActive = tab === item.id;
           const Icon = item.icon;
           return (

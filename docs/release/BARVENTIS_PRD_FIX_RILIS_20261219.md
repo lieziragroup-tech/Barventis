@@ -141,3 +141,7 @@ Gerbang rilis lain (G1 lintas role penuh, G3 restore, sign-off) tidak berubah da
 Angka Owner yang berubah akibat F-3: sebelum migrasi OUT mutasi Rp209.785 (10 transaksi) ikut dihitung sebagai pengeluaran; sesudahnya tidak. Nilai pasti per periode dihitung dari ledger oleh fungsi.
 
 **Risiko yang masih terbuka saat go live** (tidak dibuktikan di sini): F-1 (saldo/ledger Central basi, penyebab belum diketahui), F-5, F-6, O-a, O-b, O-e, O-f, kasus BLOCKED (Superadmin, Bar Kasuna, closing, ESB, restore G3), dan keputusan default F-3/F-4 yang belum Anda konfirmasi secara tertulis. Jika F-3/F-4 ditolak, jalankan berkas rollback di atas.
+
+## 14. Pembaruan 20–21 Des 2026
+
+Keputusan pemilik atas F-3/F-4 (disetujui), F-5, F-6, O-a, O-b, O-e, temuan keamanan S-1/S-1b/S-2/S-3, temuan F-8..F-13, dan lima migrasi lanjutan (`20261220000000`, `20261221000000` sampai `20261221000003`, sudah live) dicatat di `BARVENTIS_STATUS_EKSEKUSI_20261221.md`. Risiko F-3/F-4 pada bagian 13 tidak lagi terbuka: keduanya disetujui dan terbukti pada alur baru. F-1, O-c, O-f, ESB, closing, restore (G3) dan Superadmin tetap terbuka.

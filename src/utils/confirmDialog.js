@@ -31,4 +31,39 @@ export function confirmAction(messageOrOptions) {
   });
 }
 
+/**
+ * Dialog dengan kolom isian (pengganti window.prompt).
+ * Resolve: string yang sudah di-trim saat dikonfirmasi, atau null bila dibatalkan.
+ * - expected: tombol konfirmasi baru aktif bila isian persis sama (konfirmasi ketik-nama).
+ * - required: isian tidak boleh kosong.
+ */
+export function promptAction(options = {}) {
+  const opts = options || {};
+
+  if (typeof window === 'undefined') {
+    return Promise.resolve(null);
+  }
+  if (!window.__bvConfirmHostMounted) {
+    const typed = window.prompt(opts.message || '');
+    return Promise.resolve(typed === null ? null : String(typed).trim());
+  }
+
+  return new Promise((resolve) => {
+    window.dispatchEvent(new CustomEvent(CONFIRM_EVENT, {
+      detail: {
+        kind: 'prompt',
+        title: opts.title || 'Konfirmasi Tindakan',
+        message: opts.message || '',
+        confirmLabel: opts.confirmLabel || 'Lanjutkan',
+        cancelLabel: opts.cancelLabel || 'Batal',
+        tone: opts.tone || 'warning',
+        placeholder: opts.placeholder || '',
+        expected: opts.expected == null ? null : String(opts.expected),
+        required: Boolean(opts.required),
+        resolve,
+      },
+    }));
+  });
+}
+
 export { CONFIRM_EVENT };
