@@ -3,7 +3,7 @@
 **Disusun** 20 Desember 2026 (WIB)
 **Untuk** Codex (agen penguji dan evaluator) dan siapa pun yang mengulang pengujian
 **Sasaran** menilai apakah Barventis siap dipresentasikan ke klien, dengan bukti yang bisa diperiksa ulang
-**Kode yang dinilai** `main` pada commit kode `0707203` (F-24 Expired wajib, F-25 menu Head Bar, perbaikan dropdown pencarian Purchasing; di atas F-23)
+**Kode yang dinilai** `main` pada commit kode `6554322` (F-26 label status PO di dashboard; di atas F-24 Expired wajib, F-25 menu Head Bar, perbaikan dropdown pencarian Purchasing, dan F-23). Putaran 1 menguji `4eae30e`
 **Produksi** `https://barventis-v2.vercel.app` (Vercel, cabang `main`), Supabase `nooqzgaagmiaykxjqoaj`
 
 > Dokumen ini tidak memuat kata sandi, token, key, signed URL, alamat email pemilik, atau data pelanggan. Jangan menambahkannya, baik di dokumen ini maupun di laporan hasil.
@@ -46,8 +46,8 @@ Codex **tidak** memperbaiki kode, tidak membuat migrasi, tidak mendorong ke `mai
 |---|---|
 | Aplikasi | React 19 + Vite 8 + Tailwind v4, server Express `server.ts`, Supabase (PostgreSQL + Auth + Storage) |
 | Produksi | `https://barventis-v2.vercel.app` |
-| Manifest rilis | `/barventis-release.json`. `source_revision` saat ini `e47695c` (commit kode F-23). Commit kode terbaru `0707203` belum tercatat di manifest (diketahui, lihat bagian 9). Field `purpose` masih `staging-qa` walau dipakai produksi (kosmetik, diketahui). |
-| Penanda bahwa `0707203` sudah live | Bundel lazy `Purchasing-*.js` memuat teks `Isi tanggal expired untuk bahan` (cara: ambil `/`, ambil berkas `index-*.js` yang dirujuk, cari nama `Purchasing-*.js` di dalamnya, unduh, cari teksnya) |
+| Manifest rilis | `/barventis-release.json`. `source_revision` harus `6554322…` (commit kode F-26) setelah push manifest; bila masih `e47695c`, manifest belum diperbarui (catat, bukan defect build). Field `purpose` masih `staging-qa` walau dipakai produksi (kosmetik, diketahui). |
+| Penanda bahwa `6554322` sudah live | Bundel lazy `Purchasing-*.js` memuat teks `Isi tanggal expired untuk bahan` (F-24) dan bundel `roleBoundaryUtils-*.js` memuat `Selesai (Rejected)` (F-26). Cara: ambil `/`, ambil berkas `index-*.js` yang dirujuk, cari nama bundel di dalamnya, unduh, cari teksnya |
 | Allowlist jaringan | `barventis-v2.vercel.app` dan `nooqzgaagmiaykxjqoaj.supabase.co` harus bisa dijangkau. Bila tidak, semua uji browser BLOCKED (lapisan jaringan) dan catat itu |
 | Repo | `lieziragroup-tech/Barventis`. Cabang acuan `main`. Jalankan lapisan lokal dari checkout yang bersih |
 
@@ -171,7 +171,7 @@ Mode: **R** baca-saja (L0/L1/L3), **W** butuh tulis di fixture (L2). Prioritas: 
 | ID | Langkah | Hasil yang diharapkan | Mode | Pri |
 |---|---|---|---|---|
 | CX-ENV-01 | GET `/barventis-release.json` | `source_revision` tercatat; daftar migrasi memuat `20261222000001`; catat `purpose` | R | P0 |
-| CX-ENV-02 | Cari teks `Isi tanggal expired untuk bahan` di bundel `Purchasing-*.js` produksi | Ada. Bila tidak ada: produksi belum menjalankan `0707203`, hentikan uji regresi F-24 dan lapor | R | P0 |
+| CX-ENV-02 | Cari teks `Isi tanggal expired untuk bahan` di bundel `Purchasing-*.js` produksi | Ada. Bila tidak ada: produksi belum menjalankan kode terbaru, hentikan uji regresi terkait dan lapor | R | P0 |
 | CX-ENV-03 | Cari `service_role`, `sb_secret`, `BEGIN PRIVATE KEY` di semua bundel klien | Tidak ada satu pun | R | P0 |
 
 ### 5.2 Login dan guard
@@ -283,7 +283,7 @@ Cantumkan di laporan sebagai "Diketahui" dengan rujukan ID ini, bukan sebagai te
 | Info | `legacy atomic_record_purchase` masih menimpa harga master, tetapi klien tidak memanggilnya |
 | Info | `delete_tenant_permanently` mungkin gagal untuk tenant yang punya `audit_logs` atau relasi RESTRICT (tidak teruji) |
 | Info | Advisor Supabase: proteksi password bocor mati, WARN `anon_security_definer_function_executable` (27, trigger dan helper RLS tanpa argumen), dan WARN lama lain; 0 level ERROR |
-| Info | Manifest produksi menunjuk `e47695c` dan `purpose` `staging-qa` |
+| Info | Field `purpose` manifest produksi masih `staging-qa` |
 | Info | Keranjang Purchasing: kolom Supplier dan Tujuan Kirim sempit sehingga teks terpotong (kosmetik, P3) |
 | Info | Dashboard Owner default Desember hampir kosong (data ESB demo Agustus sampai Oktober) |
 | Info | Tenant lama `test`, `demoresto`, `demobarventis`, `resto umatis`; 12 akun Auth yatim `test_*@example.com`; 4 transaksi yatim id 274 sampai 277 |
