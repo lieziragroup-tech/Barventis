@@ -50,6 +50,8 @@ Lapisan bukti dipisah supaya tidak tertukar:
 | F-21 | Tampilan kuantitas opname dibulatkan ke bilangan bulat (`toFixed(0)`): 0,2 pck tampil 0 dengan selisih 0 (bug lama) | `formatQty` (maks. 3 desimal) pada buku, fisik, selisih, dan ringkasan | **Live di Vercel** (verifikasi produksi, lihat "Keadaan rilis produksi"). Browser lokal: Cinamon powder total 0,2 |
 | F-22 | Impor pembelian menyimpan harga file sebagai harga master tanpa pemeriksaan harga (mis. Nutrijelly Lychee Rp50.000 vs master Rp5.600) sehingga HPP resep bergeser diam-diam | Peringatan penyimpangan harga >25% (per satuan master) di panel peringatan impor | **Live di Vercel** (verifikasi produksi, lihat "Keadaan rilis produksi"). Tes otomatis dan browser lokal: 3 baris ditandai pada workbook Oktober |
 | F-23 | Pembelian (termasuk impor) menimpa `price/new_price` master dengan harga nota, sehingga HPP resep dan nilai stok bergeser tiap pembelian. Dikerjakan Codex dan disebut "F-22" pada WBS v29 miliknya; di repo diberi nomor F-23 karena F-22 sudah dipakai peringatan harga | DB: migrasi `20261222000001` (RPC `atomic_record_purchase_location_wac` tidak lagi mengubah harga master). Klien: Master Bahan hanya mengirim harga bila diubah eksplisit, audit pembelian tidak ditulis ulang pada retry duplikat, teks peringatan harga diperbarui | **DB live** (versi `20261220092455`, diverifikasi MD5 dengan berkas repo). **Klien live di Vercel** sejak push `main` `26111c4..9677027` atas persetujuan pemilik. Bukti Codex di Vercel Preview `5f7e79b`: 6 dari 6 pemeriksaan lulus; spot-check DB oleh saya: nota #958 2 pck x Rp110.000, `prev_unit_price` Rp220.000, harga master akhir Rp240.000 (edit eksplisit) |
+| F-24 | Kolom "Expired (Opsional)" pada keranjang Pembelian tetap terlihat opsional untuk bahan yang dilacak kedaluwarsanya (FEFO); tanpa tanggal, stok masuk tanpa lot dan bahan ditandai "perlu rekonsiliasi lot" (temuan Codex) | Bahan dengan `expiry_tracking_enabled` membawa penanda `expiry_required` ke keranjang: label "Wajib", input berborder merah, dan penyimpanan diblok dengan pesan nama bahan (`findMissingExpiry`). Bahan lain tetap opsional. Di tenant demo saat ini 0 bahan yang dilacak, jadi alur demo tidak berubah | Fix + tes, **menunggu persetujuan push ke `main`** |
+| F-25 | (F-12 terdahulu) Menu "Pengaturan" Head Bar menuju `/sistem?tab=config`, tetapi Head Bar nyata (`role=Bar`, `sub_role=HEAD_BAR`) hanya melihat tab Buku Stok, sehingga menu itu buntu | Tautan hanya tampil bila `canAccessSettings` benar. Izin Head Bar tidak diperluas (Stock Ledger sudah ada di menu kerja); keputusan akses Head Bar ke Akses & Toko tetap milik pemilik | Fix + tes, **menunggu persetujuan push ke `main`** |
 
 ### Hasil verifikasi per perbaikan keamanan (rolled-back, akun demo asli)
 
@@ -111,7 +113,7 @@ Tabel `supabase_migrations.schema_migrations` mencatat **cap waktu penerapan** s
 | T-3 | `delete_tenant_permanently` dan `approve_tenant_reset` tidak menulis audit | Perlu persetujuan menambah audit |
 | T-4/T-6 | Tidak ada bukti backup/restore. `restore_tenant_backup_atomic` hanya **stub** (memvalidasi parameter lalu mengembalikan true tanpa memulihkan apa pun) | Jangan menjanjikan restore sampai diimplementasikan (WBS-08, G3) |
 | T-5 | Fungsi legacy lain ber-`p_tenant_id` yang sudah punya cek identitas parsial belum diaudit satu per satu untuk gerbang role | Audit lanjutan |
-| F-12 | Menu Head Bar "Pengaturan" (`/sistem?tab=config`) buntu: Head Bar nyata memakai `role=Bar, sub_role=HEAD_BAR`, sedangkan cek memakai `'head bar'`; hanya tab Buku Stok tampil. Head Bar juga memang tidak boleh membuat/menghapus cabang (RLS) | Keputusan: apa yang boleh dilihat Head Bar di Pengaturan |
+| F-12 (dikerjakan sebagai F-25: menu buntu disembunyikan; keputusan izin tetap terbuka) | Menu Head Bar "Pengaturan" (`/sistem?tab=config`) buntu: Head Bar nyata memakai `role=Bar, sub_role=HEAD_BAR`, sedangkan cek memakai `'head bar'`; hanya tab Buku Stok tampil. Head Bar juga memang tidak boleh membuat/menghapus cabang (RLS) | Keputusan: apa yang boleh dilihat Head Bar di Pengaturan |
 | O-g | Dashboard Purchasing memakai kode status lama untuk bucket | Persetujuan mengubah |
 | O-c | Berkas diterima 20 Des. Hasil uji Upload POS dan Cost Control: `BARVENTIS_UJI_ESB_COST_CONTROL_20261222.md`. F-15 s/d F-22 sudah dikerjakan dan live di Vercel (bagian 5b dan 5c dokumen itu): sheet, tanggal, header, nama bahan, satuan dan FULL/BROKEN, MARKETLIST, peringatan TOTAL. Sisa: baris yang masih butuh keputusan di panel (satuan ambigu, nama tak ada di master), resep beverage yang belum terpetakan, apakah impor pembelian boleh menimpa harga master, dan konfirmasi tiga selisih di workbook (Rp502.000 pada 6 Okt, Rp937.424 pemakaian, Rp106.000 kolom TOTAL pembelian) | Keputusan pemilik |
 | O-f, F-1 | Penyebab F-1 belum terbukti | - |
@@ -156,4 +158,22 @@ Tabel `supabase_migrations.schema_migrations` mencatat **cap waktu penerapan** s
 | Master Bahan, edit hanya supplier (produksi, akun Purchasing, permintaan tulis dicegat dan dibatalkan, 0 tulis) | Payload PATCH hanya `name, category, unit, full_pack, supplier, shelf_life_days`; tidak ada `price` maupun `new_price` |
 | Impor Pembelian (produksi, Head Bar BSD, 0 tulis) | Teks peringatan baru: "memiliki selisih harga lebih dari 25% terhadap master ... Ubah harga master melalui menu Master Bahan"; 3 baris ditandai; 68/72, lalu 97/43 setelah rekomendasi |
 | Smoke lintas role (produksi) | 7 login: 0 respons Supabase >= 400, 0 galat halaman |
-| Belum diuji | Simpan pembelian lewat UI produksi (tidak ditekan agar tidak menulis); unggah ulang workbook sebagai batch baru; label "Expired (Opsional)" untuk bahan wajib kedaluwarsa (temuan Codex, terbuka) |
+| Belum diuji | Simpan pembelian lewat UI produksi (tidak ditekan agar tidak menulis); unggah ulang workbook sebagai batch baru; label "Expired (Opsional)" untuk bahan wajib kedaluwarsa (temuan Codex): sudah diperbaiki di cabang kerja, menunggu persetujuan push ke `main` |
+
+## Pembersihan data QA sebelum presentasi klien (20 Des 2026)
+
+Dilakukan atas instruksi pemilik ("bersihkan aja"). Semua penghapusan memakai transaksi basis data dengan latihan kering (dibatalkan) lebih dulu; trigger pengaman yang sempat dinonaktifkan di dalam transaksi (`bv2_transfer_items_guard`, `protect_prep_posting_v18`) dipastikan aktif kembali (`tgenabled = O`). Penghapusan bahan/nota/resep/pembelian tercatat otomatis oleh trigger audit.
+
+| Sasaran | Tindakan | Jumlah |
+|---|---|---|
+| Tenant fixture Codex "QA F22 Preview 5f7e" (suspended) | Dihapus utuh: 1 pengguna (juga di Auth), 1 cabang, 1 bahan "QA F22 Coffee", 1 pembelian #958, 1 transaksi, 1 resep, 15 baris audit milik tenant itu | tenant −1 |
+| Tenant kosong "qafixture20des" (fixture sesi ini, berisi 1 permintaan reset PENDING) | Dihapus | tenant −1 (8 → 6) |
+| Bahan QA di tenant demo (`QA_KEI_001…`, `QA Staging …`, `QA-PO01…`, `QA-BA-ID…`, `QA OCT 2026…`, `QA WEB 9ba1fd6 …`) | Dihapus bersama seluruh jejaknya | 13 bahan, 45 transaksi, 11 nota PO (+11 item), 9 transfer antar cabang (+9 item), 5 log limbah, 2 pembelian, 2 resep QA (+2 bahan resep), 7 gerakan lot, 21 pemakaian harian terduga, 2 item inventori harian, 2 batch trimming |
+| Permintaan transfer QA yang masih "Menunggu" (transaksi 3254) | Dihapus (tidak mengubah stok) | 1 |
+| Catatan transaksi berlabel QA pada bahan nyata (3240–3243) | Hanya teks `notes` dinetralkan; kuantitas, tanggal, dan relasi tidak diubah | 4 |
+| Berita Acara QA, aset "QA-PO01-20261214-Gelas", log upload ESB `QA-ESB-*` | Dihapus | 1 + 1 + 3 |
+| Cabang "Gudang Central QA" | Diganti nama jadi "Gudang Central" (cabang itu menyimpan stok dan dipakai akun Central) | 1 |
+
+Sebelum → sesudah (tenant demo): bahan 156 → 143 (semua aktif), transaksi 2.735 → 2.690, nota 15 → 4, resep 71 → 69, transfer antar cabang 11 → 2, log limbah 5 → 0, pembelian 141 → 139, pengguna 14 → 14. Enam akun demo `@umatis.id` tetap aktif.
+
+Tidak disentuh dan perlu keputusan pemilik: tenant lama `test`, `demoresto`, `demobarventis`, `resto umatis`; 12 akun Auth yatim `test_*@example.com` (tanpa profil, sisa tes otomatis lama); 4 transaksi yatim id 274–277 milik tenant yang sudah terhapus; dua kunci idempotensi internal berawalan `qa-central-` (tidak tampil di UI).

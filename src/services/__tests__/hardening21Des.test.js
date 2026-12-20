@@ -276,3 +276,24 @@ describe('F-10: hasil persetujuan reset memakai kontrak RPC yang berlaku di data
     expect(src).toContain('describeResetOutcome(result, tenantLabel)');
   });
 });
+
+describe('F-12: menu Head Bar tidak lagi menuju halaman Pengaturan yang buntu', () => {
+  const headBarItems = (canAccessSettings) => getSidebarGroupsForRole({
+    role: 'Bar', isHeadBarUser: true, isSuperAdmin: false, isTenant: true, canAccessSettings,
+  }).flatMap((group) => group.items);
+
+  it('Head Bar tanpa akses pengaturan tidak mendapat tautan ke tab config', () => {
+    const items = headBarItems(false);
+    expect(items.some((item) => String(item.to).includes('tab=config'))).toBe(false);
+    expect(items.some((item) => item.label === 'Pengaturan')).toBe(false);
+  });
+
+  it('menu kerja Head Bar lainnya tetap lengkap (Stock Ledger, Opname, Cost Control, Berita Acara)', () => {
+    const labels = headBarItems(false).map((item) => item.label);
+    expect(labels).toEqual(expect.arrayContaining(['Dashboard', 'Daily Inventory', 'Stock Ledger', 'Stock Opname', 'Cost Control', 'Berita Acara']));
+  });
+
+  it('tautan Pengaturan tetap tampil bila aksesnya diberikan', () => {
+    expect(headBarItems(true).some((item) => String(item.to).includes('tab=config'))).toBe(true);
+  });
+});

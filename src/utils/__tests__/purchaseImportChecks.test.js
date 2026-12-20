@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { detectTotalMismatch, summarizeTotalMismatches, resolvePurchaseUnit, pricePerMasterUnit, detectPriceDeviation, summarizePriceDeviations } from '../purchaseImportChecks';
+import { detectTotalMismatch, summarizeTotalMismatches, resolvePurchaseUnit, pricePerMasterUnit, detectPriceDeviation, summarizePriceDeviations, findMissingExpiry } from '../purchaseImportChecks';
 
 const idr = (n) => `Rp${Math.round(n).toLocaleString('id-ID')}`;
 
@@ -115,5 +115,24 @@ describe('penyimpangan harga nota vs harga master', () => {
     expect(lines[2]).toMatch(/^B /);
     expect(lines[3]).toBe('…dan 1 baris lain.');
     expect(summarizePriceDeviations([], idr)).toEqual([]);
+  });
+});
+
+describe('tanggal expired wajib untuk bahan yang dilacak kedaluwarsanya', () => {
+  it('hanya mengembalikan item dilacak yang tanggal expired-nya kosong', () => {
+    const cart = [
+      { name: 'Susu Segar', expiry_required: true, expiry_date: '' },
+      { name: 'Susu UHT', expiry_required: true, expiry_date: '2027-03-01' },
+      { name: 'Gula Pasir', expiry_required: false, expiry_date: '' },
+      { name: 'Teh Melati', expiry_date: undefined },
+      { name: 'Keju', expiry_required: true, expiry_date: '   ' },
+    ];
+    expect(findMissingExpiry(cart).map((i) => i.name)).toEqual(['Susu Segar', 'Keju']);
+  });
+
+  it('aman untuk keranjang kosong atau bukan array', () => {
+    expect(findMissingExpiry([])).toEqual([]);
+    expect(findMissingExpiry(null)).toEqual([]);
+    expect(findMissingExpiry(undefined)).toEqual([]);
   });
 });

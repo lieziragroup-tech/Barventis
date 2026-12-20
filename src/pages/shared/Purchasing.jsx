@@ -9,7 +9,7 @@ import { PO_STATUS_BADGE_META } from '../../components/procurement/poWorkflowHel
 import Pagination from '../../components/shared/Pagination';
 import BulkImport from '../../components/BulkImport';
 import { buildNameResolver, buildNameResolution, aliasesFromChoices, normalizeMaterialName } from '../../utils/materialNameMatch';
-import { detectTotalMismatch, summarizeTotalMismatches, resolvePurchaseUnit, pricePerMasterUnit, detectPriceDeviation, summarizePriceDeviations } from '../../utils/purchaseImportChecks';
+import { detectTotalMismatch, summarizeTotalMismatches, resolvePurchaseUnit, pricePerMasterUnit, detectPriceDeviation, summarizePriceDeviations, findMissingExpiry } from '../../utils/purchaseImportChecks';
 import { normalizeQuantityUnit } from '../../services/quantityUnits';
 import SwipeableItem from '../../components/shared/SwipeableItem';
 import { TableSkeletonRows, TableLoadingOverlay } from '../../components/shared/TableSkeleton';
@@ -203,6 +203,7 @@ export default function Purchasing({ standaloneTab = null, allowedSubTabs = null
           full_pack: m.full_pack,
           tenant_id: m.tenant_id,
           branch_id: m.branch_id,
+          expiry_tracking_enabled: Boolean(m.expiry_tracking_enabled),
           supplier: rawSup === '-' ? '' : rawSup
         };
       }));
@@ -523,7 +524,8 @@ export default function Purchasing({ standaloneTab = null, allowedSubTabs = null
       date: purchaseDate,
       destination: overrideDest || defaultDestination || 'RESTO',
       delivery_notes: defaultDeliveryNotes || '',
-      expiry_date: ''
+      expiry_date: '',
+      expiry_required: Boolean(material.expiry_tracking_enabled)
     }]);
     setSearchQuery('');
     setShowSearchDropdown(false);
@@ -564,6 +566,12 @@ export default function Purchasing({ standaloneTab = null, allowedSubTabs = null
       if (!item.qty || parseFloat(item.qty) <= 0) return setNotification({ type: 'error', text: `Kuantitas untuk ${item.name} harus lebih dari 0.` });
       if (item.unit_price === '' || parseFloat(item.unit_price) < 0) return setNotification({ type: 'error', text: `Harga untuk ${item.name} tidak valid.` });
       if (!item.date && !purchaseDate) return setNotification({ type: 'error', text: `Tanggal pembelian untuk ${item.name} tidak valid.` });
+    }
+    const missingExpiry = findMissingExpiry(cart);
+    if (missingExpiry.length > 0) {
+      const names = missingExpiry.slice(0, 3).map(i => i.name).join(', ');
+      const more = missingExpiry.length > 3 ? ` dan ${missingExpiry.length - 3} bahan lain` : '';
+      return setNotification({ type: 'error', text: `Isi tanggal expired untuk bahan yang dilacak kedaluwarsanya: ${names}${more}.` });
     }
 
     setShowConfirmModal(true);
@@ -1302,8 +1310,8 @@ export default function Purchasing({ standaloneTab = null, allowedSubTabs = null
               </div>
             </div>
 
-            {/* Smart Search Bar */}
-            <div style={{ position: 'relative', marginBottom: '24px', zIndex: 10 }}>
+            {/* Smart Search Bar. zIndex harus di atas header tabel keranjang (sticky, z-index 10) agar hasil pencarian tidak tertutup */}
+            <div style={{ position: 'relative', marginBottom: '24px', zIndex: 20 }}>
               <div style={{ position: 'relative' }}>
                 <Search size={18} style={{ position: 'absolute', left: '16px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
                 <input
@@ -1369,7 +1377,7 @@ export default function Purchasing({ standaloneTab = null, allowedSubTabs = null
                     <th style={{ width: '135px' }}>Supplier</th>
                     <th style={{ width: '130px' }}>Tujuan Kirim</th>
                     <th style={{ width: '125px' }}>Tanggal Beli</th>
-                    <th style={{ width: '125px' }}>Expired (Opsional)</th>
+                    <th style={{ width: '125px' }} title="Wajib diisi untuk bahan yang dilacak kedaluwarsanya (FEFO). Bahan lain boleh dikosongkan.">Expired Date<span style={{ display: 'block', fontSize: '0.62rem', fontWeight: 500, opacity: 0.75 }}>wajib bila bahan dilacak</span></th>
                     <th style={{ width: '95px', textAlign: 'right' }}>Qty Beli *</th>
                     <th style={{ width: '60px' }}>Satuan</th>
                     <th style={{ width: '135px', textAlign: 'right' }}>Harga / Unit (Rp)</th>
@@ -1418,10 +1426,15 @@ export default function Purchasing({ standaloneTab = null, allowedSubTabs = null
                             <input
                               type="date"
                               className="form-control"
-                              style={{ padding: '6px 8px', fontSize: '0.8rem' }}
+                              style={{ padding: '6px 8px', fontSize: '0.8rem', ...(item.expiry_required && !item.expiry_date ? { borderColor: 'var(--danger, #e11d48)' } : {}) }}
+                              required={Boolean(item.expiry_required)}
+                              aria-label={`Tanggal expired ${item.name}${item.expiry_required ? ' (wajib)' : ' (opsional)'}`}
                               value={item.expiry_date || ''}
                               onChange={(e) => updateCartItem(item.cart_id, 'expiry_date', e.target.value)}
                             />
+                            {item.expiry_required && !item.expiry_date && (
+                              <div style={{ fontSize: '0.65rem', color: 'var(--danger, #e11d48)', marginTop: '2px', fontWeight: 600 }}>Wajib diisi</div>
+                            )}
                           </td>
                           <td style={{ textAlign: 'right' }}>
                             <input
@@ -1488,8 +1501,8 @@ export default function Purchasing({ standaloneTab = null, allowedSubTabs = null
                                     <input type="number" inputMode="decimal" className="form-control text-sm py-1.5 px-2" value={item.unit_price} onChange={(e) => updateCartItem(item.cart_id, 'unit_price', e.target.value)} />
                                   </div>
                                   <div className="col-span-2">
-                                    <label className="text-[10px] text-gray-500">Expired Date (Opsional - FEFO)</label>
-                                    <input type="date" className="form-control text-xs py-1.5 px-2" value={item.expiry_date || ''} onChange={(e) => updateCartItem(item.cart_id, 'expiry_date', e.target.value)} />
+                                    <label className={`text-[10px] ${item.expiry_required ? 'text-rose-600 font-semibold' : 'text-gray-500'}`}>{item.expiry_required ? 'Expired Date * (wajib, bahan dilacak FEFO)' : 'Expired Date (opsional)'}</label>
+                                    <input type="date" required={Boolean(item.expiry_required)} className="form-control text-xs py-1.5 px-2" value={item.expiry_date || ''} onChange={(e) => updateCartItem(item.cart_id, 'expiry_date', e.target.value)} />
                                   </div>
                                 </div>
                               </div>
@@ -2386,7 +2399,9 @@ export default function Purchasing({ standaloneTab = null, allowedSubTabs = null
               unit_price: cartPrice,
               supplier_id: supplier_id,
               date: rowDate,
-              destination: 'RESTO'
+              destination: 'RESTO',
+              expiry_date: '',
+              expiry_required: Boolean(material.expiry_tracking_enabled)
             }]);
             success++;
           }

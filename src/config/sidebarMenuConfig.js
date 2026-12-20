@@ -94,7 +94,11 @@ export function getSidebarGroupsForRole({
           { to: `${basePath}/pos-upload`, label: 'Upload Penjualan ESB', subtitle: 'Unggah file penjualan ESB untuk banding COGS', icon: BarChart3 },
           { to: `${basePath}/excel-cost-control`, label: 'Cost Control', subtitle: 'Cek selisih ESB vs aktual dan isi catatan', icon: BarChart3 },
           { to: `${basePath}/excel-berita-acara`, label: 'Berita Acara', subtitle: 'Ajukan dan cetak Berita Acara waste/pecah', icon: FileCheck2 },
-          { to: `${basePath}/sistem?tab=config`, label: 'Pengaturan', subtitle: 'Kelola cabang, staf, logo PDF dan overhead', icon: Settings }
+          // Tab Akses & Toko tidak terbuka untuk Head Bar nyata (role=Bar, sub_role=HEAD_BAR): tautan ini
+          // dulu berujung pada halaman yang hanya memuat Buku Stok (F-12). Tampil hanya bila akses benar-benar ada.
+          ...(canAccessSettings
+            ? [{ to: `${basePath}/sistem?tab=config`, label: 'Pengaturan', subtitle: 'Kelola cabang, staf, logo PDF dan overhead', icon: Settings }]
+            : [])
         ]
       }
     );

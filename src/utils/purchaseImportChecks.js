@@ -112,3 +112,14 @@ export function summarizePriceDeviations(deviations, formatIDR, limit = 10) {
     ...(sorted.length > shown.length ? [`…dan ${sorted.length - shown.length} baris lain.`] : []),
   ];
 }
+
+/**
+ * Bahan yang dilacak kedaluwarsanya (FEFO) harus punya tanggal expired saat dibeli; tanpa itu stok
+ * masuk tanpa lot dan bahan ditandai "perlu rekonsiliasi lot". Mengembalikan item keranjang yang
+ * belum punya tanggal expired padahal bahannya dilacak.
+ */
+export function findMissingExpiry(cart) {
+  return (Array.isArray(cart) ? cart : []).filter(
+    (item) => item && item.expiry_required && !String(item.expiry_date || '').trim()
+  );
+}
