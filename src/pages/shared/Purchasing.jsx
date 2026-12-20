@@ -4,6 +4,8 @@ import { api } from '../../services/api';
 import ExportButton from '../../components/shared/ExportButton';
 import PrintButton from '../../components/shared/PrintButton';
 import { exportWithAudit } from '../../services/export/exportAudit';
+import { normalizePoWorkflow } from '../../services/modules/poWorkflowStatus';
+import { PO_STATUS_BADGE_META } from '../../components/procurement/poWorkflowHelpers';
 import Pagination from '../../components/shared/Pagination';
 import BulkImport from '../../components/BulkImport';
 import SwipeableItem from '../../components/shared/SwipeableItem';
@@ -2734,18 +2736,23 @@ export default function Purchasing({ standaloneTab = null, allowedSubTabs = null
                 <h3 style={{ fontSize: '0.96rem', fontWeight: 700, marginBottom: '12px', borderBottom: '1px solid var(--border)', paddingBottom: '8px' }}>5 PO Terakhir</h3>
                 {drawerPOs.length > 0 ? (
                   <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
-                    {drawerPOs.map(po => (
-                      <li key={po.id} style={{ padding: '8px 0', borderBottom: '1px solid var(--border-light)' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                          <span style={{ fontWeight: 600 }}>{po.invoice_no}</span>
-                          <span style={{ fontSize: '0.8rem', padding: '2px 6px', borderRadius: '4px', background: po.status === 'RECEIVED' ? 'var(--success)' : (po.status === 'SENT' ? 'var(--primary)' : 'var(--warning)'), color: po.status === 'DRAFT' ? 'black' : 'white' }}>{po.status}</span>
-                        </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-                          <span>{po.date}</span>
-                          <span style={{ fontWeight: 600, color: 'var(--accent)' }}>Rp {Number(po.total || 0).toLocaleString('id-ID')}</span>
-                        </div>
-                      </li>
-                    ))}
+                    {drawerPOs.map(po => {
+                      // Status PO ditolak tetap SENT di kolom status; acuannya workflow_status.
+                      const wf = normalizePoWorkflow(po);
+                      const badge = PO_STATUS_BADGE_META[wf];
+                      return (
+                        <li key={po.id} style={{ padding: '8px 0', borderBottom: '1px solid var(--border-light)' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
+                            <span style={{ fontWeight: 600 }}>{po.invoice_no}</span>
+                            <span data-testid="drawer-po-status" style={{ fontSize: '0.8rem', padding: '2px 6px', borderRadius: '4px', border: `1px solid ${badge?.border || 'var(--border)'}`, background: badge?.bg || 'var(--bg-secondary)', color: badge?.color || 'var(--text-primary)' }}>{badge?.label || wf}</span>
+                          </div>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                            <span>{po.date}</span>
+                            <span style={{ fontWeight: 600, color: 'var(--accent)' }}>Rp {Number(po.total || 0).toLocaleString('id-ID')}</span>
+                          </div>
+                        </li>
+                      );
+                    })}
                   </ul>
                 ) : (
                   <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>Belum ada histori PO.</p>

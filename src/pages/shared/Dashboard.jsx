@@ -1,4 +1,4 @@
-import { isPoAwaitingWork, normalizePoWorkflow } from '../../services/modules/poWorkflowStatus';
+import { isPoAwaitingWork, isPoSpendCountable, normalizePoWorkflow } from '../../services/modules/poWorkflowStatus';
 import { api } from '../../services/api';
 import { useMemo, useState, useEffect } from 'react';
 import {
@@ -386,7 +386,7 @@ export default function Dashboard() {
     if (!isPurchasingRole) return null;
 
     const monthlyPos = (invoicesList || []).filter(inv => String(inv.date || '').startsWith(period));
-    const activeMonthlyPos = monthlyPos.filter(inv => String(inv.workflow_status || inv.status).toUpperCase() !== 'CANCELLED');
+    const activeMonthlyPos = monthlyPos.filter(isPoSpendCountable);
 
     const totalMonthlyPoValue = activeMonthlyPos.reduce((sum, inv) => sum + Number(inv.total || 0), 0);
     const totalMonthlyPoCount = activeMonthlyPos.length;

@@ -2,6 +2,7 @@
 import { supabase } from '../lib/supabase';
 import { api } from './api';
 import { calculateIngredientCost } from './costUtils';
+import { isPoAwaitingWork } from './modules/poWorkflowStatus';
 
 const ROUNDING_TOLERANCE = 0.5; // Rupiah; below this an HPP delta is just rounding noise
 
@@ -46,7 +47,7 @@ export const maintenanceService = {
       return total < parseFloat(m.min_stock || 15);
     }).length;
 
-    const pendingInvoices = invoices.filter(i => i.status === 'DRAFT' || i.status === 'SENT').length;
+    const pendingInvoices = invoices.filter(isPoAwaitingWork).length;
 
     return {
       materials: materials.length,

@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { X, MessageCircle, Check, AlertTriangle, Package, Clock, Ban, Scale } from 'lucide-react';
 import { formatIDR } from '../../services/costUtils';
+import { poStockView } from '../../services/stockLedgerView';
 import UnsavedChangesModal, { useBeforeUnloadGuard } from '../shared/UnsavedChangesModal';
 import {
   buildSupplierWaUrl,
@@ -16,14 +17,14 @@ function getStockPillStyle(totalQty, minStock) {
   return { bg: '#f0fdf4', color: '#15803d', border: '#bbf7d0', label: 'Aman' };
 }
 
-function LiveStockCell({ mat }) {
-  if (!mat) {
+function LiveStockCell({ mat, location }) {
+  // PO Central hanya menampilkan stok gudang Central (O-a); PO Resto menampilkan Resto dan Central.
+  const view = poStockView(mat, location);
+  if (!view) {
     return <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>Data stok belum ada</span>;
   }
-  const resto = Number(mat.qty_resto || 0);
-  const central = Number(mat.qty_central || 0);
-  const min = Number(mat.min_stock || 5);
-  const pill = getStockPillStyle(resto + central, min);
+  const { resto, central, total, min } = view;
+  const pill = getStockPillStyle(total, min);
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', alignItems: 'flex-start' }}>
       <span
@@ -40,7 +41,7 @@ function LiveStockCell({ mat }) {
         {pill.label}
       </span>
       <span style={{ fontSize: '0.73rem', color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
-        Resto: <strong>{resto}</strong> · Central: <strong>{central}</strong>
+        {resto !== null && <>Resto: <strong>{resto}</strong> · </>}Central: <strong>{central}</strong>
       </span>
     </div>
   );
@@ -153,10 +154,8 @@ export default function PoPurchasingProcessModal({
 
   const hasHealthyStockItem = useMemo(() => {
     return (reviewPoModal?.items || []).some(it => {
-      const mat = findMaterialForPoItem(it, stock);
-      if (!mat) return false;
-      const total = Number(mat.qty_resto || 0) + Number(mat.qty_central || 0);
-      return total > Number(mat.min_stock || 5);
+      const view = poStockView(findMaterialForPoItem(it, stock), reviewPoModal?.location);
+      return Boolean(view) && view.total > view.min;
     });
   }, [reviewPoModal, stock]);
 
@@ -404,7 +403,7 @@ export default function PoPurchasingProcessModal({
                         <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Satuan: {it.unit || 'pck'}</div>
                       </td>
                       <td>
-                        <LiveStockCell mat={matObj} />
+                        <LiveStockCell mat={matObj} location={reviewPoModal.location} />
                       </td>
                       <td>
                         <input

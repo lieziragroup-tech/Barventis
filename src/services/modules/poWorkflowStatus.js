@@ -17,6 +17,20 @@ export function normalizePoWorkflow(inv, legacyWorkflow) {
   return workflow;
 }
 
+const SPEND_EXCLUDED_WORKFLOWS = new Set(['REJECTED', 'CLOSED_REJECTED', 'CANCELED', 'CANCELLED']);
+
+// Keputusan Owner 20 Des 2026: untuk PO, workflow_status (CLOSED_REJECTED) adalah satu-satunya
+// acuan "ditolak". Kolom status PO yang ditolak tetap SENT, jadi jangan dibaca sendirian.
+export function isPoRejected(inv) {
+  const wf = normalizePoWorkflow(inv);
+  return wf === 'REJECTED' || wf === 'CLOSED_REJECTED';
+}
+
+// PO ditolak atau dibatalkan tidak pernah memposting stok, jadi tidak boleh masuk total belanja/PO aktif.
+export function isPoSpendCountable(inv) {
+  return !SPEND_EXCLUDED_WORKFLOWS.has(normalizePoWorkflow(inv));
+}
+
 export function isPoAwaitingWork(inv) {
   return ['DRAFT','SENT'].includes(inv.status) && !CLOSED_WORKFLOWS.has(normalizePoWorkflow(inv));
 }

@@ -1,5 +1,5 @@
 import { confirmAction } from '../../utils/confirmDialog';
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import useDebounce from '../../hooks/useDebounce';
 import {
@@ -18,6 +18,7 @@ import { exportWithAudit } from '../../services/export/exportAudit';
 import { useAuth } from '../../contexts/AuthContext';
 import { formatIDR, parseStructuredFullPack, resolvePackInfo, formatCleanFullPackLabel } from '../../services/costUtils';
 import { api } from '../../services/api';
+import { defaultStockLocationForRole, ledgerPriceView } from '../../services/stockLedgerView';
 import { locationService, getMaterialDivision, getUserDivisionScope } from '../../services/locationService';
 import ErrorBoundary from '../../components/ErrorBoundary';
 
@@ -110,11 +111,28 @@ function StockLedgerInner({ readOnly = false }) {
   }, [currentTenant]);
 
   const [searchParamsInit] = useSearchParams();
-  const [activeLoc, setActiveLoc] = useState(() => (String(searchParamsInit.get('loc') || '').toUpperCase() === 'CENTRAL' ? 'CENTRAL' : 'RESTO'));
+  const [activeLoc, setActiveLoc] = useState(() => (String(searchParamsInit.get('loc') || '').toUpperCase() === 'CENTRAL' ? 'CENTRAL' : defaultStockLocationForRole(profile?.role)));
   useEffect(() => {
     const qLoc = String(searchParamsInit.get('loc') || '').toUpperCase();
     if (qLoc === 'CENTRAL') setActiveLoc('CENTRAL');
   }, [searchParamsInit]);
+  // Role Central membuka lokasi Central secara default (profil bisa tiba setelah render pertama).
+  const roleDefaultApplied = useRef(false);
+  useEffect(() => {
+    if (roleDefaultApplied.current || !profile?.role) return;
+    roleDefaultApplied.current = true;
+    setActiveLoc(prev => (prev === 'RESTO' ? defaultStockLocationForRole(profile.role) : prev));
+  }, [profile?.role]);
+
+  // WAC per lokasi (O-a): ditampilkan di samping harga beli terakhir.
+  const [costMap, setCostMap] = useState({});
+  useEffect(() => {
+    let cancelled = false;
+    api.getLocationAverageCosts(activeBranchId)
+      .then(map => { if (!cancelled) setCostMap(map); })
+      .catch(() => { if (!cancelled) setCostMap({}); });
+    return () => { cancelled = true; };
+  }, [activeBranchId, stock]);
   const safeActiveLoc = activeLoc === 'CENTRAL' ? 'CENTRAL' : 'RESTO';
   const roleLow = String(profile?.role || '').trim().toLowerCase();
   const canEditCentral = roleLow.includes('owner') || roleLow === 'superadmin' || roleLow === 'super admin' || roleLow === 'central';
@@ -732,7 +750,7 @@ function StockLedgerInner({ readOnly = false }) {
                   <th>Supplier</th>
                   <th style={{ textAlign: 'right' }}>{activeLoc === 'ALL' ? 'Stok (Pack)' : `Stok (${activeLoc})`}</th>
                   <th style={{ textAlign: 'right' }}>Konversi</th>
-                  <th style={{ textAlign: 'right' }}>Harga/Pack</th>
+                  <th style={{ textAlign: 'right' }} title="Harga beli terakhir dan WAC (rata-rata tertimbang) di lokasi yang dipilih">Harga/Pack<div style={{ fontSize: '0.6rem', fontWeight: 500 }}>terakhir · WAC</div></th>
                   <th style={{ textAlign: 'center' }}>Status</th>
                   <th className="no-print" style={{ textAlign: 'center' }}>Aksi</th>
                 </tr>
@@ -759,6 +777,7 @@ function StockLedgerInner({ readOnly = false }) {
                   const cQty = item.qty_central || 0;
                   const total = rQty + cQty;
                   const min = item.min_stock || 15;
+                  const priceView = ledgerPriceView(item, costMap, activeLoc);
                   const locQty = activeLoc === 'RESTO' ? rQty : (activeLoc === 'CENTRAL' ? cQty : total);
                   const pack = parseFullPack(item.full_pack, item.unit);
                   const convertedTotal = locQty * pack.size;
@@ -821,7 +840,12 @@ function StockLedgerInner({ readOnly = false }) {
                         </div>
                       </td>
                       <td style={{ textAlign: 'right', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-                        {formatIDR(Number(item.new_price) > 0 ? item.new_price : item.price)}
+                        <div>{formatIDR(priceView.last)}</div>
+                        {priceView.wac !== null && (
+                          <div data-testid="ledger-wac" style={{ fontSize: '0.65rem', color: 'var(--accent)', fontWeight: 600 }}>
+                            WAC {formatIDR(priceView.wac)}
+                          </div>
+                        )}
                       </td>
                       <td style={{ textAlign: 'center', display: 'flex', gap: '6px', justifyContent: 'center', alignItems: 'center' }}>
                         {expiryBadge} {badge}

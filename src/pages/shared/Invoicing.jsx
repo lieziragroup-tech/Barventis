@@ -100,6 +100,17 @@ export default function Invoicing() {
 
   // Purchasing Review & Supplier Comparison / Replacement Modal State
   const [reviewPoModal, setReviewPoModal] = useState(null);
+  // PO Central: stok yang ditampilkan harus milik gudang Central, bukan stok cabang aktif (O-a).
+  const reviewPoIsCentral = String(reviewPoModal?.location || '').toUpperCase() === 'CENTRAL';
+  const [centralStock, setCentralStock] = useState([]);
+  useEffect(() => {
+    if (!reviewPoIsCentral) return undefined;
+    let cancelled = false;
+    api.getCentralMaterialStock()
+      .then(rows => { if (!cancelled) setCentralStock(rows); })
+      .catch(() => { if (!cancelled) setCentralStock([]); });
+    return () => { cancelled = true; };
+  }, [reviewPoIsCentral, reviewPoModal?.id]);
   const [compareItemForPo, setCompareItemForPo] = useState(null);
   const [savingReviewPo, setSavingReviewPo] = useState(false);
   const [busyPoId, setBusyPoId] = useState(null);
@@ -2183,7 +2194,7 @@ Catatan: ${inv.notes || '-'}`,
         reviewPoModal={reviewPoModal}
         setReviewPoModal={setReviewPoModal}
         suppliersList={suppliersList}
-        stock={stock}
+        stock={reviewPoIsCentral ? centralStock : stock}
         tenantName={tenantName || 'Tim Purchasing'}
         savingReviewPo={savingReviewPo}
         showQuickAddSupplier={showQuickAddSupplier}

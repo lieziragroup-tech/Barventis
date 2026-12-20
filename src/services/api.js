@@ -11,8 +11,9 @@ import { normalizeQuantityUnit } from './quantityUnits';
 // `overhead_pct` setting (activeOverheadPct below), not a hardcoded 5%.
 // This preserves current behavior for tenants who already changed their
 // Overhead % away from 5%.
-import { applyPoStatusFilter, isPoAwaitingWork, normalizePoWorkflow } from './modules/poWorkflowStatus';
+import { applyPoStatusFilter, isPoAwaitingWork, isPoSpendCountable, normalizePoWorkflow } from './modules/poWorkflowStatus';
 import { isPrivatePoReceiptReference, resolvePoReceiptPhoto, uploadPoReceiptProof } from './modules/poReceiptProof';
+import { buildLocationCostMap } from './stockLedgerView';
 import { packPoNotes, unpackPoNotes } from './modules/poNotes';
 import { storeLog } from './activityLogService';
 import { calculateUsageVariance } from './varianceCalculator';
@@ -5494,8 +5495,33 @@ export const api = {
       total: data.length,
       pending: data.filter(isPoAwaitingWork).length,
       received: data.filter(i => i.status === 'RECEIVED').length,
-      totalValue: data.reduce((sum, i) => sum + parseFloat(i.total || 0), 0)
+      totalValue: data.filter(isPoSpendCountable).reduce((sum, i) => sum + parseFloat(i.total || 0), 0)
     };
+  },
+
+  // WAC per lokasi untuk cabang aktif (kolom WAC di Stock Ledger). Peta: { [material_id]: { RESTO?, CENTRAL? } }.
+  getLocationAverageCosts: async (branchIdArg = null) => {
+    const tenantId = await getActiveTenantId();
+    if (!tenantId) return {};
+    const branchId = await requireBranchId(branchIdArg);
+    let q = supabase.from('material_location_costs')
+      .select('material_id, location, average_unit_cost')
+      .eq('tenant_id', tenantId);
+    if (branchId) q = q.eq('branch_id', branchId);
+    const { data, error } = await q;
+    if (error) {
+      if (error.code === 'PGRST205') return {};
+      throw new Error('Gagal memuat WAC: ' + error.message);
+    }
+    return buildLocationCostMap(data);
+  },
+
+  // Stok gudang Central untuk panel Proses PO (RLS per cabang menyembunyikan materials Central
+  // dari Purchasing). Hanya role purchasing/central/owner yang mendapat baris.
+  getCentralMaterialStock: async () => {
+    const { data, error } = await supabase.rpc('list_central_material_stock_v20');
+    if (error) throw new Error('Gagal memuat stok Central: ' + error.message);
+    return (data || []).map(row => ({ ...row, qty_resto: 0 }));
   },
 
   deleteTransactionAndReverseStock: async (txId, branchIdArg = null) => {
