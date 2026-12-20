@@ -104,7 +104,7 @@ Tabel `supabase_migrations.schema_migrations` mencatat **cap waktu penerapan** s
 | T-5 | Fungsi legacy lain ber-`p_tenant_id` yang sudah punya cek identitas parsial belum diaudit satu per satu untuk gerbang role | Audit lanjutan |
 | F-12 | Menu Head Bar "Pengaturan" (`/sistem?tab=config`) buntu: Head Bar nyata memakai `role=Bar, sub_role=HEAD_BAR`, sedangkan cek memakai `'head bar'`; hanya tab Buku Stok tampil. Head Bar juga memang tidak boleh membuat/menghapus cabang (RLS) | Keputusan: apa yang boleh dilihat Head Bar di Pengaturan |
 | O-g | Dashboard Purchasing memakai kode status lama untuk bucket | Persetujuan mengubah |
-| O-c | Berkas diterima 20 Des. Hasil uji Upload POS dan Cost Control: `BARVENTIS_UJI_ESB_COST_CONTROL_20261222.md`. Sisa: importer atau input manual data Oktober (pembelian, stock opname), resep beverage yang belum terpetakan, konfirmasi dua selisih di workbook | Keputusan pemilik |
+| O-c | Berkas diterima 20 Des. Hasil uji Upload POS dan Cost Control: `BARVENTIS_UJI_ESB_COST_CONTROL_20261222.md`. Sisa: fitur impor Pembelian Harian dan Stock Opname ada tetapi belum cocok dengan format workbook (F-15, F-16, F-17, bagian 5a dokumen itu), resep beverage yang belum terpetakan, konfirmasi dua selisih di workbook | Keputusan pemilik |
 | O-f, F-1 | Penyebab F-1 belum terbukti | - |
 | Info F-14 | 4 transaksi (id 274–277, 19 Agustus) milik tenant yang sudah tidak ada. Penyebab tidak terbukti, tidak disentuh | Persetujuan membersihkan |
 | Info | `audit_logs` (10.133 baris), daftar `users`, dan permintaan reset terbaca tenant-wide oleh semua role, tidak per cabang. `pos_templates` dan `seed_data_files` terbaca `anon` (RLS permisif disengaja untuk templat) | Keputusan scoping |
