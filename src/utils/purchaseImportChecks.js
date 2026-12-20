@@ -30,7 +30,7 @@ export function summarizeTotalMismatches(mismatches, formatIDR, limit = 10) {
  * Satuan untuk keranjang. Satuan file yang sama atau bisa dikonversi ke satuan master dipakai apa adanya.
  * Satuan yang tidak bisa dikonversi (mis. "Carton" untuk bahan master "pck") TIDAK ditebak dan TIDAK
  * hanya diganti labelnya, karena qty dan harga di file masih dalam satuan file: 3 Carton @236.868
- * dicatat sebagai 3 pck @236.868 berarti stok kurang 12x dan harga master naik 12x. Hasilnya
+ * dicatat sebagai 3 pck @236.868 berarti stok kurang 12x dan harga nota per pck salah. Hasilnya
  * `needsDecision` dengan pilihan faktor (1 satuan file = N satuan master); setelah pengguna memilih
  * (`choice` = "factor:<N>") qty dikali N dan harga dibagi N, sehingga total rupiah tetap.
  */
@@ -88,8 +88,7 @@ export function pricePerMasterUnit({ material, cartUnit, cartUnitPrice, unitConv
 }
 
 /**
- * Pembelian menyimpan harga transaksi sebagai harga master, jadi harga file yang jauh dari harga
- * master (kemasan lain, salah satuan, salah ketik) menggeser HPP semua resep bahan itu.
+ * Selisih harga bisa menandakan beda kemasan, salah satuan, atau salah ketik pada nota.
  * null bila harga master/file kosong atau selisih <= threshold.
  */
 export function detectPriceDeviation({ name, date, filePrice, masterPrice, threshold = PRICE_DEVIATION_THRESHOLD }) {
@@ -108,7 +107,7 @@ export function summarizePriceDeviations(deviations, formatIDR, limit = 10) {
   const shown = sorted.slice(0, limit).map((d) =>
     `${d.name} (${d.date}): harga file ${formatIDR(d.filePrice)}, harga master ${formatIDR(d.masterPrice)} (${d.change >= 0 ? '+' : '-'}${Math.round(Math.abs(d.change) * 100)}%)`);
   return [
-    `${deviations.length} baris: harga di file menyimpang lebih dari ${Math.round(PRICE_DEVIATION_THRESHOLD * 100)}% dari harga master. Saat disimpan, harga master ikut berubah ke harga file dan memengaruhi HPP resep. Pastikan kemasan dan satuannya sama, atau koreksi harga di keranjang sebelum Simpan.`,
+    `${deviations.length} baris memiliki selisih harga lebih dari ${Math.round(PRICE_DEVIATION_THRESHOLD * 100)}% terhadap master. Periksa kemasan, satuan, dan harga nota sebelum menyimpan. Ubah harga master melalui menu Master Bahan.`,
     ...shown,
     ...(sorted.length > shown.length ? [`…dan ${sorted.length - shown.length} baris lain.`] : []),
   ];
