@@ -107,7 +107,7 @@ Catatan F-17: impor Stock Opname hanya mengisi jumlah fisik pada opname yang sed
 
 ### 5b. Perbaikan F-15, F-16, F-17 dan verifikasinya
 
-Kode: `src/utils/excelImportParsing.js` (baru), `src/components/BulkImport.jsx`, `src/pages/shared/Purchasing.jsx`, `src/pages/shared/StockOpname.jsx`. Belum di produksi: perbaikan baru ada di branch kerja sampai pemilik menyetujui push ke `main`.
+Kode: `src/utils/excelImportParsing.js` (baru), `src/components/BulkImport.jsx`, `src/pages/shared/Purchasing.jsx`, `src/pages/shared/StockOpname.jsx`. Sudah live di produksi sejak push ke `main` (`26111c4`, 20 Des 2026).
 
 | Temuan | Perbaikan |
 |---|---|
@@ -173,11 +173,11 @@ Batas yang tersisa:
 - Semantik harga pembelian: RPC `atomic_record_purchase_location_wac` mengisi `price/new_price` master dengan harga satuan transaksi (perilaku lama, tidak diubah). Kini ada peringatan penyimpangan harga >25%, tetapi menimpa harga master tetap perilaku RPC; pemilik perlu memutuskan apakah itu boleh.
 - Cup Glass Ice/Hot dan kasus selisih 25 kali lainnya tidak bisa diputuskan sistem tanpa konfirmasi pemilik tentang isi kemasan yang benar.
 - Baris pembelian yang namanya tidak ada di master dan tidak dipilih "daftarkan baru" tetap gagal. Opname tidak punya jalur "daftarkan baru".
-- Verifikasi browser memakai build lokal. Build produksi Vercel baru memuat F-15/F-16/F-17 dan handler ini setelah push ke `main` disetujui.
+- Verifikasi browser dilakukan di build lokal dan diulang di produksi Vercel setelah deploy dengan hasil yang sama (angka pada tabel di atas identik).
 
 ## 6. Yang dibutuhkan untuk validasi penuh
 
-1. Perbaikan impor: F-15, F-16, F-17 (bagian 5b) dan handler sisa temuan (bagian 5c) sudah dikerjakan di branch kerja. Masih perlu keputusan pemilik:
+1. Perbaikan impor: F-15, F-16, F-17 (bagian 5b) dan handler sisa temuan (bagian 5c) sudah dikerjakan dan live. Masih perlu keputusan pemilik:
    - Putuskan baris yang masih di panel "Perlu keputusan Anda" (satuan ambigu, nama yang tidak ada di master) atau rapikan master. Panel membantu, tetapi pilihan benar tetap milik pemilik.
    - Apakah impor pembelian boleh menimpa harga master (perilaku RPC saat ini).
    - Selisih Rp106.000 antara TOTAL tertulis dan QTY x harga (empat baris pada bagian 5b). Sistem sekarang memperingatkan dan memakai QTY x harga.
