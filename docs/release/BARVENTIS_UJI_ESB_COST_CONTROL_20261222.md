@@ -122,7 +122,7 @@ Verifikasi:
   - Cocok dengan isi file (dihitung terpisah dengan Python): 140 baris terpilih, 30 hari berbeda, hari ke-7 tanpa item ("tidak ada orderan"). Empat baris dilewati: Bintang Beer (tanpa harga), "tidak ada orderan", "fresh milk tidak datang", "stiker buram" (tanpa harga).
   - Stock Opname Resto, workbook utuh: "Sheet dibaca: STOCK OPNAME RESTO", 119 baris terpilih, 9 dilewati, setelah "Import" 92 cocok dan 27 gagal "Nama item tidak ditemukan di sistem". Central: "Sheet dibaca: STOCK OPNAME CENTRAL", 55 baris, 38 cocok, 17 gagal (nama).
 
-Batas yang tidak berubah:
+Batas pada tahap 5b (sebagian besar sudah ditangani oleh handler di bagian 5c):
 - Pencocokan nama bahan tetap persis (setelah normalisasi huruf dan spasi). Selisih ejaan antara workbook dan master (mis. "jeruuk pontianak") masih menggagalkan baris. Pemilik perlu merapikan nama di master atau di file.
 - Daftar sheet pada opname juga memuat MARKETLIST karena kolomnya identik dengan templat opname (NO, NAMA ITEM, KUANTITI, UNIT, Full, Price, SUPPLIER). Sheet yang dipilih otomatis mengikuti lokasi, tetapi pengguna bisa memilih sheet yang keliru.
 - Satuan workbook ("pck/grm", "pcs") dan pemetaan FULL/BROKEN belum diputuskan. Impor opname hanya mengisi jumlah fisik pada opname yang sedang berjalan; tidak ada yang tersimpan sebelum langkah tanda tangan dan kirim.
@@ -139,12 +139,47 @@ Temuan baru pada workbook: kolom TOTAL di sheet Pembelian Harian memuat angka ya
 
 Jumlah QTY x harga seluruh 140 baris Rp37.380.151, sedangkan jumlah kolom TOTAL Rp37.274.151 (selisih Rp106.000). Sistem menghitung dari QTY x harga, jadi angka setelah impor akan Rp106.000 berbeda dari total workbook. Pemilik perlu memastikan mana yang benar (kuantitas, harga, atau total).
 
+### 5c. Handler untuk sisa temuan impor (nama bahan, satuan dan FULL/BROKEN, MARKETLIST, TOTAL)
+
+Prinsip: sistem tidak menebak diam-diam. Baris yang tidak bisa dipastikan masuk panel **"Perlu keputusan Anda (N)"** di langkah Selesai. Pengguna memilih bahan atau satuan untuk tiap baris, lalu "Terapkan pilihan & ulangi import" mengulang hanya baris itu, tanpa unggah ulang. Baris yang tidak dipilih tetap gagal. Panel ada di atas daftar galat panjang.
+
+Kode baru: `src/utils/materialNameMatch.js`, `opnameImportUnits.js`, `opnameImportApply.js`, `purchaseImportChecks.js`. Diubah: `BulkImport.jsx` (panel keputusan, prop `sheetExclude`), `excelImportParsing.js` (`inspectWorkbookSheets` dengan `exclude`), `Purchasing.jsx`, `StockOpname.jsx`.
+
+| Sisa temuan | Handler |
+|---|---|
+| Nama bahan beda ejaan (mis. "jeruuk pontianak", "Dilmah (...)" vs "Teh Dilmah (...)") | Nama persis (setelah normalisasi huruf dan spasi) tetap dipetakan otomatis. Selain itu sistem menawarkan sampai 3 kandidat master dengan skor kemiripan (minimal 65%). Tombol "Pilih rekomendasi (≥85%)" hanya mengisi baris yang kandidat terbaiknya ≥85% dan tidak seri. Skor turun bila kedua nama memuat angka yang berbeda (mis. "Coffee Bean 50:50" vs "Coffee Bean 100"), dan nama kembar di master diberi peringatan. Pilihan hanya berlaku pada sesi itu (alias tidak disimpan) |
+| Bahan belum ada di master (pembelian) | Pilihan "Daftarkan sebagai bahan baru" per baris atau lewat tombol massal untuk baris tanpa saran. Tidak ada pendaftaran otomatis. Hanya di Pembelian Harian |
+| Satuan opname ("pck/grm", "grm", "pcs") dan FULL/BROKEN | Di 174 baris opname workbook, Harga x Sisa Stok selalu sama dengan Total Price, jadi satuan kuantitas ditentukan oleh **harga**, bukan oleh label "Unit". Sistem membandingkan harga file dengan harga master untuk memilih faktor: satuan label, satuan stok, atau isi kemasan (1/isi). Bila tidak ada yang cocok dalam toleransi, baris ditolak dengan pesan berisi kedua harga dan satuan menjadi pilihan manual. Kuantitas 0 selalu diterima. Total dipecah ke FULL = bagian bulat dan BROKEN = sisa pecahan, dalam satuan yang sama dengan kolom opname |
+| Sheet MARKETLIST ikut terdaftar pada opname | Prop `sheetExclude` (`/marketlist/i`) memindahkan sheet itu ke daftar "Sheet dilewati (bukan data yang dimaksud)". Bila hanya sheet terlewati yang kolomnya cocok, impor ditolak dengan pesan jelas |
+| Kolom TOTAL pembelian diketik manual | Kolom TOTAL opsional dibaca. Bila selisih dengan QTY x harga lebih dari Rp1, muncul satu peringatan ringkas (jumlah baris, selisih bersih, rincian maksimal 10 baris). Sistem tetap memakai QTY x harga. Pemeriksaan tidak diulang saat ulang-coba |
+| Satuan pembelian tidak bisa dikonversi (mis. "btl", "Carton", "pcs" pada bahan tertentu) | Dipakai satuan master dengan peringatan (satu per bahan dan satuan), agar penyimpanan tidak gagal di RPC konversi |
+| Tampilan kuantitas opname dibulatkan ke bilangan bulat (bug lama, `toFixed(0)`) | Memakai `formatQty` (maksimal 3 desimal): 0,2 pck tampil 0,2, bukan 0 |
+
+Hasil pada data nyata (Head Bar BSD, Vite lokal memakai Supabase live, **0 permintaan tulis ke database** pada semua uji):
+
+| Alur | Impor pertama | Setelah "Pilih rekomendasi (≥85%)" | Sisa perlu keputusan |
+|---|---|---|---|
+| Opname Resto (119 baris) | 85 berhasil, 34 gagal (27 nama + 7 satuan) | 5 rekomendasi: 90 berhasil, 29 gagal | 29 |
+| Opname Central (55 baris) | 32 berhasil, 23 gagal (17 nama + 6 satuan, dihitung dari selisih) | 4 rekomendasi: 36 berhasil, 19 gagal | 19 |
+| Pembelian Harian (140 baris, 54 nama unik) | 71 berhasil, 69 gagal; panel memuat 31 nama unik; peringatan TOTAL 4 baris, Rp106.000 | 4 rekomendasi: 100 berhasil, 40 gagal | 27 nama; tombol "Daftarkan ... sebagai bahan baru" untuk 11 nama tanpa saran |
+
+Rekomendasi yang dipilih otomatis pada data nyata: "Coffee Bean" → "Coffee Bean 50:50" (86%), empat varian "Dilmah (...)" → "Teh Dilmah (...)" (91–95%), "jeruuk pontianak" (97%), "Manggo Yogurt" (88%), "plastik take away ice" (90%), "Orange juice Premium 1 L" → "Orange juice premium" (94%). Nilai grid sesudah impor (Resto): Coffee Bean 50:50 FULL 13 / BROKEN 0, Charger Co2 ISI 2 / 0,2 (2,2 lewat isi kemasan), Cinamon powder 0 / 0,2 (total 0,2), Gula Stick 1 / 0,3333, Bintang Pilsener 1 / 0,7083. Tiga baris Dilmah lain di workbook (Peppermint, Fragrant Jasmine, Rose) namanya terlalu berbeda dari master (skor di bawah 85%), jadi tidak terisi otomatis dan tetap menunggu pilihan di panel.
+
+Baris opname yang ditolak karena harga file dan master tidak sejalan adalah kasus yang memang ambigu, misalnya Daun Pandan (5.000 vs 3.000), Coconut Srispy (95.000 vs 200.000), Chocolate Souce, Gas Revil Butane, Berry Much dan Manggo Yougurt (11.655 vs 93.240, bisa 1/8 atau satu pak isi 6), Cup Glass Ice dan Cup Glass Hot (selisih 25 kali), Butterscoth syrup. Semuanya menunggu pilihan manual di panel, bukan ditebak.
+
+Batas yang tersisa:
+- Alias nama bahan hanya berlaku selama sesi impor itu. Untuk menghilangkan keputusan berulang bulan depan, rapikan nama di master atau di file.
+- Semantik harga pembelian: RPC `atomic_record_purchase_location_wac` mengisi `price/new_price` master dengan harga satuan transaksi (perilaku lama, tidak diubah). Pemilik perlu memutuskan apakah impor pembelian boleh menimpa harga master.
+- Cup Glass Ice/Hot dan kasus selisih 25 kali lainnya tidak bisa diputuskan sistem tanpa konfirmasi pemilik tentang isi kemasan yang benar.
+- Baris pembelian yang namanya tidak ada di master dan tidak dipilih "daftarkan baru" tetap gagal. Opname tidak punya jalur "daftarkan baru".
+- Verifikasi browser memakai build lokal. Build produksi Vercel baru memuat F-15/F-16/F-17 dan handler ini setelah push ke `main` disetujui.
+
 ## 6. Yang dibutuhkan untuk validasi penuh
 
-1. Perbaikan impor: F-15, F-16, F-17 sudah dikerjakan di branch kerja (bagian 5b). Masih perlu keputusan pemilik:
-   - Satuan dan pemetaan FULL/BROKEN untuk impor opname.
-   - Nama bahan: tetap pencocokan persis; pemilik merapikan nama di master atau di file (69 baris pembelian dan 27 baris opname Resto saat ini gagal karena nama).
-   - Selisih Rp106.000 antara TOTAL tertulis dan QTY x harga (empat baris pada bagian 5b).
+1. Perbaikan impor: F-15, F-16, F-17 (bagian 5b) dan handler sisa temuan (bagian 5c) sudah dikerjakan di branch kerja. Masih perlu keputusan pemilik:
+   - Putuskan baris yang masih di panel "Perlu keputusan Anda" (satuan ambigu, nama yang tidak ada di master) atau rapikan master. Panel membantu, tetapi pilihan benar tetap milik pemilik.
+   - Apakah impor pembelian boleh menimpa harga master (perilaku RPC saat ini).
+   - Selisih Rp106.000 antara TOTAL tertulis dan QTY x harga (empat baris pada bagian 5b). Sistem sekarang memperingatkan dan memakai QTY x harga.
 2. Resep untuk menu beverage yang belum terpetakan (BSD: 58 menu "Perlu Ditinjau" pada pratinjau, 6 menu belum memiliki teori setelah simpan; Kasuna: 22 menu belum memiliki teori setelah simpan).
 3. Konfirmasi pemilik atas selisih Rp502.000 (6 Okt) dan Rp937.424 di workbook, supaya acuan validasi sistem benar.
 4. Berkas closing harian (masih ditunggu).

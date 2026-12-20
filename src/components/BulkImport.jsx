@@ -27,7 +27,12 @@ const getXLSX = async () => { if (!_XLSX) _XLSX = await import('xlsx'); return _
  * - currentData: object[] (for template download, populates rows with existing data)
  * - sheetHint: RegExp | string (opsional) — pada workbook berisi banyak sheet, utamakan sheet yang namanya cocok
  * - referenceDate: 'YYYY-MM-DD' (opsional) — angka 1-31 pada kolom tanggal dibaca sebagai hari pada bulan/tahun ini
+ * - sheetExclude: RegExp (opsional) — sheet yang namanya cocok tidak ditawarkan walau kolomnya cocok (mis. /marketlist/i)
  * - kolom bertipe 'date' dengan `fillDown: true`: sel kosong mewarisi tanggal baris sebelumnya
+ *
+ * Hasil onCommit boleh memuat `resolutions: [{ key, kind, title, detail, options: [{ value, label }], recommended? }]`:
+ * baris yang butuh keputusan pengguna (mis. nama bahan mirip, satuan tidak pasti). Pilihan pengguna dikirim
+ * kembali lewat onCommit(rows, { isRetry: true, resolutionChoices: { [key]: value }, newlyRegistered }).
  */
 // WBS 1.6 (Cyclomatic Complexity Refactor): Pure retry row selector (V(G) <= 7)
 function normalizeMaterialKey(val) {
@@ -38,6 +43,12 @@ function collectRetryMissingRows(parsedRows, missingItems) {
   const missingNameSet = new Set(missingItems.map(m => normalizeMaterialKey(m.name)));
   return parsedRows
     .filter(r => r._selected && missingNameSet.has(normalizeMaterialKey(r.material_name || r['NAMA ITEM'] || r['NAMA BAHAN'])))
+    .map(({ _selected, _rowIndex, _error, ...rest }) => rest);
+}
+
+function collectRetryRowsByKeys(parsedRows, keys) {
+  return parsedRows
+    .filter(r => r._selected && keys.has(normalizeMaterialKey(r.material_name || r['NAMA ITEM'] || r['NAMA BAHAN'])))
     .map(({ _selected, _rowIndex, _error, ...rest }) => rest);
 }
 
@@ -52,6 +63,7 @@ export default function BulkImport({
   currentData = [],          // New prop for Sync Export
   onRegisterMissing = null,  // Layer 2: async (items[]) => void — daftarkan item ke master data
   sheetHint = null,
+  sheetExclude = null,
   referenceDate = null
 }) {
   const navigate = useNavigate();
@@ -69,6 +81,10 @@ export default function BulkImport({
   const [registerLoading, setRegisterLoading] = useState(false);
   const [registerDone, setRegisterDone] = useState(false);
 
+  // Resolusi: pilihan pengguna di panel "Perlu keputusan" ({ [key]: value }) dan yang sudah diterapkan.
+  const [choices, setChoices] = useState({});
+  const [appliedChoices, setAppliedChoices] = useState({});
+
   const handleClose = () => {
     setStep('upload');
     setParsedRows([]);
@@ -79,6 +95,8 @@ export default function BulkImport({
     setRegisterDone(false);
     setSheetInfo(null);
     setActiveSheet('');
+    setChoices({});
+    setAppliedChoices({});
     workbookRef.current = null;
     if (fileInputRef.current) fileInputRef.current.value = '';
     onClose();
@@ -279,7 +297,14 @@ export default function BulkImport({
         workbookRef.current = wb;
         // F-15: workbook berisi banyak sheet — pilih sheet yang memuat kolom wajib, bukan
         // otomatis sheet pertama.
-        const info = inspectWorkbookSheets(XLSX, wb, expectedColumns);
+        const info = inspectWorkbookSheets(XLSX, wb, expectedColumns, { exclude: sheetExclude });
+        if (info.matching.length === 0 && info.excluded.length > 0) {
+          setErrors([{
+            row: 0,
+            message: `Sheet ${info.excluded.map(n => n.trim()).join(', ')} dilewati karena bukan data yang dimaksud, dan tidak ada sheet lain yang kolomnya cocok.`
+          }]);
+          return;
+        }
         parseSheet(XLSX, wb, pickActiveSheet(info, sheetHint), info);
       } catch (err) {
         setErrors([{ row: 0, message: 'Gagal membaca file: ' + err.message }]);
@@ -371,6 +396,147 @@ export default function BulkImport({
     }
   };
 
+  // Terapkan pilihan pengguna pada baris yang butuh keputusan, lalu ulangi hanya baris itu.
+  const handleApplyResolutions = async () => {
+    const prev = importResult;
+    const resolutions = Array.isArray(prev?.resolutions) ? prev.resolutions : [];
+    const chosen = resolutions.filter(r => choices[r.key]);
+    if (chosen.length === 0) return;
+    // `key` = id pilihan (unik per jenis keputusan); `rowKey` = nama baris di file untuk memilih baris yang diulang.
+    const chosenKeys = new Set(chosen.map(r => r.key));
+    const keys = new Set(chosen.map(r => r.rowKey || r.key));
+    setRegisterLoading(true);
+    try {
+      let newlyRegistered = [];
+      const toRegister = (prev.missingItems || []).filter(m => choices[normalizeMaterialKey(m.name)] === 'new');
+      if (toRegister.length > 0 && onRegisterMissing) {
+        newlyRegistered = await onRegisterMissing(toRegister);
+        setRegisterDone(true);
+      }
+      const nextApplied = { ...appliedChoices };
+      chosen.forEach(r => { nextApplied[r.key] = choices[r.key]; });
+      setAppliedChoices(nextApplied);
+
+      const retryRows = collectRetryRowsByKeys(parsedRows, keys);
+      setStep('importing');
+      setLoading(true);
+      const result = await onCommit(retryRows, {
+        isRetry: true,
+        newlyRegistered: Array.isArray(newlyRegistered) ? newlyRegistered : [],
+        resolutionChoices: nextApplied
+      }) || { success: retryRows.length, failed: 0 };
+
+      const stillFailing = Math.max(0, Number(prev.failed || 0) - retryRows.length);
+      const byKey = new Map();
+      [...resolutions.filter(r => !chosenKeys.has(r.key)), ...(result.resolutions || [])].forEach(r => byKey.set(r.key, r));
+      setImportResult({
+        ...result,
+        success: Number(prev.success || 0) + Number(result.success || 0),
+        failed: stillFailing + Number(result.failed || 0),
+        errors: [
+          ...(prev.errors || []).filter(e => !keys.has(normalizeMaterialKey(e.row))),
+          ...(result.errors || [])
+        ],
+        warnings: [...(prev.warnings || []), ...(result.warnings || [])],
+        resolutions: [...byKey.values()],
+        missingItems: [
+          ...(prev.missingItems || []).filter(m => !keys.has(normalizeMaterialKey(m.name))),
+          ...(result.missingItems || [])
+        ]
+      });
+      setChoices({});
+      setStep('done');
+    } catch (err) {
+      setErrors([{ row: 0, message: 'Gagal menerapkan pilihan: ' + err.message }]);
+      setStep('done');
+    } finally {
+      setLoading(false);
+      setRegisterLoading(false);
+    }
+  };
+
+  const renderResolutionPanel = () => {
+    const items = importResult?.resolutions;
+    if (!Array.isArray(items) || items.length === 0) return null;
+    const recommended = items.filter(r => r.recommended && !choices[r.key]);
+    const registrable = onRegisterMissing
+      ? items.filter(r => !choices[r.key] && r.options.some(o => o.value === 'new') && !r.options.some(o => o.value.startsWith('map:')))
+      : [];
+    const chosenCount = items.filter(r => choices[r.key]).length;
+    const setChoice = (key, value) => setChoices(prev => ({ ...prev, [key]: value }));
+
+    return (
+      <div style={{
+        textAlign: 'left', marginBottom: '20px', background: 'var(--warning-glow)',
+        border: '1px solid rgba(217,119,6,0.2)', borderRadius: 'var(--radius-lg)', padding: '12px 14px'
+      }}>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '6px' }}>
+          <AlertTriangle size={15} style={{ color: 'var(--warning)' }} />
+          <span style={{ color: 'var(--warning-text)', fontWeight: 600, fontSize: '0.82rem' }}>Perlu keputusan Anda ({items.length})</span>
+        </div>
+        <p style={{ color: 'var(--text-secondary)', fontSize: '0.76rem', margin: '0 0 10px 23px', lineHeight: 1.4 }}>
+          Sistem tidak menebak. Pilih yang benar untuk tiap baris, lalu ulangi hanya baris tersebut tanpa upload ulang. Baris yang tidak dipilih tetap gagal.
+        </p>
+        <div style={{ maxHeight: '260px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px', margin: '0 0 10px 23px' }}>
+          {items.map(r => (
+            <div key={r.key} style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+              <span style={{ fontSize: '0.8rem', color: 'var(--text-primary)' }}>
+                <strong>{r.title}</strong>
+              </span>
+              {r.detail && <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', lineHeight: 1.35 }}>{r.detail}</span>}
+              <select
+                aria-label={`Pilihan untuk ${r.title}`}
+                className="form-control"
+                value={choices[r.key] || ''}
+                onChange={(e) => setChoice(r.key, e.target.value)}
+                style={{ padding: '4px 8px', fontSize: '0.78rem' }}
+              >
+                <option value="">— Pilih (kosong = tetap gagal) —</option>
+                {r.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+            </div>
+          ))}
+        </div>
+        <div style={{ marginLeft: '23px', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          {recommended.length > 0 && (
+            <button
+              onClick={() => setChoices(prev => {
+                const next = { ...prev };
+                recommended.forEach(r => { next[r.key] = r.recommended; });
+                return next;
+              })}
+              className="btn btn-secondary"
+              style={{ padding: '6px 12px', fontSize: '0.76rem', borderRadius: 'var(--radius-md)' }}
+            >
+              Pilih rekomendasi (≥85%): {recommended.length}
+            </button>
+          )}
+          {registrable.length > 0 && (
+            <button
+              onClick={() => setChoices(prev => {
+                const next = { ...prev };
+                registrable.forEach(r => { next[r.key] = 'new'; });
+                return next;
+              })}
+              className="btn btn-secondary"
+              style={{ padding: '6px 12px', fontSize: '0.76rem', borderRadius: 'var(--radius-md)' }}
+            >
+              Daftarkan yang tanpa saran sebagai bahan baru: {registrable.length}
+            </button>
+          )}
+          <button
+            onClick={handleApplyResolutions}
+            disabled={chosenCount === 0 || registerLoading}
+            className="btn btn-primary"
+            style={{ padding: '6px 14px', fontSize: '0.76rem', borderRadius: 'var(--radius-md)', display: 'flex', alignItems: 'center', gap: '6px' }}
+          >
+            {registerLoading ? <><Loader size={13} style={{ animation: 'spin 1s linear infinite' }} /> Memproses...</> : <>Terapkan pilihan &amp; ulangi import ({chosenCount})</>}
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   const renderAIAnalysis = () => {
     if (!importResult || importResult.failed === 0 || !Array.isArray(importResult.errors) || importResult.errors.length === 0) return null;
 
@@ -379,7 +545,8 @@ export default function BulkImport({
     const hasFormatError = errorMessages.some(m => m.includes('format') || m.includes('valid') || m.includes('angka') || m.includes('harus'));
 
     // Layer 2: apakah ada missing items yang bisa di-register langsung?
-    const canRegisterInline = onRegisterMissing && Array.isArray(importResult.missingItems) && importResult.missingItems.length > 0;
+    const hasResolutions = Array.isArray(importResult.resolutions) && importResult.resolutions.length > 0;
+    const canRegisterInline = !hasResolutions && onRegisterMissing && Array.isArray(importResult.missingItems) && importResult.missingItems.length > 0;
     const missingNames = canRegisterInline ? importResult.missingItems.map(i => i.name) : [];
 
     return (
@@ -448,7 +615,7 @@ export default function BulkImport({
         )}
 
         <div style={{ marginLeft: '24px', display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-          {hasMissingMasterData && !canRegisterInline && (
+          {hasMissingMasterData && !canRegisterInline && !hasResolutions && (
             <button
               onClick={() => {
                 handleClose();
@@ -614,7 +781,7 @@ export default function BulkImport({
             </div>
 
             {/* Sheet yang dibaca dan rentang tanggal: supaya tidak ada yang terjadi diam-diam */}
-            {(activeSheet || dateSummary) && (
+            {(activeSheet || dateSummary || (sheetInfo && sheetInfo.excluded && sheetInfo.excluded.length > 0)) && (
               <div style={{ marginBottom: '12px', display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
                 {activeSheet && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
@@ -631,6 +798,9 @@ export default function BulkImport({
                       </select>
                     )}
                   </div>
+                )}
+                {sheetInfo && sheetInfo.excluded && sheetInfo.excluded.length > 0 && (
+                  <span>Sheet dilewati (bukan data yang dimaksud): <strong style={{ color: 'var(--text-primary)' }}>{sheetInfo.excluded.map(n => n.trim()).join(', ')}</strong></span>
                 )}
                 {dateSummary && (
                   <span>
@@ -755,6 +925,9 @@ export default function BulkImport({
                 {importResult.failed > 0 && <>, <strong style={{ color: 'var(--danger)' }}>{importResult.failed}</strong> baris gagal</>}.
               </p>
             )}
+            {/* Baris yang butuh keputusan pengguna (nama mirip, satuan tidak pasti): di atas karena bisa ditindaklanjuti */}
+            {renderResolutionPanel()}
+
             {importResult && importResult.failed > 0 && Array.isArray(importResult.errors) && importResult.errors.length > 0 && (
               <div style={{
                 textAlign: 'left', marginBottom: '20px', background: 'var(--danger-glow)',

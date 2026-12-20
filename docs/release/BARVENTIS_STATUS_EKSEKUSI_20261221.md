@@ -44,6 +44,10 @@ Lapisan bukti dipisah supaya tidak tertukar:
 | F-15 | Impor Pembelian Harian dan Stock Opname hanya membaca sheet pertama workbook, sehingga workbook SO BARISTA utuh ditolak ("Kolom wajib tidak ditemukan") | `BulkImport` memeriksa semua sheet, memilih yang kolomnya cocok (petunjuk nama sheet per halaman), menampilkan sheet yang dibaca dan kotak pilih sheet bila lebih dari satu cocok | **Belum di Vercel.** Tes otomatis dan browser lokal (pratinjau, 0 tulis) |
 | F-16 | Kolom TANGGAL berisi angka hari 1–31 dibaca sebagai nomor seri Excel, ditolak, lalu diam-diam diganti tanggal form (semua pembelian Oktober bertanggal 20 Des) | Angka 1–31 dibaca sebagai hari pada bulan dan tahun di form; sel kosong mewarisi tanggal baris sebelumnya; hari yang tidak ada pada bulan itu jadi galat baris; pratinjau menampilkan rentang tanggal | **Belum di Vercel.** Tes otomatis dan browser lokal: tanggal tersebar 2026-10-01 s/d 10-30 |
 | F-17 | Header opname workbook ("Name Of Item", "Sisa Stok", baris header ke-5) tidak dikenali | Alias header, pencarian baris header sampai baris 15, pencocokan nama tanpa beda huruf besar/kecil dan spasi ganda | **Belum di Vercel.** Tes otomatis dan browser lokal: Resto 92 cocok / 27 nama tidak ada; Central 38 / 17 |
+| F-18 | Nama bahan di workbook beda ejaan dari master ("jeruuk pontianak", "Dilmah (...)", "Coffee Bean") menggagalkan baris tanpa jalan keluar (opname Resto 27, Central 17, pembelian 69 baris) | Panel "Perlu keputusan Anda": kandidat master dengan skor, "Pilih rekomendasi (≥85%)", "Daftarkan sebagai bahan baru" (pembelian), ulang hanya baris yang dipilih. Tidak ada penebakan diam-diam | **Belum di Vercel.** Tes otomatis dan browser lokal (0 tulis): Resto 85→90 berhasil, Central 32→36, pembelian 71→100 setelah rekomendasi |
+| F-19 | Satuan opname workbook ("pck/grm", "grm", "pcs") dan FULL/BROKEN tidak dipetakan; satuan di workbook ditentukan oleh harga, bukan label | `opnameImportUnits`: faktor dipilih dari kecocokan harga file vs master (satuan label, satuan stok, atau isi kemasan); total dipecah FULL (bulat) + BROKEN (pecahan); harga tak sejalan ditolak dengan pesan dan jadi pilihan manual; kuantitas 0 selalu diterima | **Belum di Vercel.** Tes otomatis (17) dan browser lokal |
+| F-20 | Sheet MARKETLIST ikut terdaftar pada opname; kolom TOTAL pembelian yang diketik manual (4 baris, Rp106.000) tidak terdeteksi; satuan pembelian yang tak bisa dikonversi menggagalkan penyimpanan di RPC | `sheetExclude` untuk MARKETLIST; peringatan TOTAL vs QTY x harga (sistem memakai QTY x harga); satuan master dipakai dengan peringatan | **Belum di Vercel.** Tes otomatis dan browser lokal |
+| F-21 | Tampilan kuantitas opname dibulatkan ke bilangan bulat (`toFixed(0)`): 0,2 pck tampil 0 dengan selisih 0 (bug lama) | `formatQty` (maks. 3 desimal) pada buku, fisik, selisih, dan ringkasan | **Belum di Vercel.** Browser lokal: Cinamon powder total 0,2 |
 
 ### Hasil verifikasi per perbaikan keamanan (rolled-back, akun demo asli)
 
@@ -78,10 +82,10 @@ Catatan: "Bar Kasuna" diuji lewat profil `barista.kasuna@umatis.id` (terhubung k
 
 ## 5. Tes otomatis dan build
 
-- Vitest penuh: **43 berkas, 524 tes lulus**.
+- Vitest penuh: **48 berkas, 584 tes lulus**.
 - ESLint pada berkas yang diubah: 0 error (peringatan lama tetap ada).
 - `npm run build`: lulus.
-- Tes baru: `retestDecisions20Des`, `hardening21Des` (31), `superAdminPanel.destructive` (6), `confirmDialogPrompt`, `systemAdminHubTabs` (4), `periodLockDelete22Des` (10), `excelImportParsing` (18), `BulkImport.workbookSheets` (5).
+- Tes baru: `retestDecisions20Des`, `hardening21Des` (31), `superAdminPanel.destructive` (6), `confirmDialogPrompt`, `systemAdminHubTabs` (4), `periodLockDelete22Des` (10), `excelImportParsing` (18), `BulkImport.workbookSheets` (5), `materialNameMatch` (17), `opnameImportUnits` (17), `opnameImportApply` (10), `purchaseImportChecks` (8), `BulkImport.resolutions` (8).
 
 ## 6. Migrasi yang sudah diterapkan langsung ke Supabase
 
@@ -107,7 +111,7 @@ Tabel `supabase_migrations.schema_migrations` mencatat **cap waktu penerapan** s
 | T-5 | Fungsi legacy lain ber-`p_tenant_id` yang sudah punya cek identitas parsial belum diaudit satu per satu untuk gerbang role | Audit lanjutan |
 | F-12 | Menu Head Bar "Pengaturan" (`/sistem?tab=config`) buntu: Head Bar nyata memakai `role=Bar, sub_role=HEAD_BAR`, sedangkan cek memakai `'head bar'`; hanya tab Buku Stok tampil. Head Bar juga memang tidak boleh membuat/menghapus cabang (RLS) | Keputusan: apa yang boleh dilihat Head Bar di Pengaturan |
 | O-g | Dashboard Purchasing memakai kode status lama untuk bucket | Persetujuan mengubah |
-| O-c | Berkas diterima 20 Des. Hasil uji Upload POS dan Cost Control: `BARVENTIS_UJI_ESB_COST_CONTROL_20261222.md`. F-15, F-16, F-17 sudah diperbaiki di branch kerja (bagian 5b dokumen itu; belum di Vercel). Sisa: nama bahan master vs workbook (69 baris pembelian dan 27 baris opname Resto masih gagal karena ejaan), satuan dan FULL/BROKEN untuk opname, resep beverage yang belum terpetakan, konfirmasi tiga selisih di workbook (Rp502.000 pada 6 Okt, Rp937.424 pemakaian, Rp106.000 kolom TOTAL pembelian yang diketik manual) | Keputusan pemilik |
+| O-c | Berkas diterima 20 Des. Hasil uji Upload POS dan Cost Control: `BARVENTIS_UJI_ESB_COST_CONTROL_20261222.md`. F-15 s/d F-21 sudah dikerjakan di branch kerja (bagian 5b dan 5c dokumen itu; belum di Vercel): sheet, tanggal, header, nama bahan, satuan dan FULL/BROKEN, MARKETLIST, peringatan TOTAL. Sisa: baris yang masih butuh keputusan di panel (satuan ambigu, nama tak ada di master), resep beverage yang belum terpetakan, apakah impor pembelian boleh menimpa harga master, dan konfirmasi tiga selisih di workbook (Rp502.000 pada 6 Okt, Rp937.424 pemakaian, Rp106.000 kolom TOTAL pembelian) | Keputusan pemilik |
 | O-f, F-1 | Penyebab F-1 belum terbukti | - |
 | Info F-14 | 4 transaksi (id 274–277, 19 Agustus) milik tenant yang sudah tidak ada. Penyebab tidak terbukti, tidak disentuh | Persetujuan membersihkan |
 | Info | `audit_logs` (10.133 baris), daftar `users`, dan permintaan reset terbaca tenant-wide oleh semua role, tidak per cabang. `pos_templates` dan `seed_data_files` terbaca `anon` (RLS permisif disengaja untuk templat) | Keputusan scoping |

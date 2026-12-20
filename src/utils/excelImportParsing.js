@@ -145,17 +145,24 @@ const readHeadRows = (XLSX, ws) => {
  * Memeriksa semua sheet: mana yang memuat seluruh kolom wajib.
  * Mengembalikan { checked, matching, missingByFirstSheet }.
  */
-export function inspectWorkbookSheets(XLSX, wb, expectedColumns) {
+export function inspectWorkbookSheets(XLSX, wb, expectedColumns, { exclude = null } = {}) {
   const checked = [...wb.SheetNames];
+  const isExcluded = (name) => (exclude instanceof RegExp ? exclude.test(name) : false);
   const matching = [];
+  const excluded = [];
   let missingByFirstSheet = [];
   checked.forEach((name, i) => {
     const rows = readHeadRows(XLSX, wb.Sheets[name]);
     const missing = missingRequiredColumns(rows, expectedColumns);
     if (i === 0) missingByFirstSheet = missing;
-    if (missing.length === 0 && rows.length > 0) matching.push(name);
+    if (missing.length === 0 && rows.length > 0) {
+      // Sheet yang kolomnya cocok tetapi bukan data yang dimaksud (mis. MARKETLIST = daftar belanja,
+      // bukan hasil hitung stok) tidak ditawarkan.
+      if (isExcluded(name)) excluded.push(name);
+      else matching.push(name);
+    }
   });
-  return { checked, matching, missingByFirstSheet };
+  return { checked, matching, excluded, missingByFirstSheet };
 }
 
 /**

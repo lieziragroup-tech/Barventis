@@ -8,6 +8,8 @@ import { normalizePoWorkflow } from '../../services/modules/poWorkflowStatus';
 import { PO_STATUS_BADGE_META } from '../../components/procurement/poWorkflowHelpers';
 import Pagination from '../../components/shared/Pagination';
 import BulkImport from '../../components/BulkImport';
+import { buildNameResolver, buildNameResolution, aliasesFromChoices, normalizeMaterialName } from '../../utils/materialNameMatch';
+import { detectTotalMismatch, summarizeTotalMismatches, resolvePurchaseUnit } from '../../utils/purchaseImportChecks';
 import SwipeableItem from '../../components/shared/SwipeableItem';
 import { TableSkeletonRows, TableLoadingOverlay } from '../../components/shared/TableSkeleton';
 import { useAuth } from '../../contexts/AuthContext';
@@ -58,7 +60,7 @@ function summarizePurchaseBatch(results, cartItems) {
 
 export default function Purchasing({ standaloneTab = null, allowedSubTabs = null } = {}) {
   const { activeUser } = useAuth();
-  const { refreshData, activeBranchId } = useData();
+  const { refreshData, activeBranchId, unitConversionMap } = useData();
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState(standaloneTab || 'PURCHASES');
   useEffect(() => { if (standaloneTab) setTab(standaloneTab); }, [standaloneTab]);
@@ -197,6 +199,9 @@ export default function Purchasing({ standaloneTab = null, allowedSubTabs = null
           category: m.category || 'Bahan Baku Dasar',
           unit: m.unit,
           price: m.new_price || m.price || 0,
+          full_pack: m.full_pack,
+          tenant_id: m.tenant_id,
+          branch_id: m.branch_id,
           supplier: rawSup === '-' ? '' : rawSup
         };
       }));
@@ -2148,7 +2153,7 @@ export default function Purchasing({ standaloneTab = null, allowedSubTabs = null
           // Refresh materials state agar fuzzy match pada retry bisa menemukan item baru.
           // Format sama dengan load awal di useEffect (map ke { id, name, unit, price })
           const freshMaterials = await api.getMaterials();
-          setMaterials((freshMaterials || []).map(m => ({ id: m.id, name: m.name, unit: m.unit, price: m.new_price || 0, supplier: m.supplier })));
+          setMaterials((freshMaterials || []).map(m => ({ id: m.id, name: m.name, unit: m.unit, price: m.new_price || 0, full_pack: m.full_pack, tenant_id: m.tenant_id, branch_id: m.branch_id, supplier: m.supplier })));
           return created;
         }}
         expectedColumns={[
@@ -2158,6 +2163,7 @@ export default function Purchasing({ standaloneTab = null, allowedSubTabs = null
           { key: 'unit', label: 'Unit', required: false, type: 'string', sample: 'kg', description: 'Satuan barang' },
           { key: 'unit_price', label: 'HARGA/KG', labels: ['HARGA/KG', 'HARGA/UNIT', 'HARGA SATUAN'], required: true, type: 'number', sample: 150000, description: 'Harga per satuan (tanpa titik/koma)' },
           { key: 'supplier_name', label: 'SUPPLIER', labels: ['SUPPLIER', 'NAMA SUPPLIER'], required: false, type: 'string', sample: 'Supplier A', description: 'Nama supplier (opsional)' },
+          { key: 'total', label: 'TOTAL', labels: ['TOTAL', 'TOTAL HARGA'], required: false, type: 'number', sample: 750000, description: 'Total tertulis (opsional). Hanya dipakai untuk memeriksa QTY x harga; yang disimpan tetap QTY x harga' },
         ]}
         onCommit={async (rows, commitMeta = {}) => {
           let success = 0;
@@ -2171,7 +2177,7 @@ export default function Purchasing({ standaloneTab = null, allowedSubTabs = null
             try {
               const freshList = await api.getMaterials();
               if (Array.isArray(freshList) && freshList.length > 0) {
-                activeMaterials = freshList.map(m => ({ id: m.id, name: m.name, unit: m.unit, price: m.new_price || m.price || 0, supplier: m.supplier }));
+                activeMaterials = freshList.map(m => ({ id: m.id, name: m.name, unit: m.unit, price: m.new_price || m.price || 0, full_pack: m.full_pack, tenant_id: m.tenant_id, branch_id: m.branch_id, supplier: m.supplier }));
                 setMaterials(activeMaterials);
               }
             } catch {
@@ -2182,40 +2188,15 @@ export default function Purchasing({ standaloneTab = null, allowedSubTabs = null
             }
           }
 
-          // WBS 0.3 (BUG-02): Matikan fuzzy auto-map diam-diam; hanya exact normalized match yang lolos otomatis.
-          // Bigram similarity hanya dipakai sebagai saran pesan error agar tidak salah memetakan SKU.
-          const normalizeName = (str) => String(str || '').toLowerCase().replace(/\s+/g, ' ').trim();
-          const getBigrams = (str) => {
-            const s = normalizeName(str);
-            const bigrams = new Set();
-            for (let i = 0; i < s.length - 1; i++) bigrams.add(s.slice(i, i + 2));
-            return bigrams;
-          };
-          const similarity = (a, b) => {
-            const ba = getBigrams(a);
-            const bb = getBigrams(b);
-            if (ba.size === 0 || bb.size === 0) return 0;
-            let intersection = 0;
-            ba.forEach(g => { if (bb.has(g)) intersection++; });
-            return (2 * intersection) / (ba.size + bb.size);
-          };
-
-          const findMaterial = (name) => {
-            const normTarget = normalizeName(name);
-            const exact = activeMaterials.find(m => normalizeName(m.name) === normTarget);
-            if (exact) return { material: exact, matched: 'exact', suggestion: null };
-
-            let best = null, bestScore = 0;
-            activeMaterials.forEach(m => {
-              const s = similarity(m.name, name);
-              if (s > bestScore) { bestScore = s; best = m; }
-            });
-            return {
-              material: null,
-              matched: 'none',
-              suggestion: best && bestScore >= 0.70 ? best.name : null
-            };
-          };
+          // Nama bahan: hanya kecocokan persis dan alias PILIHAN PENGGUNA yang dipetakan otomatis.
+          // Nama yang mirip menjadi saran di panel "Perlu keputusan"; tidak pernah dipetakan diam-diam,
+          // dan tidak lagi didaftarkan otomatis sebagai bahan baru (mencegah master ganda dari salah ketik).
+          const choices = commitMeta?.resolutionChoices || {};
+          const findMaterial = buildNameResolver(activeMaterials, aliasesFromChoices(choices));
+          const resolutions = new Map();
+          const warnedDuplicates = new Set();
+          const warnedUnits = new Set();
+          const totalMismatches = [];
 
           // WBS 0.3 (BUG-04): Parser tanggal Excel aman WIB (bebas geser UTC & aman untuk 08/31/2026 maupun 31/08/2026)
           const formatValidYmd = (y, m, day) => {
@@ -2303,19 +2284,28 @@ export default function Purchasing({ standaloneTab = null, allowedSubTabs = null
               continue;
             }
 
-            // LAYER 1: Exact normalized match (tanpa auto-map fuzzy berisiko)
-            const { material, suggestion } = findMaterial(materialName);
+            // TOTAL tertulis di file vs QTY x harga (hanya pada impor pertama; retry mengulang baris yang sama)
+            if (!commitMeta?.isRetry) {
+              const mismatch = detectTotalMismatch({ writtenTotal: row.total || row['TOTAL'], qty, unitPrice, name: materialName, date: rowDate });
+              if (mismatch) totalMismatches.push(mismatch);
+            }
+
+            // LAYER 1: kecocokan persis (setelah huruf kecil + spasi dirapikan) atau alias pilihan pengguna
+            const found = findMaterial(materialName);
+            const material = found.material;
 
             if (!material) {
-              // LAYER 2: Tidak ada match eksak → kumpulkan untuk Register & Retry
+              // LAYER 2: tidak cocok → saran nama mirip + opsi daftar baru, diputuskan pengguna
               failed++;
+              const best = found.suggestions[0];
               errors.push({
                 row: materialName,
-                error: suggestion
-                  ? `Bahan baku belum terdaftar persis di Master Data (mirip dengan "${suggestion}" — perbaiki nama atau daftarkan baru)`
+                error: best
+                  ? `Bahan baku belum terdaftar persis di Master Data (mirip dengan "${best.name}" — pilih bahan yang dimaksud atau daftarkan baru)`
                   : 'Bahan baku belum terdaftar di Master Data'
               });
-              const key = materialName.toLowerCase();
+              const key = normalizeMaterialName(materialName);
+              if (!resolutions.has(key)) resolutions.set(key, buildNameResolution(materialName, found.suggestions, { allowNew: true }));
               if (!missingItems.has(key)) {
                 missingItems.set(key, {
                   name: materialName,
@@ -2327,7 +2317,22 @@ export default function Purchasing({ standaloneTab = null, allowedSubTabs = null
               continue;
             }
 
+            if (found.matched === 'alias') warnings.push(`"${materialName}" dipetakan ke "${material.name}" sesuai pilihan Anda.`);
+            if (found.duplicates > 1 && !warnedDuplicates.has(material.name)) {
+              warnedDuplicates.add(material.name);
+              warnings.push(`Master memiliki ${found.duplicates} bahan bernama "${material.name}"; yang pertama dipakai.`);
+            }
 
+            // Satuan di file harus bisa dikonversi ke satuan master; bila tidak, simpan dalam satuan master
+            // (backend menolak satuan yang tidak bisa dikonversi) dan beri tahu pengguna.
+            const { unit: cartUnit, warning: unitWarning } = resolvePurchaseUnit({ material, unitLabel, unitConversionMap });
+            if (unitWarning) {
+              const warnKey = `${material.name}|${unitLabel}`;
+              if (!warnedUnits.has(warnKey)) {
+                warnedUnits.add(warnKey);
+                warnings.push(unitWarning);
+              }
+            }
 
             let supplier_id = '';
             if (supplierName) {
@@ -2340,7 +2345,7 @@ export default function Purchasing({ standaloneTab = null, allowedSubTabs = null
               request_key: `purchase-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
               material_id: material.id,
               name: material.name,
-              unit: unitLabel || material.unit,
+              unit: cartUnit,
               qty: qty,
               unit_price: unitPrice,
               supplier_id: supplier_id,
@@ -2350,9 +2355,12 @@ export default function Purchasing({ standaloneTab = null, allowedSubTabs = null
             success++;
           }
 
-          // Kirim missingItems ke BulkImport untuk flow Register & Retry
+          warnings.unshift(...summarizeTotalMismatches(totalMismatches, formatIDR));
+
+          // Kirim missingItems + resolusi ke BulkImport (panel "Perlu keputusan")
           return {
             success, failed, errors, warnings,
+            resolutions: Array.from(resolutions.values()),
             missingItems: missingItems.size > 0 ? Array.from(missingItems.values()) : []
           };
         }}

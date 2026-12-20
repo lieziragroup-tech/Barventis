@@ -4,6 +4,13 @@ import {
   Palette, UploadCloud, Search
 } from 'lucide-react';
 import BulkImport from '../../components/BulkImport';
+import { applyOpnameImportRows } from '../../utils/opnameImportApply';
+
+// Kuantitas stok per kemasan bisa pecahan (0,2 pck); jangan dibulatkan ke bilangan bulat saat ditampilkan.
+const formatQty = (n) => {
+  const v = Number(n);
+  return Number.isFinite(v) ? String(Number(v.toFixed(3))) : '0';
+};
 import { useData } from '../../contexts/DataContext';
 import { formatIDR, calculateIngredientCost } from '../../services/costUtils';
 import { locationService } from '../../services/locationService';
@@ -392,7 +399,7 @@ export default function StockOpname({ defaultLocation } = {}) {
                           )}
                         </div>
                       </td>
-                      <td style={{ textAlign: 'right', fontWeight: 600 }}>{item.book_qty.toFixed(0)}</td>
+                      <td style={{ textAlign: 'right', fontWeight: 600 }}>{formatQty(item.book_qty)}</td>
                       <td>{item.unit}</td>
                       <td style={{ textAlign: 'right' }}>
                         <input 
@@ -419,10 +426,10 @@ export default function StockOpname({ defaultLocation } = {}) {
                         />
                       </td>
                       <td style={{ textAlign: 'right', fontWeight: 600, color: 'var(--text-primary)' }}>
-                        {item.physical_qty === '' ? '-' : (typeof item.physical_qty === 'number' ? item.physical_qty.toFixed(0) : item.physical_qty)}
+                        {item.physical_qty === '' ? '-' : (typeof item.physical_qty === 'number' ? formatQty(item.physical_qty) : item.physical_qty)}
                       </td>
                       <td style={{ textAlign: 'right', fontWeight: 700, color: varianceStyle }}>
-                        {variance === 0 ? '0' : variance > 0 ? `+${variance.toFixed(0)}` : variance.toFixed(0)}
+                        {variance === 0 ? '0' : variance > 0 ? `+${formatQty(variance)}` : formatQty(variance)}
                       </td>
                     </tr>
                   );
@@ -480,10 +487,10 @@ export default function StockOpname({ defaultLocation } = {}) {
                           <span style={{ fontWeight: 600 }}>{item.name}</span>
                         </div>
                       </td>
-                      <td style={{ textAlign: 'right' }}>{item.book_qty.toFixed(0)}</td>
-                      <td style={{ textAlign: 'right', fontWeight: 600 }}>{pQty.toFixed(0)}</td>
+                      <td style={{ textAlign: 'right' }}>{formatQty(item.book_qty)}</td>
+                      <td style={{ textAlign: 'right', fontWeight: 600 }}>{formatQty(pQty)}</td>
                       <td style={{ textAlign: 'right', fontWeight: 700, color: variance > 0 ? 'var(--success)' : 'var(--danger)' }}>
-                        {variance > 0 ? `+${variance.toFixed(0)}` : variance.toFixed(0)}
+                        {variance > 0 ? `+${formatQty(variance)}` : formatQty(variance)}
                       </td>
                       <td style={{ textAlign: 'right', fontWeight: 700, color: valAdjustment > 0 ? 'var(--success)' : 'var(--danger)' }}>
                         {formatIDR(valAdjustment)}
@@ -575,8 +582,9 @@ export default function StockOpname({ defaultLocation } = {}) {
         onClose={() => setShowBulkImport(false)}
         type="opname"
         title="Import Hasil Opname"
-        description="Unggah hasil hitung fisik dari Excel. Workbook berisi banyak sheet didukung (sheet sesuai lokasi dipilih otomatis)."
+        description="Unggah hasil hitung fisik dari Excel. Workbook berisi banyak sheet didukung (sheet sesuai lokasi dipilih otomatis; MARKETLIST dilewati). Satuan dicek terhadap harga dan nama yang mirip bisa dipilih manual."
         sheetHint={location === 'CENTRAL' ? /central/i : /resto/i}
+        sheetExclude={/marketlist/i}
         currentData={opnameItems.map((item, idx) => ({
           'NO': idx + 1,
           'NAMA ITEM': item.name,
@@ -587,31 +595,17 @@ export default function StockOpname({ defaultLocation } = {}) {
           'NEW Price': item.price || 0,
           'SUPPLIER': item.notes || ''
         }))}
-        onCommit={async (rows) => {
-          const updated = [...opnameItems];
-          let success = 0;
-          let failed = 0;
-          const errors = [];
-
-          rows.forEach((row, i) => {
-            const rawName = row.material_name || row['NAMA ITEM'] || '';
-            // Spasi ganda/ujung dan huruf besar-kecil diabaikan; nama tetap harus sama dengan master.
-            const normName = (v) => String(v || '').toLowerCase().replace(/\s+/g, ' ').trim();
-            const rowName = normName(rawName);
-            const idx = updated.findIndex(u => normName(u.name) === rowName);
-            if (idx >= 0) {
-              const qty = row.physical_qty !== undefined ? row.physical_qty : row['KUANTITI'];
-              updated[idx].physical_qty = parseFloat(qty || 0);
-              updated[idx].notes = row.notes || row['SUPPLIER'] || '';
-              success++;
-            } else {
-              failed++;
-              errors.push({ row: rawName || `Baris ${i + 1}`, error: 'Nama item tidak ditemukan di sistem' });
-            }
+        onCommit={async (rows, meta = {}) => {
+          const result = applyOpnameImportRows({
+            rows,
+            items: opnameItems,
+            stock,
+            choices: meta.resolutionChoices || {},
+            unitConversionMap
           });
-
-          setOpnameItems(updated);
-          return { success, failed, errors };
+          setOpnameItems(result.items);
+          const { success, failed, errors, warnings, resolutions } = result;
+          return { success, failed, errors, warnings, resolutions };
         }}
         expectedColumns={[
           { key: 'NO', label: 'NO', required: false, type: 'number', description: 'Nomor Urut', sample: 1 },
