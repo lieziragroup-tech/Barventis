@@ -370,7 +370,7 @@ Build `ecb2d28` pada https://barventis-v2.vercel.app, enam akun demo, web stagin
 - [ ] **Sign-off QA, pemilik proses dan maintainer · belum ada.**
 - [ ] **Keputusan rilis · NO-GO.**
 
-### Tindak lanjut keputusan pemilik dan hardening · 20–21 Desember 2026
+### Tindak lanjut keputusan pemilik dan hardening · 20–22 Desember 2026
 
 Rincian, bukti dan lapisan uji: BARVENTIS_STATUS_EKSEKUSI_20261221.md. Lapisan: DB live (migrasi sudah diterapkan), browser lokal dengan Supabase live, dan tes otomatis. Kode klien belum dideploy ke Vercel sampai dipush. Keputusan rilis tetap tergantung G1 penuh, G3 dan sign-off.
 
@@ -387,8 +387,10 @@ Rincian, bukti dan lapisan uji: BARVENTIS_STATUS_EKSEKUSI_20261221.md. Lapisan: 
 - [x] **O-a · Selesai.** WAC tampil di samping harga terakhir; kolom stok mengikuti lokasi role.
 - [x] **O-e · Tanpa perubahan.** Dashboard Owner default BSD. Toast checklist PO muncul sekitar 5 detik setelah simpan karena unggah foto.
 - [x] **F-13 · Selesai.** RPC ampas Berita Acara tidak lagi dipanggil dengan cabang kosong oleh peran cabang (sebelumnya 403 dua kali per kunjungan).
-- [ ] **O-c · Menunggu berkas pemilik.**
-- [ ] **ESB dan closing · Menunggu berkas pemilik.**
+- [x] **Upload POS (ESB) dengan ekspor Oktober 2026 · PASS (produksi + Supabase live).** Pratinjau, filter kategori, kolom Subtotal, simpan BSD dan Kasuna, dan penolakan impor ulang file yang sama. Rincian: BARVENTIS_UJI_ESB_COST_CONTROL_20261222.md.
+- [x] **F-14 · Live.** DELETE pada `transactions` dan `stock_opnames` tidak lagi dibatalkan diam-diam oleh trigger kunci periode (migrasi `20261222000000`). "Timpa Baru" terbukti tidak menggandakan penjualan: total Oktober BSD Rp150.488.000 dan Kasuna Rp10.527.000 sama dengan ekspor.
+- [ ] **O-c / validasi Cost Control Oktober · Terbuka.** Sistem belum punya data pembelian dan stock opname Oktober, jadi pemakaian dan rasio workbook belum bisa direproduksi. Perlu keputusan importer atau input manual. Workbook Umatis memuat dua selisih yang perlu konfirmasi pemilik: subtotal 6 Okt kurang Rp502.000 dan selisih Rp937.424 antara dua cara hitung pemakaian.
+- [ ] **Closing harian · Menunggu berkas pemilik.**
 
 #### WBS-01 · Akses dan isolasi (keamanan DB)
 - [x] **S-1 · Live.** `anon` tidak lagi dapat mengeksekusi `factory_reset_atomic`, `request_tenant_reset`, `bulk_pos_sync`; approve reset hanya Superadmin.
@@ -403,7 +405,7 @@ Rincian, bukti dan lapisan uji: BARVENTIS_STATUS_EKSEKUSI_20261221.md. Lapisan: 
 - [x] **F-8 / F-9 / F-10 · Selesai (tes komponen + browser lokal).** Konfirmasi ketik-nama, alasan tolak, rute dan hasil `COMPLETED` Superadmin.
 - [x] **F-11 · Selesai (tes + browser lokal).** Owner mengelola cabang lewat tab "Cabang": tambah, buka Salin Data, hapus dengan ketik kode, tanpa sisa data.
 - [ ] **F-12 · Keputusan.** Menu "Pengaturan" Head Bar buntu (cek `sub_role` tidak cocok).
-- [ ] **T-1 / T-2 · Keputusan.** "Reset Data Permanen" lama di panel Akses & Toko dan tidak ada UI `requestTenantReset`.
+- [ ] **T-1 / T-2 · Keputusan.** "Reset Data Permanen" lama di panel Akses & Toko dan tidak ada UI `requestTenantReset`. Sejak F-14 diperbaiki, hapus dari klien pada jalur ini benar-benar menghapus.
 - [ ] **T-3 · Audit untuk `delete_tenant_permanently` dan `approve_tenant_reset`.**
 - [ ] **T-4 / T-6 · Backup dan restore.** `restore_tenant_backup_atomic` hanya stub; tidak ada bukti restore.
 - [ ] **Superadmin · Pengujian manual pemilik** memakai BARVENTIS_QA_CHECKLIST_SUPERADMIN_20261221.md.

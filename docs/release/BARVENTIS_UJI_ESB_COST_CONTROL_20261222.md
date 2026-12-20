@@ -1,0 +1,109 @@
+# Barventis · Uji Upload POS (ESB) dan Cost Control dengan Data Oktober 2026
+
+Tanggal uji: 20 Des 2026 (UTC). Sumber: berkas unggahan pemilik (dua ekspor "Daily Sales Menu Report" dan dua workbook analisis "SO BARISTA" untuk Umatis dan Kasuna, periode Oktober 2026). Semua angka di bawah dihitung dari berkas itu atau dibaca dari sistem. Tidak ada kata sandi, token, atau data pribadi di dokumen ini.
+
+Lapisan bukti:
+
+- **Produksi Vercel** (`barventis-v2.vercel.app`, build `a5e4a63`) + **Supabase live**, akun demo Head Bar BSD dan Head Bar Kasuna, lewat browser (Playwright).
+- **DB live**: query langsung dan DELETE dalam transaksi yang dibatalkan.
+- Semua data adalah data uji (tenant `test1`), sesuai izin pemilik untuk menguji bebas.
+
+## 1. Isi berkas
+
+| Berkas | Isi |
+|---|---|
+| Ekspor POS Umatis | Cabang "UMATIS RESTO & VENUE", 01–31 Okt 2026, 2.841 baris, 157 menu unik |
+| Ekspor POS Kasuna | Cabang "Kasuna by Umatis", 610 baris |
+| Workbook SO BARISTA Umatis dan Kasuna | MARKETLIST, Pembelian Harian, Pemakaian Harian, Penjualan Beverage (ESB), Daily Inventory Bahan, SO Glass & Tool, Stock Opname Resto (+Central untuk Umatis), Proses Produksi Bahan, Menu Pricing, COGS All Beverage, COST CONTROL |
+
+Walau nama berkas menyebut "MINUMAN", ekspor memuat semua kategori:
+
+| Cabang | Kategori | Baris | Qty | Subtotal (Rp) |
+|---|---|---|---|---|
+| Umatis | MINUMAN | 1.184 | 6.040 | 150.488.000 |
+| Umatis | MAKANAN | 1.569 | 7.507 | 455.963.000 |
+| Umatis | LAINNYA | 75 | 350 | 14.955.000 |
+| Umatis | Extra | 13 | 14 | 109.000 |
+| Umatis | **Total** | 2.841 | 13.911 | **621.515.000** |
+| Kasuna | MINUMAN | 218 | 483 | 10.527.000 |
+| Kasuna | MAKANAN | 392 | 1.046 | 72.002.000 |
+
+Sheet "Penjualan Beverage (ESB)" di tiap workbook sama persis dengan baris MINUMAN ekspor (Umatis 1.184 baris, Kasuna 218 baris).
+
+## 2. Hasil uji Upload POS
+
+| Langkah | Hasil | Status |
+|---|---|---|
+| Pratinjau file Umatis, semua kategori | 13.911 unit, Rp621.515.000, 157 menu, 138 menu "Perlu Ditinjau". Periode terdeteksi 10/2026 | PASS |
+| Filter hanya MINUMAN | 6.040 unit, 75 menu, Rp150.488.000 (cocok dengan ekspor dan sheet analisis) | PASS |
+| Kolom omzet | Memakai kolom **Subtotal** (sebelum service charge dan pajak). Cost Control menampilkan label "Basis Omzet POS ESB: Kolom SUBTOTAL" | PASS |
+| Simpan Kasuna (MINUMAN) | Log #11, 218 baris, 483 unit, Rp10.527.000 | PASS |
+| Simpan BSD (MINUMAN), mode "Timpa Baru" | Log #12, 1.184 baris, "87 bahan dihitung". Log stub QA lama #7 dan #8 ditandai digantikan | PASS |
+| Impor ulang file yang sama | Ditolak aman: "File ESB sudah pernah diimpor. Penjualan dan pemakaian tetap sama. Referensi impor #12." | PASS |
+| Cocokkan Otomatis | Tidak mengurangi 58 menu "Perlu Ditinjau" di BSD (hanya 70 resep di BSD, 1 di Kasuna) | Bukan bug; data resep belum ada |
+| Total penjualan Oktober setelah impor pertama | BSD tampil Rp150.522.000 (seharusnya Rp150.488.000, selisih Rp34.000 pada 1 Okt); Kasuna Rp10.539.000 (selisih Rp12.000) | **FAIL → F-14, sudah diperbaiki** |
+| Total penjualan setelah perbaikan F-14 | BSD Rp150.488.000 (31 baris), Kasuna Rp10.527.000 (22 baris), keduanya sama dengan ekspor | PASS |
+
+Catatan UX (tidak diubah): semua kategori terpilih secara default pada layar pratinjau, jadi pengguna harus mematikan MAKANAN, LAINNYA dan Extra sendiri bila hanya ingin beverage. Nama berkas yang tersimpan di log mengikuti nama salinan uji (`umatis.xlsx`, `kasuna.xlsx`).
+
+## 3. F-14: DELETE pada `transactions` dan `stock_opnames` dibatalkan diam-diam
+
+**Gejala.** Setelah "Timpa Baru", Cost Control Oktober BSD menampilkan Rp34.000 lebih besar dari ekspor.
+
+**Akar masalah.** Fungsi trigger `check_transaction_period_lock` (trigger BEFORE INSERT/UPDATE/DELETE pada `transactions`) dan `check_opname_period_lock` (pada `stock_opnames`) berakhir dengan `RETURN NEW`. Pada DELETE, `NEW` bernilai NULL, dan trigger BEFORE ROW yang mengembalikan NULL membatalkan operasi untuk baris itu tanpa error. Bukti pada DB live sebelum perbaikan: `DELETE FROM transactions WHERE id = 3278` menghapus 0 baris.
+
+**Dampak yang dapat ditelusuri di kode dan DB:**
+
+- `commit_esb_sales_import_v1` mode timpa tidak menghapus POS_SALE lama. Penjualan pada tanggal yang tumpang tindih terhitung ganda di Cost Control. Terbukti pada dua baris yatim dari impor stub QA 14 Des (tx 3278 BSD Rp34.000, tx 3279 Kasuna Rp12.000).
+- Penghapusan dari klien (`api.js`: reset legacy sekitar baris 5374, hapus stock opname sekitar baris 3448, 3509, 3527) tidak berefek.
+- RPC yang menghapus transaksi (hapus cabang, reset tenant) tidak benar-benar menghapus transaksi.
+- Pemindaian setelah perbaikan: tidak ada transaksi atau opname dengan cabang yang hilang. Ada 4 transaksi dengan tenant yang sudah tidak ada (id 274–277, dibuat 19 Agustus 2026, `branch_id` kosong). Konsisten dengan penghapusan tenant yang dulu tidak menghapus transaksi, tetapi penyebabnya **tidak terbukti**. Tidak disentuh.
+
+**Perbaikan.** Migrasi `20261222000000_fix_period_lock_delete_trigger_return.sql`: pada DELETE kembalikan `OLD`, selain itu `NEW`. Badan fungsi, atribut `SECURITY DEFINER`, `search_path`, dan pesan periode terkunci tidak berubah. Rollback: `supabase/rollback/20261222000000_rollback_fix_period_lock_delete_trigger_return.sql`. Migrasi **sudah diterapkan ke Supabase live**.
+
+**Verifikasi (DB live, dibatalkan, tanpa residu):**
+
+- DELETE pada `transactions` menghapus 1 baris (sebelumnya 0).
+- DELETE pada `stock_opnames` menghapus 1 baris.
+- Dengan periode Oktober 2026 dikunci pada tenant uji, DELETE ditolak: "Akses ditolak: Periode transaksi 10/2026 telah dikunci oleh Owner / Super Admin."
+
+**Verifikasi end-to-end lewat browser (produksi, Head Bar BSD):**
+
+1. Dua baris yatim dihapus: BSD Oktober Rp150.488.000, Kasuna Rp10.527.000.
+2. Salinan file dengan satu angka diubah (+Rp1.000 pada satu baris MINUMAN 1 Okt; hash berbeda, periode sama) diunggah dengan "Timpa Baru": log #13, total BSD **Rp150.489.000** (bukan dua kali lipat), 31 baris dari satu hash, 1 Okt menjadi satu baris Rp3.449.000, log #12 ditandai digantikan.
+3. File asli diunggah lagi: log #12 aktif kembali, #13 digantikan, total BSD **Rp150.488.000**, 31 baris, satu hash. Kasuna tidak berubah.
+4. Cost Control Oktober di UI: BSD "PENJUALAN POS Rp150.488.000", Kasuna "Rp10.527.000".
+
+**Efek samping yang perlu diketahui.** Penghapusan yang dulu tidak berefek sekarang benar-benar menghapus, termasuk jalur "Reset Data Permanen" lama dari klien (T-1). Ini memperkuat alasan memutuskan T-1 sebelum rilis.
+
+## 4. Temuan pada workbook analisis pemilik
+
+**Kesalahan rumus di workbook Umatis.** Subtotal 6 Oktober pada sheet "Penjualan Beverage (ESB)" adalah `=SUM(J217:J248)`, padahal blok hari ke-6 berlanjut sampai baris 252. Empat baris terakhir tidak ikut: Pistachio Matcha 114.000, Tea by Pot 48.000, Teh Tawar Hot 70.000, Teh Tawar Ice 270.000 (total Rp502.000). Akibatnya sheet COST CONTROL menampilkan total penjualan beverage Rp149.986.000 dan 6 Okt Rp2.725.000, sedangkan data ekspor adalah Rp150.488.000 dan Rp3.227.000. Angka sistem cocok dengan ekspor.
+
+**Selisih internal Rp937.424.** Di sheet COST CONTROL Umatis, "Pemakaian Bulan" = Rp30.710.843 (`='Pemakaian Harian'!E35 + 'Pembelian Harian'!O153`), sekitar 20,4–20,5% dari penjualan. Blok pembanding di sheet yang sama (SO Resto Sept 19.746.905,9 + SO Central Sept 23.570.960 + Pembelian 37.274.151 − SO Resto Okt 26.182.951,5 − SO Central Okt 22.760.798) menghasilkan Rp31.648.267,4. Selisihnya sekitar Rp937.424 dan penyebabnya tidak terjelaskan dari berkas.
+
+**Cakupan perhitungan workbook.** Hanya beverage; tidak memasukkan makanan, service charge, pajak, MDR, atau buffet. Ambang yang tertulis: aman di bawah 27%, dengan catatan "Menu Pricing Average Beverage Cost 23,24% ditambah 3% kelebihan stok".
+
+## 5. Mengapa Cost Control sistem belum bisa mereproduksi workbook
+
+Setelah penjualan benar, kartu Cost Control Oktober BSD menunjukkan: Pembelian Rp0, "Stok Awal Rp23.492.769 + Belanja Rp0 − Stok Akhir Rp42.628.500", HPP Aktual Rp0 (peringatan negatif Rp19.135.731), dan "Teori POS (Resep)" Rp42.984.246 pada uji pertama (28,6% dari penjualan, dari resep QA yang belum lengkap). Penyebab: sistem menghitung pemakaian dari **stock opname berstatus APPROVED** dan transaksi **PURCHASE_IN** bulan itu, dan data Oktober dari workbook belum ada di sistem. Nilai stok awal dan akhir di atas bukan data Oktober.
+
+Tidak ada fitur impor untuk sheet SO BARISTA (Pembelian Harian, Stock Opname Resto/Central, Pemakaian Harian) di `src`. Jadi pemakaian dan rasio dari workbook belum bisa divalidasi terhadap sistem.
+
+## 6. Yang dibutuhkan untuk validasi penuh
+
+1. Keputusan: apakah dibuat importer untuk sheet Pembelian Harian dan Stock Opname (Resto dan Central) dari workbook, atau data Oktober dimasukkan manual lewat fitur yang ada.
+2. Resep untuk menu beverage yang belum terpetakan (BSD: 58 menu "Perlu Ditinjau" pada pratinjau, 6 menu belum memiliki teori setelah simpan; Kasuna: 22 menu belum memiliki teori setelah simpan).
+3. Konfirmasi pemilik atas selisih Rp502.000 (6 Okt) dan Rp937.424 di workbook, supaya acuan validasi sistem benar.
+4. Berkas closing harian (masih ditunggu).
+
+## 7. Keadaan data uji setelah pengujian
+
+| Item | Keadaan |
+|---|---|
+| `pos_upload_logs` Oktober 2026 | #11 Kasuna aktif, #12 BSD aktif, #13 BSD digantikan, #7 dan #8 digantikan |
+| POS_SALE Oktober BSD | 31 baris, Rp150.488.000, satu hash |
+| POS_SALE Oktober Kasuna | 22 baris, Rp10.527.000, satu hash |
+| Baris yatim tx 3278 dan 3279 | Dihapus |
+| Transaksi tenant tak ada (id 274–277) | Tidak disentuh |
+| Berkas `umatis_mod.xlsx` (salinan uji) | Hanya di folder kerja sesi, bukan di repo |

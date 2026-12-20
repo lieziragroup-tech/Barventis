@@ -1,4 +1,4 @@
-# Barventis · Status Eksekusi Lanjutan (20–21 Des 2026)
+# Barventis · Status Eksekusi Lanjutan (20–22 Des 2026)
 
 Tindak lanjut dari `BARVENTIS_RETEST_P0_LINTAS_ROLE_20261219.md`, `BARVENTIS_PRD_FIX_RILIS_20261219.md` dan jawaban pemilik atas 12 pertanyaan. Semua data uji adalah data uji (tenant `test1`, "Resto Umatis"). Tidak ada kata sandi, token, atau tautan bertanda tangan di dokumen ini.
 
@@ -40,6 +40,7 @@ Lapisan bukti dipisah supaya tidak tertukar:
 | S-1b | 17 fungsi penulis lain masih bisa dieksekusi `anon` | Migrasi `20261221000003` mencabut `PUBLIC`/`anon` | **Live**, diverifikasi |
 | F-11 | Owner tidak punya UI untuk tambah/ubah/hapus cabang (tab "Akses & Toko" hanya untuk Head Bar/Supervisor/Superadmin) | Tab "Cabang" khusus Owner pada Pengaturan (`TenantAdminPanel onlyTabs`). Panel penuh tidak dibuka untuk Owner karena memuat "Reset Data Permanen" lama | Fix, tes 4/4 + browser lokal |
 | F-13 | Berita Acara memanggil RPC ampas dengan cabang kosong pada render pertama → 403 dua kali per kunjungan Head Bar (data akhirnya benar) | Panggilan ditunda sampai cabang aktif ada (Owner/Superadmin tetap boleh cabang kosong) | Fix, browser lokal: 0 respons ≥400 |
+| F-14 | Trigger kunci periode pada `transactions` dan `stock_opnames` berakhir `RETURN NEW`, yang NULL pada DELETE, sehingga **setiap DELETE dibatalkan diam-diam**. Akibat: impor ESB "Timpa Baru" menyisakan penjualan lama dan menghitung ganda di Cost Control (ditemukan saat uji data Oktober) | Migrasi `20261222000000`: kembalikan `OLD` pada DELETE. Rincian dan bukti: `BARVENTIS_UJI_ESB_COST_CONTROL_20261222.md` | **Live**, diverifikasi DB (dibatalkan) dan browser produksi |
 
 ### Hasil verifikasi per perbaikan keamanan (rolled-back, akun demo asli)
 
@@ -74,10 +75,10 @@ Catatan: "Bar Kasuna" diuji lewat profil `barista.kasuna@umatis.id` (terhubung k
 
 ## 5. Tes otomatis dan build
 
-- Vitest penuh: **40 berkas, 491 tes lulus**.
+- Vitest penuh: **41 berkas, 501 tes lulus**.
 - ESLint pada berkas yang diubah: 0 error (peringatan lama tetap ada).
 - `npm run build`: lulus.
-- Tes baru: `retestDecisions20Des`, `hardening21Des` (31), `superAdminPanel.destructive` (6), `confirmDialogPrompt`, `systemAdminHubTabs` (4).
+- Tes baru: `retestDecisions20Des`, `hardening21Des` (31), `superAdminPanel.destructive` (6), `confirmDialogPrompt`, `systemAdminHubTabs` (4), `periodLockDelete22Des` (10).
 
 ## 6. Migrasi yang sudah diterapkan langsung ke Supabase
 
@@ -88,8 +89,9 @@ Catatan: "Bar Kasuna" diuji lewat profil `barista.kasuna@umatis.id` (terhubung k
 | 20261221000001 | `harden_reset_request_integrity` | `supabase/rollback/20261221000001_*` |
 | 20261221000002 | `enforce_tenant_boundary_legacy_rpc` | `supabase/rollback/20261221000002_*` |
 | 20261221000003 | `revoke_anon_remaining_writer_rpc` | `supabase/rollback/20261221000003_*` |
+| 20261222000000 | `fix_period_lock_delete_trigger_return` | `supabase/rollback/20261222000000_*` |
 
-Tabel `supabase_migrations.schema_migrations` mencatat **cap waktu penerapan** sebagai versi (mis. `20261221000002` tercatat sebagai `20261220051413`; nama berkas ada di kolom nama), sama seperti migrasi 19 Des dan sebelumnya. Karena itu `supabase db push` akan menganggap versi berprefiks berkas belum diterapkan. Jangan dijalankan ulang tanpa perlu. Bila terlanjur, kelimanya idempoten (`CREATE OR REPLACE`, `DROP POLICY IF EXISTS`, dan penanda `bv-guard-s2` yang dilewati bila sudah ada).
+Tabel `supabase_migrations.schema_migrations` mencatat **cap waktu penerapan** sebagai versi (mis. `20261221000002` tercatat sebagai `20261220051413`; nama berkas ada di kolom nama), sama seperti migrasi 19 Des dan sebelumnya. Karena itu `supabase db push` akan menganggap versi berprefiks berkas belum diterapkan. Jangan dijalankan ulang tanpa perlu. Bila terlanjur, keenamnya idempoten (`CREATE OR REPLACE`, `DROP POLICY IF EXISTS`, dan penanda `bv-guard-s2` yang dilewati bila sudah ada).
 
 ## 7. Masih terbuka (tidak diubah)
 
@@ -102,9 +104,11 @@ Tabel `supabase_migrations.schema_migrations` mencatat **cap waktu penerapan** s
 | T-5 | Fungsi legacy lain ber-`p_tenant_id` yang sudah punya cek identitas parsial belum diaudit satu per satu untuk gerbang role | Audit lanjutan |
 | F-12 | Menu Head Bar "Pengaturan" (`/sistem?tab=config`) buntu: Head Bar nyata memakai `role=Bar, sub_role=HEAD_BAR`, sedangkan cek memakai `'head bar'`; hanya tab Buku Stok tampil. Head Bar juga memang tidak boleh membuat/menghapus cabang (RLS) | Keputusan: apa yang boleh dilihat Head Bar di Pengaturan |
 | O-g | Dashboard Purchasing memakai kode status lama untuk bucket | Persetujuan mengubah |
-| O-c, O-f, F-1 | Menunggu berkas / penyebab F-1 belum terbukti | - |
+| O-c | Berkas diterima 20 Des. Hasil uji Upload POS dan Cost Control: `BARVENTIS_UJI_ESB_COST_CONTROL_20261222.md`. Sisa: importer atau input manual data Oktober (pembelian, stock opname), resep beverage yang belum terpetakan, konfirmasi dua selisih di workbook | Keputusan pemilik |
+| O-f, F-1 | Penyebab F-1 belum terbukti | - |
+| Info F-14 | 4 transaksi (id 274–277, 19 Agustus) milik tenant yang sudah tidak ada. Penyebab tidak terbukti, tidak disentuh | Persetujuan membersihkan |
 | Info | `audit_logs` (10.133 baris), daftar `users`, dan permintaan reset terbaca tenant-wide oleh semua role, tidak per cabang. `pos_templates` dan `seed_data_files` terbaca `anon` (RLS permisif disengaja untuk templat) | Keputusan scoping |
-| ESB, closing | Menunggu berkas | - |
+| Closing harian | Menunggu berkas | - |
 | Superadmin | UI hanya diuji lewat tes komponen; pengujian nyata di tangan Anda (checklist) | Eksekusi manual |
 
 ## 8. Yang tidak terbukti
@@ -116,7 +120,7 @@ Tabel `supabase_migrations.schema_migrations` mencatat **cap waktu penerapan** s
 
 ## 9. Urutan rilis
 
-1. `git push` branch ini lalu promosikan ke `main` (Vercel Production). Migrasi sudah live, jadi klien baru dan DB sudah selaras.
+1. `git push` branch ini lalu promosikan ke `main` (Vercel Production). Migrasi sudah live, jadi klien baru dan DB sudah selaras. Perbaikan F-14 hanya di DB dan sudah berlaku di produksi saat ini.
 2. Buka `/barventis-release.json`, cocokkan `source_revision` dan daftar migrasi dengan berkas ini.
 3. Jalankan checklist Superadmin pada tenant `qafixture20des`.
-4. Bila perlu mundur: jalankan berkas rollback bernomor terbalik (`…0003` → `…0000`, lalu `20261220000000`); klien lama kompatibel karena semua perubahan DB bersifat membatasi.
+4. Bila perlu mundur: jalankan berkas rollback bernomor terbalik (`20261222000000`, lalu `…0003` → `…0000`, lalu `20261220000000`). Rollback F-14 mengembalikan DELETE yang dibatalkan diam-diam; lakukan hanya bila terpaksa; klien lama kompatibel karena semua perubahan DB bersifat membatasi.
