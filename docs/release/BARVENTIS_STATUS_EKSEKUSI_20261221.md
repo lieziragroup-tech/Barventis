@@ -46,7 +46,7 @@ Lapisan bukti dipisah supaya tidak tertukar:
 | F-17 | Header opname workbook ("Name Of Item", "Sisa Stok", baris header ke-5) tidak dikenali | Alias header, pencarian baris header sampai baris 15, pencocokan nama tanpa beda huruf besar/kecil dan spasi ganda | **Belum di Vercel.** Tes otomatis dan browser lokal: Resto 92 cocok / 27 nama tidak ada; Central 38 / 17 |
 | F-18 | Nama bahan di workbook beda ejaan dari master ("jeruuk pontianak", "Dilmah (...)", "Coffee Bean") menggagalkan baris tanpa jalan keluar (opname Resto 27, Central 17, pembelian 69 baris) | Panel "Perlu keputusan Anda": kandidat master dengan skor, "Pilih rekomendasi (≥85%)", "Daftarkan sebagai bahan baru" (pembelian), ulang hanya baris yang dipilih. Tidak ada penebakan diam-diam | **Belum di Vercel.** Tes otomatis dan browser lokal (0 tulis): Resto 85→90 berhasil, Central 32→36, pembelian 71→100 setelah rekomendasi |
 | F-19 | Satuan opname workbook ("pck/grm", "grm", "pcs") dan FULL/BROKEN tidak dipetakan; satuan di workbook ditentukan oleh harga, bukan label | `opnameImportUnits`: faktor dipilih dari kecocokan harga file vs master (satuan label, satuan stok, atau isi kemasan); total dipecah FULL (bulat) + BROKEN (pecahan); harga tak sejalan ditolak dengan pesan dan jadi pilihan manual; kuantitas 0 selalu diterima | **Belum di Vercel.** Tes otomatis (17) dan browser lokal |
-| F-20 | Sheet MARKETLIST ikut terdaftar pada opname; kolom TOTAL pembelian yang diketik manual (4 baris, Rp106.000) tidak terdeteksi; satuan pembelian yang tak bisa dikonversi menggagalkan penyimpanan di RPC | `sheetExclude` untuk MARKETLIST; peringatan TOTAL vs QTY x harga (sistem memakai QTY x harga); satuan master dipakai dengan peringatan | **Belum di Vercel.** Tes otomatis dan browser lokal |
+| F-20 | Sheet MARKETLIST ikut terdaftar pada opname; kolom TOTAL pembelian yang diketik manual (4 baris, Rp106.000) tidak terdeteksi; satuan pembelian yang tak bisa dikonversi menggagalkan penyimpanan di RPC | `sheetExclude` untuk MARKETLIST; peringatan TOTAL vs QTY x harga (sistem memakai QTY x harga); satuan yang tak bisa dikonversi menunggu keputusan faktor (qty dikali N, harga dibagi N), bukan diganti label | **Belum di Vercel.** Tes otomatis dan browser lokal |
 | F-21 | Tampilan kuantitas opname dibulatkan ke bilangan bulat (`toFixed(0)`): 0,2 pck tampil 0 dengan selisih 0 (bug lama) | `formatQty` (maks. 3 desimal) pada buku, fisik, selisih, dan ringkasan | **Belum di Vercel.** Browser lokal: Cinamon powder total 0,2 |
 
 ### Hasil verifikasi per perbaikan keamanan (rolled-back, akun demo asli)
@@ -82,10 +82,10 @@ Catatan: "Bar Kasuna" diuji lewat profil `barista.kasuna@umatis.id` (terhubung k
 
 ## 5. Tes otomatis dan build
 
-- Vitest penuh: **48 berkas, 584 tes lulus**.
+- Vitest penuh: **48 berkas, 587 tes lulus**.
 - ESLint pada berkas yang diubah: 0 error (peringatan lama tetap ada).
 - `npm run build`: lulus.
-- Tes baru: `retestDecisions20Des`, `hardening21Des` (31), `superAdminPanel.destructive` (6), `confirmDialogPrompt`, `systemAdminHubTabs` (4), `periodLockDelete22Des` (10), `excelImportParsing` (18), `BulkImport.workbookSheets` (5), `materialNameMatch` (17), `opnameImportUnits` (17), `opnameImportApply` (10), `purchaseImportChecks` (8), `BulkImport.resolutions` (8).
+- Tes baru: `retestDecisions20Des`, `hardening21Des` (31), `superAdminPanel.destructive` (6), `confirmDialogPrompt`, `systemAdminHubTabs` (4), `periodLockDelete22Des` (10), `excelImportParsing` (18), `BulkImport.workbookSheets` (5), `materialNameMatch` (17), `opnameImportUnits` (17), `opnameImportApply` (10), `purchaseImportChecks` (11), `BulkImport.resolutions` (8).
 
 ## 6. Migrasi yang sudah diterapkan langsung ke Supabase
 

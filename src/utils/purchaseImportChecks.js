@@ -27,17 +27,47 @@ export function summarizeTotalMismatches(mismatches, formatIDR, limit = 10) {
 }
 
 /**
- * Satuan untuk keranjang: satuan file bila sama/bisa dikonversi ke satuan master, selain itu
- * satuan master (backend menolak satuan yang tidak bisa dikonversi) dengan peringatan.
+ * Satuan untuk keranjang. Satuan file yang sama atau bisa dikonversi ke satuan master dipakai apa adanya.
+ * Satuan yang tidak bisa dikonversi (mis. "Carton" untuk bahan master "pck") TIDAK ditebak dan TIDAK
+ * hanya diganti labelnya, karena qty dan harga di file masih dalam satuan file: 3 Carton @236.868
+ * dicatat sebagai 3 pck @236.868 berarti stok kurang 12x dan harga master naik 12x. Hasilnya
+ * `needsDecision` dengan pilihan faktor (1 satuan file = N satuan master); setelah pengguna memilih
+ * (`choice` = "factor:<N>") qty dikali N dan harga dibagi N, sehingga total rupiah tetap.
  */
-export function resolvePurchaseUnit({ material, unitLabel, unitConversionMap }) {
+export function resolvePurchaseUnit({ material, unitLabel, unitConversionMap, unitPrice, choice }) {
   const label = String(unitLabel ?? '').trim();
-  if (!label) return { unit: material.unit, warning: null };
-  if (normalizeQuantityUnit(label) === normalizeQuantityUnit(material.unit)) return { unit: label, warning: null };
+  if (!label) return { unit: material.unit, factor: 1, warning: null };
+  if (normalizeQuantityUnit(label) === normalizeQuantityUnit(material.unit)) return { unit: label, factor: 1, warning: null };
   const conversion = convertMaterialQuantity(material, 1, label, material.unit, unitConversionMap);
-  if (conversion.resolved) return { unit: label, warning: null };
+  if (conversion.resolved) return { unit: label, factor: 1, warning: null };
+
+  const chosen = typeof choice === 'string' ? /^factor:(\d+(?:\.\d+)?)$/.exec(choice) : null;
+  const factor = chosen ? Number(chosen[1]) : 0;
+  if (factor > 0) {
+    return {
+      unit: material.unit,
+      factor,
+      warning: `${material.name}: 1 "${label}" dibaca sebagai ${factor} ${material.unit} sesuai pilihan Anda (qty dikali ${factor}, harga dibagi ${factor}).`,
+    };
+  }
+
+  const options = [];
+  const masterPrice = Number(material.price) || 0;
+  const filePrice = Number(unitPrice) || 0;
+  if (masterPrice > 0 && filePrice > 0) {
+    const ratio = filePrice / masterPrice;
+    const rounded = Math.round(ratio);
+    if (rounded >= 2 && rounded <= 1000 && Math.abs(ratio - rounded) / rounded <= 0.05) {
+      options.push({ value: `factor:${rounded}`, label: `1 ${label} = ${rounded} ${material.unit} (harga file ${ratio.toFixed(2)}x harga master)` });
+    }
+  }
+  options.push({ value: 'factor:1', label: `1 ${label} = 1 ${material.unit} (qty dan harga dipakai apa adanya)` });
   return {
     unit: material.unit,
-    warning: `${material.name}: satuan "${label}" di file tidak bisa dikonversi ke satuan master "${material.unit}", jadi dicatat dalam "${material.unit}". Cek qty dan harga di keranjang sebelum Simpan.`,
+    factor: 1,
+    warning: null,
+    needsDecision: true,
+    options,
+    detail: `Satuan "${label}" tidak bisa dikonversi ke satuan master "${material.unit}". Pilih cara membacanya.`,
   };
 }

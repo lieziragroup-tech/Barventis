@@ -10,6 +10,7 @@ import Pagination from '../../components/shared/Pagination';
 import BulkImport from '../../components/BulkImport';
 import { buildNameResolver, buildNameResolution, aliasesFromChoices, normalizeMaterialName } from '../../utils/materialNameMatch';
 import { detectTotalMismatch, summarizeTotalMismatches, resolvePurchaseUnit } from '../../utils/purchaseImportChecks';
+import { normalizeQuantityUnit } from '../../services/quantityUnits';
 import SwipeableItem from '../../components/shared/SwipeableItem';
 import { TableSkeletonRows, TableLoadingOverlay } from '../../components/shared/TableSkeleton';
 import { useAuth } from '../../contexts/AuthContext';
@@ -2323,9 +2324,29 @@ export default function Purchasing({ standaloneTab = null, allowedSubTabs = null
               warnings.push(`Master memiliki ${found.duplicates} bahan bernama "${material.name}"; yang pertama dipakai.`);
             }
 
-            // Satuan di file harus bisa dikonversi ke satuan master; bila tidak, simpan dalam satuan master
-            // (backend menolak satuan yang tidak bisa dikonversi) dan beri tahu pengguna.
-            const { unit: cartUnit, warning: unitWarning } = resolvePurchaseUnit({ material, unitLabel, unitConversionMap });
+            // Satuan di file harus bisa dikonversi ke satuan master. Bila tidak, baris menunggu keputusan
+            // pengguna (faktor), bukan diganti labelnya: qty dan harga di file masih dalam satuan file.
+            const unitKey = `unit:${normalizeMaterialName(materialName)}|${normalizeQuantityUnit(unitLabel)}`;
+            const unitRes = resolvePurchaseUnit({
+              material, unitLabel, unitConversionMap, unitPrice,
+              choice: commitMeta?.resolutionChoices?.[unitKey]
+            });
+            if (unitRes.needsDecision) {
+              failed++;
+              errors.push({ row: materialName, error: unitRes.detail });
+              if (!resolutions.has(unitKey)) {
+                resolutions.set(unitKey, {
+                  key: unitKey,
+                  rowKey: normalizeMaterialName(materialName),
+                  kind: 'unit',
+                  title: `${materialName} (${unitLabel})`,
+                  detail: unitRes.detail,
+                  options: unitRes.options
+                });
+              }
+              continue;
+            }
+            const { unit: cartUnit, factor: unitFactor, warning: unitWarning } = unitRes;
             if (unitWarning) {
               const warnKey = `${material.name}|${unitLabel}`;
               if (!warnedUnits.has(warnKey)) {
@@ -2346,8 +2367,8 @@ export default function Purchasing({ standaloneTab = null, allowedSubTabs = null
               material_id: material.id,
               name: material.name,
               unit: cartUnit,
-              qty: qty,
-              unit_price: unitPrice,
+              qty: unitFactor === 1 ? qty : Math.round(qty * unitFactor * 10000) / 10000,
+              unit_price: unitFactor === 1 ? unitPrice : Math.round((unitPrice / unitFactor) * 10000) / 10000,
               supplier_id: supplier_id,
               date: rowDate,
               destination: 'RESTO'

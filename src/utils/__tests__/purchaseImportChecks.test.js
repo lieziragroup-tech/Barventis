@@ -45,18 +45,43 @@ describe('TOTAL tertulis vs QTY x harga (empat baris nyata di workbook Oktober)'
 
 describe('resolvePurchaseUnit', () => {
   const material = { id: 1, name: 'Jeruk Pontianak', unit: 'kg', full_pack: 'kg = 1000 gr' };
-  const pck = { id: 2, name: 'Daun Mint', unit: 'pck', full_pack: 'pck = 50 gr' };
+  const milk = { id: 2, name: 'Fresh Milk', unit: 'pck', full_pack: 'pck = 1000 gr', price: 19739 };
+  const nanas = { id: 3, name: 'Nanas Honi', unit: 'kg', full_pack: 'kg = 1000 gr', price: 28000 };
 
-  it('satuan kosong atau sama: dipakai tanpa peringatan', () => {
-    expect(resolvePurchaseUnit({ material, unitLabel: '' })).toEqual({ unit: 'kg', warning: null });
-    expect(resolvePurchaseUnit({ material, unitLabel: 'KG' })).toMatchObject({ unit: 'KG', warning: null });
+  it('satuan kosong atau sama: dipakai tanpa peringatan dan tanpa faktor', () => {
+    expect(resolvePurchaseUnit({ material, unitLabel: '' })).toEqual({ unit: 'kg', factor: 1, warning: null });
+    expect(resolvePurchaseUnit({ material, unitLabel: 'KG' })).toMatchObject({ unit: 'KG', factor: 1, warning: null });
   });
   it('satuan yang bisa dikonversi dipertahankan (gr ke kg)', () => {
-    expect(resolvePurchaseUnit({ material, unitLabel: 'gr' })).toMatchObject({ unit: 'gr', warning: null });
+    expect(resolvePurchaseUnit({ material, unitLabel: 'gr' })).toMatchObject({ unit: 'gr', factor: 1, warning: null });
   });
-  it('satuan tak dikenal ("all") jatuh ke satuan master dengan peringatan', () => {
-    const r = resolvePurchaseUnit({ material: pck, unitLabel: 'all' });
-    expect(r.unit).toBe('pck');
-    expect(r.warning).toMatch(/satuan "all"/);
+
+  it('Fresh Milk "Carton" (3 @236.868) tidak ditebak: menunggu keputusan dengan opsi 1 Carton = 12 pck dari rasio harga', () => {
+    const r = resolvePurchaseUnit({ material: milk, unitLabel: 'Carton', unitPrice: 236868 });
+    expect(r.needsDecision).toBe(true);
+    expect(r.options.map(o => o.value)).toEqual(['factor:12', 'factor:1']);
+    expect(r.options[0].label).toMatch(/1 Carton = 12 pck/);
+  });
+  it('pilihan factor:12 mengubah satuan ke pck dengan faktor 12 (qty dikali, harga dibagi)', () => {
+    const r = resolvePurchaseUnit({ material: milk, unitLabel: 'Carton', unitPrice: 236868, choice: 'factor:12' });
+    expect(r).toMatchObject({ unit: 'pck', factor: 12 });
+    expect(r.needsDecision).toBeUndefined();
+    expect(r.warning).toMatch(/1 "Carton" dibaca sebagai 12 pck/);
+  });
+  it('Nanas Honi "pcs" (4 @38.000 vs kg @28.000): rasio 1,36 bukan bilangan bulat, jadi hanya opsi apa adanya', () => {
+    const r = resolvePurchaseUnit({ material: nanas, unitLabel: 'pcs', unitPrice: 38000 });
+    expect(r.needsDecision).toBe(true);
+    expect(r.options.map(o => o.value)).toEqual(['factor:1']);
+  });
+  it('tanpa harga master/file hanya opsi apa adanya; pilihan tak valid tetap menunggu keputusan', () => {
+    const r = resolvePurchaseUnit({ material: pckMaterial(), unitLabel: 'all' });
+    expect(r.needsDecision).toBe(true);
+    expect(r.options.map(o => o.value)).toEqual(['factor:1']);
+    expect(resolvePurchaseUnit({ material: pckMaterial(), unitLabel: 'all', choice: 'factor:abc' }).needsDecision).toBe(true);
+    expect(resolvePurchaseUnit({ material: pckMaterial(), unitLabel: 'all', choice: 'factor:0' }).needsDecision).toBe(true);
   });
 });
+
+function pckMaterial() {
+  return { id: 4, name: 'Daun Mint', unit: 'pck', full_pack: 'pck = 50 gr' };
+}
