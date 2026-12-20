@@ -5,50 +5,13 @@ import {
   AlertTriangle, X, ChevronRight, Loader, Sparkles, PlusCircle
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import {
+  resolveImportDate, findHeaderRowIndex, columnLabelCandidates, normalizeHeaderText,
+  inspectWorkbookSheets, pickActiveSheet, summarizeDateRange,
+} from '../utils/excelImportParsing';
 
 let _XLSX;
 const getXLSX = async () => { if (!_XLSX) _XLSX = await import('xlsx'); return _XLSX; };
-
-// Menormalkan nilai tanggal dari Excel ke format YYYY-MM-DD, apapun bentuk
-// mentahnya dari SheetJS:
-// 1. Angka serial Excel (cell benar-benar berformat Date di Excel)
-// 2. Objek Date (jaga-jaga kalau suatu saat cellDates diaktifkan)
-// 3. String dengan berbagai format umum (YYYY-MM-DD, DD/MM/YYYY, dst.)
-// Sebelumnya kolom bertipe 'string' langsung di-.toString() tanpa cek ini,
-// jadi kalau raw value-nya angka serial Excel, hasilnya string angka mentah
-// ("46113") yang gagal di-parse ulang jadi tanggal valid di layer berikutnya.
-const normalizeDateValue = (raw) => {
-  if (raw === undefined || raw === null || raw === '') return '';
-
-  if (typeof raw === 'number' && !isNaN(raw)) {
-    const d = new Date(Math.round((raw - 25569) * 86400 * 1000));
-    return isNaN(d.getTime()) ? '' : d.toISOString().split('T')[0];
-  }
-
-  if (raw instanceof Date) {
-    return isNaN(raw.getTime()) ? '' : raw.toISOString().split('T')[0];
-  }
-
-  const s = raw.toString().trim();
-  if (!s) return '';
-
-  if (s.includes('/') || s.includes('-')) {
-    const parts = s.split(/[/-]/);
-    if (parts.length === 3) {
-      if (parts[2].length === 4) {
-        // DD/MM/YYYY atau DD-MM-YYYY (bagian terakhir 4 digit = tahun)
-        const d = new Date(`${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`);
-        return isNaN(d.getTime()) ? '' : d.toISOString().split('T')[0];
-      }
-      // YYYY-MM-DD atau YYYY/MM/DD (bagian pertama 4 digit = tahun)
-      const d = new Date(s);
-      return isNaN(d.getTime()) ? '' : d.toISOString().split('T')[0];
-    }
-  }
-
-  const d = new Date(s);
-  return isNaN(d.getTime()) ? '' : d.toISOString().split('T')[0];
-};
 
 /**
  * BulkImport — Reusable Excel bulk import modal
@@ -62,6 +25,9 @@ const normalizeDateValue = (raw) => {
  * - description: string
  * - expectedColumns: { key, label, required, type, sample, description }[]
  * - currentData: object[] (for template download, populates rows with existing data)
+ * - sheetHint: RegExp | string (opsional) — pada workbook berisi banyak sheet, utamakan sheet yang namanya cocok
+ * - referenceDate: 'YYYY-MM-DD' (opsional) — angka 1-31 pada kolom tanggal dibaca sebagai hari pada bulan/tahun ini
+ * - kolom bertipe 'date' dengan `fillDown: true`: sel kosong mewarisi tanggal baris sebelumnya
  */
 // WBS 1.6 (Cyclomatic Complexity Refactor): Pure retry row selector (V(G) <= 7)
 function normalizeMaterialKey(val) {
@@ -84,7 +50,9 @@ export default function BulkImport({
   description,
   expectedColumns,
   currentData = [],          // New prop for Sync Export
-  onRegisterMissing = null   // Layer 2: async (items[]) => void — daftarkan item ke master data
+  onRegisterMissing = null,  // Layer 2: async (items[]) => void — daftarkan item ke master data
+  sheetHint = null,
+  referenceDate = null
 }) {
   const navigate = useNavigate();
   const [step, setStep] = useState('upload'); // 'upload' | 'preview' | 'importing' | 'done'
@@ -93,6 +61,9 @@ export default function BulkImport({
   const [importResult, setImportResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const fileInputRef = useRef(null);
+  const workbookRef = useRef(null);
+  const [sheetInfo, setSheetInfo] = useState(null); // { checked, matching }
+  const [activeSheet, setActiveSheet] = useState('');
 
   // Layer 2 — Register & Retry state
   const [registerLoading, setRegisterLoading] = useState(false);
@@ -106,6 +77,9 @@ export default function BulkImport({
     setLoading(false);
     setRegisterLoading(false);
     setRegisterDone(false);
+    setSheetInfo(null);
+    setActiveSheet('');
+    workbookRef.current = null;
     if (fileInputRef.current) fileInputRef.current.value = '';
     onClose();
   };
@@ -161,6 +135,125 @@ export default function BulkImport({
     XLSX.writeFile(wb, `template_${type}.xlsx`);
   };
 
+  // Membaca satu sheet menjadi baris pratinjau. Dipakai saat unggah dan saat pengguna
+  // mengganti sheet pada workbook berisi banyak sheet (F-15).
+  const parseSheet = (XLSX, wb, sheetName, info) => {
+    const ws = wb.Sheets[sheetName];
+    const rawRows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+
+    // WBS 1.5 (SEC-05): Batasi dimensi sheet & sanitasi kunci prototype-pollution sebelum diproses
+    const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+    if (rawRows.length > 5001) {
+      setErrors([{ row: 0, message: 'Maksimal 5.000 baris per unggahan Excel demi keamanan memori browser.' }]);
+      setParsedRows([]);
+      return;
+    }
+    if (Array.isArray(rawRows[0])) {
+      rawRows[0] = rawRows[0].slice(0, 60).map(h => {
+        const clean = String(h ?? '').trim();
+        return FORBIDDEN_KEYS.has(clean.toLowerCase()) ? `col_${clean}` : clean;
+      });
+    }
+
+    if (rawRows.length < 2) {
+      setErrors([{ row: 0, message: 'File kosong atau hanya berisi header.' }]);
+      setParsedRows([]);
+      return;
+    }
+
+    // Baris header = baris yang paling banyak cocok dengan kolom yang diharapkan (judul sheet
+    // seperti nama usaha di atas header dilewati).
+    const headerRowIdx = findHeaderRowIndex(rawRows, expectedColumns);
+    const headers = (rawRows[headerRowIdx] || []).map(normalizeHeaderText);
+
+    // A column can optionally declare `labels: [..]` — alternate header text that should also
+    // match (e.g. "Name Of Item" untuk NAMA ITEM). Tanpa `labels`, hanya `label` yang dipakai.
+    const findHeaderIdx = (col) => {
+      for (const cand of columnLabelCandidates(col)) {
+        const idx = headers.indexOf(normalizeHeaderText(cand));
+        if (idx >= 0) return idx;
+      }
+      return -1;
+    };
+
+    // Check required columns exist
+    const missingCols = expectedColumns
+      .filter(c => c.required)
+      .filter(c => findHeaderIdx(c) === -1);
+
+    if (missingCols.length > 0) {
+      const checkedNote = info && info.checked.length > 1
+        ? ` (sheet diperiksa: ${info.checked.map(n => n.trim()).join(', ')})`
+        : '';
+      setErrors([{
+        row: 0,
+        message: `Kolom wajib tidak ditemukan: ${missingCols.map(c => c.label).join(', ')}${checkedNote}`
+      }]);
+      setParsedRows([]);
+      return;
+    }
+
+    const parsed = [];
+    const lastDate = {}; // tanggal terakhir yang valid per kolom, untuk kolom fillDown
+
+    for (let i = headerRowIdx + 1; i < rawRows.length; i++) {
+      const row = rawRows[i];
+      // Skip truly empty rows only. Use a blank check (null/undefined/'') so a
+      // legitimate row whose values are all 0 / false is NOT dropped. (LOW #22)
+      if (!row || row.every(cell => cell === null || cell === undefined || String(cell).trim() === '')) continue;
+
+      const obj = { _selected: true, _rowIndex: i + 1, _error: null }; // Default selected
+      let rowErrorMsg = null;
+      let dateErrorMsg = null;
+
+      expectedColumns.forEach(col => {
+        const headerIdx = findHeaderIdx(col);
+        const rawVal = headerIdx >= 0 ? row[headerIdx] : undefined;
+
+        let resolvedDate = null;
+        if (col.type === 'date') {
+          // F-16: angka hari 1-31 dibaca pada bulan acuan; sel kosong mewarisi tanggal di atasnya.
+          resolvedDate = resolveImportDate(rawVal, {
+            referenceDate,
+            previousDate: lastDate[col.key] || '',
+            fillDown: Boolean(col.fillDown)
+          });
+        }
+
+        const isEmpty = col.type === 'date'
+          ? !resolvedDate.value && !resolvedDate.error
+          : (rawVal === undefined || rawVal === '' || rawVal === null);
+        if (col.required && isEmpty) {
+          rowErrorMsg = `Kolom "${col.label}" wajib diisi.`;
+          return;
+        }
+
+        if (col.type === 'number') {
+          const num = parseFloat(rawVal);
+          obj[col.key] = isNaN(num) ? 0 : num;
+        } else if (col.type === 'date') {
+          obj[col.key] = resolvedDate.value;
+          if (resolvedDate.error) dateErrorMsg = dateErrorMsg || resolvedDate.error;
+          else if (resolvedDate.value && !resolvedDate.inherited) lastDate[col.key] = resolvedDate.value;
+        } else {
+          obj[col.key] = rawVal ? rawVal.toString().trim() : '';
+        }
+      });
+
+      if (!rowErrorMsg && dateErrorMsg) rowErrorMsg = dateErrorMsg;
+      if (rowErrorMsg) {
+        obj._selected = false;
+        obj._error = rowErrorMsg;
+      }
+      parsed.push(obj);
+    }
+
+    setParsedRows(parsed);
+    setSheetInfo(info);
+    setActiveSheet(sheetName);
+    if (parsed.length > 0) setStep('preview');
+  };
+
   // Parse uploaded Excel file
   const handleFileUpload = async (file) => {
     if (!file) return;
@@ -178,115 +271,16 @@ export default function BulkImport({
     const XLSX = await getXLSX();
     setLoading(true);
     setErrors([]);
-    
+
     const reader = new FileReader();
     reader.onload = (e) => {
       try {
         const wb = XLSX.read(e.target.result, { type: 'array' });
-        const ws = wb.Sheets[wb.SheetNames[0]];
-        const rawRows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
-
-        // WBS 1.5 (SEC-05): Batasi dimensi sheet & sanitasi kunci prototype-pollution sebelum diproses
-        const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-        if (rawRows.length > 5001) {
-          setErrors([{ row: 0, message: 'Maksimal 5.000 baris per unggahan Excel demi keamanan memori browser.' }]);
-          setParsedRows([]);
-          setLoading(false);
-          return;
-        }
-        if (Array.isArray(rawRows[0])) {
-          rawRows[0] = rawRows[0].slice(0, 60).map(h => {
-            const clean = String(h ?? '').trim();
-            return FORBIDDEN_KEYS.has(clean.toLowerCase()) ? `col_${clean}` : clean;
-          });
-        }
-        
-        if (rawRows.length < 2) {
-          setErrors([{ row: 0, message: 'File kosong atau hanya berisi header.' }]);
-          setParsedRows([]);
-          setLoading(false);
-          return;
-        }
-
-        // Find the actual header row heuristically (row with most strings, or first row with > 2 non-empty columns)
-        let headerRowIdx = 0;
-        for(let r = 0; r < Math.min(10, rawRows.length); r++) {
-          if (rawRows[r] && rawRows[r].filter(c => c && String(c).trim()).length > 2) {
-            headerRowIdx = r;
-            break;
-          }
-        }
-
-        const headers = (rawRows[headerRowIdx] || []).map(h => (h || '').toString().trim().toLowerCase());
-
-        // A column can optionally declare `labels: [..]` — alternate header text
-        // that should also match (e.g. a column renamed between template
-        // versions). Falls back to the single `label` when not provided, so
-        // existing expectedColumns definitions are unaffected.
-        const labelCandidates = (col) => (col.labels && col.labels.length ? col.labels : [col.label]);
-        const findHeaderIdx = (col) => {
-          for (const cand of labelCandidates(col)) {
-            const idx = headers.indexOf(cand.toLowerCase());
-            if (idx >= 0) return idx;
-          }
-          return -1;
-        };
-
-        // Check required columns exist
-        const missingCols = expectedColumns
-          .filter(c => c.required)
-          .filter(c => findHeaderIdx(c) === -1);
-        
-        if (missingCols.length > 0) {
-          setErrors([{ 
-            row: 0, 
-            message: `Kolom wajib tidak ditemukan: ${missingCols.map(c => c.label).join(', ')}` 
-          }]);
-          setParsedRows([]);
-          setLoading(false);
-          return;
-        }
-        
-        const parsed = [];
-
-        for (let i = headerRowIdx + 1; i < rawRows.length; i++) {
-          const row = rawRows[i];
-          // Skip truly empty rows only. Use a blank check (null/undefined/'') so a
-          // legitimate row whose values are all 0 / false is NOT dropped. (LOW #22)
-          if (!row || row.every(cell => cell === null || cell === undefined || String(cell).trim() === '')) continue;
-          
-          const obj = { _selected: true, _rowIndex: i + 1, _error: null }; // Default selected
-          let rowErrorMsg = null;
-          
-          expectedColumns.forEach(col => {
-            const headerIdx = findHeaderIdx(col);
-            const rawVal = headerIdx >= 0 ? row[headerIdx] : undefined;
-            
-            if (col.required && (rawVal === undefined || rawVal === '' || rawVal === null)) {
-              rowErrorMsg = `Kolom "${col.label}" wajib diisi.`;
-              return;
-            }
-            
-            if (col.type === 'number') {
-              const num = parseFloat(rawVal);
-              obj[col.key] = isNaN(num) ? 0 : num;
-            } else if (col.type === 'date') {
-              obj[col.key] = normalizeDateValue(rawVal);
-            } else {
-              obj[col.key] = rawVal ? rawVal.toString().trim() : '';
-            }
-          });
-          
-          if (rowErrorMsg) {
-             obj._selected = false;
-             obj._error = rowErrorMsg;
-          }
-          parsed.push(obj);
-        }
-        
-        setParsedRows(parsed);
-        if (parsed.length > 0) setStep('preview');
-        
+        workbookRef.current = wb;
+        // F-15: workbook berisi banyak sheet — pilih sheet yang memuat kolom wajib, bukan
+        // otomatis sheet pertama.
+        const info = inspectWorkbookSheets(XLSX, wb, expectedColumns);
+        parseSheet(XLSX, wb, pickActiveSheet(info, sheetHint), info);
       } catch (err) {
         setErrors([{ row: 0, message: 'Gagal membaca file: ' + err.message }]);
       } finally {
@@ -294,6 +288,20 @@ export default function BulkImport({
       }
     };
     reader.readAsArrayBuffer(file);
+  };
+
+  const handleSheetChange = async (name) => {
+    if (!workbookRef.current || !sheetInfo || name === activeSheet) return;
+    setLoading(true);
+    setErrors([]);
+    try {
+      const XLSX = await getXLSX();
+      parseSheet(XLSX, workbookRef.current, name, sheetInfo);
+    } catch (err) {
+      setErrors([{ row: 0, message: 'Gagal membaca sheet: ' + err.message }]);
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleCommit = async () => {
@@ -326,6 +334,13 @@ export default function BulkImport({
 
   const validCount = parsedRows.filter(r => r._selected && !r._error).length;
   const errorCount = parsedRows.filter(r => r._error).length;
+  const dateColumn = expectedColumns.find(c => c.type === 'date');
+  const dateSummary = dateColumn ? summarizeDateRange(parsedRows, dateColumn.key) : null;
+  const MONTH_NAMES = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+  const referenceLabel = (() => {
+    const m = /^(\d{4})-(\d{2})-\d{2}$/.exec(referenceDate || '');
+    return m ? `${MONTH_NAMES[Number(m[2]) - 1]} ${m[1]}` : '';
+  })();
 
   // Layer 2: Register semua missing items ke master data langsung dari modal,
   // lalu trigger retry import tanpa perlu upload ulang file.
@@ -559,6 +574,12 @@ export default function BulkImport({
               )}
             </div>
 
+            {dateColumn && referenceLabel && (
+              <p style={{ marginTop: '10px', fontSize: '0.76rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                Kolom {dateColumn.label} yang berisi angka 1–31 dibaca sebagai hari pada <strong>{referenceLabel}</strong> (mengikuti tanggal di form). Ubah tanggal di form lebih dulu bila bulannya berbeda.
+              </p>
+            )}
+
             {/* Errors */}
             {errors.length > 0 && (
               <div style={{ marginTop: '14px', background: 'var(--danger-glow)', border: '1px solid rgba(220,38,38,0.15)', borderRadius: 'var(--radius-lg)', padding: '12px 14px' }}>
@@ -591,6 +612,34 @@ export default function BulkImport({
               </div>
               <button onClick={() => setStep('upload')} className="btn btn-secondary" style={{ padding: '6px 14px', fontSize: '0.78rem', borderRadius: 'var(--radius-md)' }}>← Ganti File</button>
             </div>
+
+            {/* Sheet yang dibaca dan rentang tanggal: supaya tidak ada yang terjadi diam-diam */}
+            {(activeSheet || dateSummary) && (
+              <div style={{ marginBottom: '12px', display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                {activeSheet && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <span>Sheet dibaca: <strong style={{ color: 'var(--text-primary)' }}>{activeSheet.trim()}</strong></span>
+                    {sheetInfo && sheetInfo.matching.length > 1 && (
+                      <select
+                        aria-label="Pilih sheet"
+                        className="form-control"
+                        value={activeSheet}
+                        onChange={(e) => handleSheetChange(e.target.value)}
+                        style={{ padding: '3px 8px', fontSize: '0.76rem', width: 'auto' }}
+                      >
+                        {sheetInfo.matching.map(n => <option key={n} value={n}>{n.trim()}</option>)}
+                      </select>
+                    )}
+                  </div>
+                )}
+                {dateSummary && (
+                  <span>
+                    Rentang {dateColumn.label}: <strong style={{ color: 'var(--text-primary)' }}>{dateSummary.min}</strong> s/d <strong style={{ color: 'var(--text-primary)' }}>{dateSummary.max}</strong> ({dateSummary.days} hari)
+                    {dateSummary.blanks > 0 && ` · ${dateSummary.blanks} baris tanpa tanggal memakai tanggal form`}
+                  </span>
+                )}
+              </div>
+            )}
 
             {/* Error banner from commit failure */}
             {errors.length > 0 && (

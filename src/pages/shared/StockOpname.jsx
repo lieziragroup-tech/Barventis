@@ -575,7 +575,8 @@ export default function StockOpname({ defaultLocation } = {}) {
         onClose={() => setShowBulkImport(false)}
         type="opname"
         title="Import Hasil Opname"
-        description="Unggah hasil hitung fisik dari Excel."
+        description="Unggah hasil hitung fisik dari Excel. Workbook berisi banyak sheet didukung (sheet sesuai lokasi dipilih otomatis)."
+        sheetHint={location === 'CENTRAL' ? /central/i : /resto/i}
         currentData={opnameItems.map((item, idx) => ({
           'NO': idx + 1,
           'NAMA ITEM': item.name,
@@ -594,8 +595,10 @@ export default function StockOpname({ defaultLocation } = {}) {
 
           rows.forEach((row, i) => {
             const rawName = row.material_name || row['NAMA ITEM'] || '';
-            const rowName = rawName.toLowerCase();
-            const idx = updated.findIndex(u => u.name.toLowerCase() === rowName);
+            // Spasi ganda/ujung dan huruf besar-kecil diabaikan; nama tetap harus sama dengan master.
+            const normName = (v) => String(v || '').toLowerCase().replace(/\s+/g, ' ').trim();
+            const rowName = normName(rawName);
+            const idx = updated.findIndex(u => normName(u.name) === rowName);
             if (idx >= 0) {
               const qty = row.physical_qty !== undefined ? row.physical_qty : row['KUANTITI'];
               updated[idx].physical_qty = parseFloat(qty || 0);
@@ -612,11 +615,11 @@ export default function StockOpname({ defaultLocation } = {}) {
         }}
         expectedColumns={[
           { key: 'NO', label: 'NO', required: false, type: 'number', description: 'Nomor Urut', sample: 1 },
-          { key: 'NAMA ITEM', label: 'NAMA ITEM', required: true, type: 'string', description: 'Nama bahan baku (sama persis dengan sistem)', sample: 'Espresso Bean' },
-          { key: 'KUANTITI', label: 'KUANTITI', required: true, type: 'number', description: 'Hasil perhitungan fisik (angka)', sample: 12 },
+          { key: 'NAMA ITEM', label: 'NAMA ITEM', labels: ['NAMA ITEM', 'NAME OF ITEM', 'NAMA BAHAN'], required: true, type: 'string', description: 'Nama bahan baku (sama persis dengan sistem)', sample: 'Espresso Bean' },
+          { key: 'KUANTITI', label: 'KUANTITI', labels: ['KUANTITI', 'SISA STOK'], required: true, type: 'number', description: 'Hasil perhitungan fisik (angka). Header "Sisa Stok" juga dikenali', sample: 12 },
           { key: 'UNIT', label: 'UNIT', required: false, type: 'string', description: 'Satuan', sample: 'kg' },
           { key: 'Full', label: 'Full', required: false, type: 'string', description: 'Isi kemasan utuh', sample: '1000 gr' },
-          { key: 'Price', label: 'Price', required: false, type: 'number', description: 'Harga Beli (opsional)', sample: 120000 },
+          { key: 'Price', label: 'Price', labels: ['Price', 'Harga'], required: false, type: 'number', description: 'Harga Beli (opsional)', sample: 120000 },
           { key: 'NEW Price', label: 'NEW Price', required: false, type: 'number', description: 'Harga Baru (opsional)', sample: 125000 },
           { key: 'SUPPLIER', label: 'SUPPLIER', required: false, type: 'string', description: 'Nama supplier / Catatan selisih', sample: 'Vendor A' }
         ]}

@@ -2123,7 +2123,9 @@ export default function Purchasing({ standaloneTab = null, allowedSubTabs = null
         onClose={() => setShowBulkImportPurchases(false)}
         type="materials"
         title="Import Pembelian Harian"
-        description="Unggah data pembelian dari file Excel."
+        description="Unggah data pembelian dari file Excel. Workbook berisi banyak sheet didukung (sheet Pembelian Harian dipilih otomatis)."
+        sheetHint={/pembelian/i}
+        referenceDate={purchaseDate}
         currentData={[]}
         onRegisterMissing={async (missingItems) => {
           // Layer 2: Daftarkan semua missing items ke master data secara batch.
@@ -2150,7 +2152,7 @@ export default function Purchasing({ standaloneTab = null, allowedSubTabs = null
           return created;
         }}
         expectedColumns={[
-          { key: 'tanggal', label: 'TANGGAL', required: false, type: 'date', sample: '2026-08-30', description: 'Tanggal pembelian' },
+          { key: 'tanggal', label: 'TANGGAL', required: false, type: 'date', fillDown: true, sample: '2026-08-30', description: 'Tanggal pembelian. Boleh angka hari 1-31 (pada bulan di form), dan boleh dikosongkan pada baris berikutnya di hari yang sama' },
           { key: 'material_name', label: 'NAMA ITEM', labels: ['NAMA ITEM', 'NAMA BAHAN'], required: true, type: 'string', sample: 'Kopi Arabica', description: 'Nama bahan baku (harus persis sama)' },
           { key: 'qty', label: 'QTY', required: true, type: 'number', sample: 5, description: 'Jumlah yang dibeli' },
           { key: 'unit', label: 'Unit', required: false, type: 'string', sample: 'kg', description: 'Satuan barang' },

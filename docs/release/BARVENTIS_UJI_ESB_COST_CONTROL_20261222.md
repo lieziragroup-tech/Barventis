@@ -94,24 +94,57 @@ Setelah penjualan benar, kartu Cost Control Oktober BSD menunjukkan: Pembelian R
 
 | Fitur (halaman) | Berkas uji | Hasil | Status |
 |---|---|---|---|
-| Import Pembelian Harian (`/dashboard/excel-pembelian-harian`, tombol "Import Excel") | Workbook SO BARISTA Umatis utuh | Ditolak: "Kolom wajib tidak ditemukan: QTY, HARGA/KG". Importer hanya membaca **sheet pertama** (MARKETLIST) | FAIL (F-15) |
+| Import Pembelian Harian (`/dashboard/excel-pembelian-harian`, tombol "Import Excel") | Workbook SO BARISTA Umatis utuh | Ditolak: "Kolom wajib tidak ditemukan: QTY, HARGA/KG". Importer hanya membaca **sheet pertama** (MARKETLIST) | FAIL (F-15), diperbaiki (lihat 5b) |
 | Sama | Hanya sheet "Pembelian Harian" (144 baris item, total Rp37.274.151) | Pratinjau 140 baris terpilih, 416 baris kosong atau subtotal dilewati. Kolom TANGGAL tampil `1899-12-31`, `1900-01-01`, `1900-01-02` | PARTIAL |
-| Sama, tekan "Import 140 Baris" | Sheet yang sama | 71 baris masuk keranjang, 69 gagal. **Semua 71 bertanggal 2026-12-20** (tanggal di form), bukan tanggal harian Oktober | FAIL (F-16) |
+| Sama, tekan "Import 140 Baris" | Sheet yang sama | 71 baris masuk keranjang, 69 gagal. **Semua 71 bertanggal 2026-12-20** (tanggal di form), bukan tanggal harian Oktober | FAIL (F-16), diperbaiki (lihat 5b) |
 | Sama | Kegagalan 69 baris | Nama bahan harus persis sama dengan master. Contoh: "jeruuk pontianak" vs master "Jeruk Pontianak", "Manggo Yogurt" vs "Manggo Yougurt", "PINAPPLE Juice" vs "Peinapple juivce", "Orange juice Premium 1 L" vs "Orange juice premium". Sistem menawarkan daftarkan-dan-ulangi untuk nama yang benar-benar baru | Sesuai desain (BUG-04), tetapi menggagalkan impor |
-| Import Hasil Opname (`/dashboard/opname-assets`, setelah "Mulai Opname" Resto, Oktober) | Hanya sheet "STOCK OPNAME RESTO" (119 item, Rp26.182.951,5) | Ditolak: "Kolom wajib tidak ditemukan: NAMA ITEM, KUANTITI". Workbook memakai "Name Of Item" dan "Sisa Stok" | FAIL (F-17) |
-| Sama | Sheet "STOCK OPNAME CENTRAL" (55 item, Rp22.760.798) | Header identik dengan Resto, jadi gagal dengan penyebab yang sama (header diperiksa, tidak diunggah ke UI). Judul sheet masih "Stock Opname MEI 2025" | FAIL (F-17) |
+| Import Hasil Opname (`/dashboard/opname-assets`, setelah "Mulai Opname" Resto, Oktober) | Hanya sheet "STOCK OPNAME RESTO" (119 item, Rp26.182.951,5) | Ditolak: "Kolom wajib tidak ditemukan: NAMA ITEM, KUANTITI". Workbook memakai "Name Of Item" dan "Sisa Stok" | FAIL (F-17), diperbaiki (lihat 5b) |
+| Sama | Sheet "STOCK OPNAME CENTRAL" (55 item, Rp22.760.798) | Header identik dengan Resto, jadi gagal dengan penyebab yang sama (header diperiksa, tidak diunggah ke UI). Judul sheet masih "Stock Opname MEI 2025" | FAIL (F-17), diperbaiki (lihat 5b) |
 
 Penjelasan F-16: kolom TANGGAL di sheet Pembelian Harian hanya berisi angka hari (1–31) dan hanya pada baris pertama tiap hari. `parseExcelDate` memperlakukan angka itu sebagai nomor seri tanggal Excel (1 = 1900-01-01), menolaknya (tahun < 1970), lalu diam-diam memakai tanggal form. Bila keranjang itu disimpan, pembelian Oktober tercatat di Desember 2026 dan Cost Control Oktober tetap Rp0. Pembelian Harian juga bukan alur PO: halaman itu menandai dirinya untuk "Belanja Dadakan / Petty Cash di luar alur PO".
 
 Catatan F-17: impor Stock Opname hanya mengisi jumlah fisik pada opname yang sedang dibuka (state di browser) berdasarkan nama item persis, dan baru tersimpan setelah langkah tanda tangan dan kirim. Satuan workbook ("pck/grm", "pcs") dan input FULL/BROKEN sistem belum dipetakan. Item master di tenant uji (156 bahan, sebagian besar bernama versi bulan lalu, ditambah bahan QA) tidak semuanya bernama sama dengan workbook, misalnya master "Coffee Bean 50:50" dan "Teh Tong tji harum" vs workbook "Coffee Bean" dan "Teh Tongtji".
 
+### 5b. Perbaikan F-15, F-16, F-17 dan verifikasinya
+
+Kode: `src/utils/excelImportParsing.js` (baru), `src/components/BulkImport.jsx`, `src/pages/shared/Purchasing.jsx`, `src/pages/shared/StockOpname.jsx`. Belum di produksi: perbaikan baru ada di branch kerja sampai pemilik menyetujui push ke `main`.
+
+| Temuan | Perbaikan |
+|---|---|
+| F-15 sheet pertama saja | `BulkImport` memeriksa 15 baris pertama tiap sheet, memilih sheet yang memuat kolom wajib (petunjuk nama sheet: `/pembelian/i`, `/resto/` atau `/central/` menurut lokasi opname), menampilkan "Sheet dibaca: <nama>", dan memberi kotak pilih sheet bila lebih dari satu sheet cocok |
+| F-16 hari 1–31 dibaca sebagai nomor seri | Angka 1–31 pada kolom TANGGAL dibaca sebagai hari pada bulan dan tahun di form. Hari yang tidak ada pada bulan itu (mis. 31 pada bulan 30 hari) menjadi galat baris. Sel kosong mewarisi tanggal baris sebelumnya (hanya kolom bertanda `fillDown`). Pratinjau menampilkan "Rentang TANGGAL: min s/d max (N hari)" |
+| F-17 header "Name Of Item" dan "Sisa Stok" | Alias ditambahkan (`NAMA ITEM`/`NAME OF ITEM`/`NAMA BAHAN`, `KUANTITI`/`SISA STOK`, `Price`/`Harga`). Header dicari pada baris dengan kecocokan terbanyak (sampai baris 15), sehingga header di baris 5 terbaca. Pencocokan nama pada opname kini mengabaikan huruf besar/kecil dan spasi ganda |
+
+Verifikasi:
+- Tes otomatis: 18 tes helper (`excelImportParsing.test.js`) dan 5 tes komponen (`BulkImport.workbookSheets.test.jsx`, memakai file `.xlsx` sungguhan). Suite penuh: 43 file, 524 tes lulus. `npm run build` berhasil. ESLint 0 galat (3 peringatan impor tak terpakai lama di `Purchasing.jsx`).
+- Browser lokal (Vite memakai Supabase live, akun Head Bar BSD, hanya pratinjau, 0 permintaan tulis):
+  - Pembelian Harian, workbook utuh, tanggal form 2026-10-15: "Sheet dibaca: Pembelian Harian", "Rentang TANGGAL: 2026-10-01 s/d 2026-10-31 (30 hari)", 140 baris terpilih, 416 dilewati. Setelah "Import": 71 baris di keranjang dengan tanggal tersebar 2026-10-01 s/d 2026-10-30 (sebelumnya semua 2026-12-20), 69 gagal karena nama.
+  - Cocok dengan isi file (dihitung terpisah dengan Python): 140 baris terpilih, 30 hari berbeda, hari ke-7 tanpa item ("tidak ada orderan"). Empat baris dilewati: Bintang Beer (tanpa harga), "tidak ada orderan", "fresh milk tidak datang", "stiker buram" (tanpa harga).
+  - Stock Opname Resto, workbook utuh: "Sheet dibaca: STOCK OPNAME RESTO", 119 baris terpilih, 9 dilewati, setelah "Import" 92 cocok dan 27 gagal "Nama item tidak ditemukan di sistem". Central: "Sheet dibaca: STOCK OPNAME CENTRAL", 55 baris, 38 cocok, 17 gagal (nama).
+
+Batas yang tidak berubah:
+- Pencocokan nama bahan tetap persis (setelah normalisasi huruf dan spasi). Selisih ejaan antara workbook dan master (mis. "jeruuk pontianak") masih menggagalkan baris. Pemilik perlu merapikan nama di master atau di file.
+- Daftar sheet pada opname juga memuat MARKETLIST karena kolomnya identik dengan templat opname (NO, NAMA ITEM, KUANTITI, UNIT, Full, Price, SUPPLIER). Sheet yang dipilih otomatis mengikuti lokasi, tetapi pengguna bisa memilih sheet yang keliru.
+- Satuan workbook ("pck/grm", "pcs") dan pemetaan FULL/BROKEN belum diputuskan. Impor opname hanya mengisi jumlah fisik pada opname yang sedang berjalan; tidak ada yang tersimpan sebelum langkah tanda tangan dan kirim.
+- Impor Pembelian Harian tetap mengisi keranjang lokal, bukan alur PO; belum tersimpan sebelum tombol "Simpan".
+
+Temuan baru pada workbook: kolom TOTAL di sheet Pembelian Harian memuat angka yang diketik manual dan tidak sama dengan QTY x HARGA/KG pada empat baris.
+
+| Baris sheet | Hari | Item | QTY x harga | TOTAL tertulis |
+|---|---|---|---|---|
+| 343 | 18 | daun mint | 6 x 10.000 = 60.000 | 50.000 |
+| 376 | 20 | Kelapa Muda Utuh | 40 x 11.500 = 460.000 | 345.000 |
+| 415 | 22 | daun mint | 6 x 10.000 = 60.000 | 50.000 |
+| 470 | 25 | air kelapa 1 L | 8 x 14.500 = 116.000 | 145.000 |
+
+Jumlah QTY x harga seluruh 140 baris Rp37.380.151, sedangkan jumlah kolom TOTAL Rp37.274.151 (selisih Rp106.000). Sistem menghitung dari QTY x harga, jadi angka setelah impor akan Rp106.000 berbeda dari total workbook. Pemilik perlu memastikan mana yang benar (kuantitas, harga, atau total).
+
 ## 6. Yang dibutuhkan untuk validasi penuh
 
-1. Keputusan perbaikan impor (usulan, belum dikerjakan):
-   - F-15: bila sheet pertama tidak memuat kolom wajib, coba sheet lain yang headernya cocok (atau beri pemilih sheet).
-   - F-16: angka 1–31 pada TANGGAL dibaca sebagai hari pada bulan dan tahun yang dipilih di form; sel tanggal kosong mewarisi tanggal baris sebelumnya.
-   - F-17: terima alias header "Name Of Item" dan "Sisa Stok"; satuan dan FULL/BROKEN perlu keputusan pemilik.
-   - Nama bahan: tetap pencocokan persis, lalu pemilik merapikan nama di master atau di file.
+1. Perbaikan impor: F-15, F-16, F-17 sudah dikerjakan di branch kerja (bagian 5b). Masih perlu keputusan pemilik:
+   - Satuan dan pemetaan FULL/BROKEN untuk impor opname.
+   - Nama bahan: tetap pencocokan persis; pemilik merapikan nama di master atau di file (69 baris pembelian dan 27 baris opname Resto saat ini gagal karena nama).
+   - Selisih Rp106.000 antara TOTAL tertulis dan QTY x harga (empat baris pada bagian 5b).
 2. Resep untuk menu beverage yang belum terpetakan (BSD: 58 menu "Perlu Ditinjau" pada pratinjau, 6 menu belum memiliki teori setelah simpan; Kasuna: 22 menu belum memiliki teori setelah simpan).
 3. Konfirmasi pemilik atas selisih Rp502.000 (6 Okt) dan Rp937.424 di workbook, supaya acuan validasi sistem benar.
 4. Berkas closing harian (masih ditunggu).

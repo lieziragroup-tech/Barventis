@@ -41,6 +41,9 @@ Lapisan bukti dipisah supaya tidak tertukar:
 | F-11 | Owner tidak punya UI untuk tambah/ubah/hapus cabang (tab "Akses & Toko" hanya untuk Head Bar/Supervisor/Superadmin) | Tab "Cabang" khusus Owner pada Pengaturan (`TenantAdminPanel onlyTabs`). Panel penuh tidak dibuka untuk Owner karena memuat "Reset Data Permanen" lama | Fix, tes 4/4 + browser lokal |
 | F-13 | Berita Acara memanggil RPC ampas dengan cabang kosong pada render pertama → 403 dua kali per kunjungan Head Bar (data akhirnya benar) | Panggilan ditunda sampai cabang aktif ada (Owner/Superadmin tetap boleh cabang kosong) | Fix, browser lokal: 0 respons ≥400 |
 | F-14 | Trigger kunci periode pada `transactions` dan `stock_opnames` berakhir `RETURN NEW`, yang NULL pada DELETE, sehingga **setiap DELETE dibatalkan diam-diam**. Akibat: impor ESB "Timpa Baru" menyisakan penjualan lama dan menghitung ganda di Cost Control (ditemukan saat uji data Oktober) | Migrasi `20261222000000`: kembalikan `OLD` pada DELETE. Rincian dan bukti: `BARVENTIS_UJI_ESB_COST_CONTROL_20261222.md` | **Live**, diverifikasi DB (dibatalkan) dan browser produksi |
+| F-15 | Impor Pembelian Harian dan Stock Opname hanya membaca sheet pertama workbook, sehingga workbook SO BARISTA utuh ditolak ("Kolom wajib tidak ditemukan") | `BulkImport` memeriksa semua sheet, memilih yang kolomnya cocok (petunjuk nama sheet per halaman), menampilkan sheet yang dibaca dan kotak pilih sheet bila lebih dari satu cocok | **Belum di Vercel.** Tes otomatis dan browser lokal (pratinjau, 0 tulis) |
+| F-16 | Kolom TANGGAL berisi angka hari 1–31 dibaca sebagai nomor seri Excel, ditolak, lalu diam-diam diganti tanggal form (semua pembelian Oktober bertanggal 20 Des) | Angka 1–31 dibaca sebagai hari pada bulan dan tahun di form; sel kosong mewarisi tanggal baris sebelumnya; hari yang tidak ada pada bulan itu jadi galat baris; pratinjau menampilkan rentang tanggal | **Belum di Vercel.** Tes otomatis dan browser lokal: tanggal tersebar 2026-10-01 s/d 10-30 |
+| F-17 | Header opname workbook ("Name Of Item", "Sisa Stok", baris header ke-5) tidak dikenali | Alias header, pencarian baris header sampai baris 15, pencocokan nama tanpa beda huruf besar/kecil dan spasi ganda | **Belum di Vercel.** Tes otomatis dan browser lokal: Resto 92 cocok / 27 nama tidak ada; Central 38 / 17 |
 
 ### Hasil verifikasi per perbaikan keamanan (rolled-back, akun demo asli)
 
@@ -75,10 +78,10 @@ Catatan: "Bar Kasuna" diuji lewat profil `barista.kasuna@umatis.id` (terhubung k
 
 ## 5. Tes otomatis dan build
 
-- Vitest penuh: **41 berkas, 501 tes lulus**.
+- Vitest penuh: **43 berkas, 524 tes lulus**.
 - ESLint pada berkas yang diubah: 0 error (peringatan lama tetap ada).
 - `npm run build`: lulus.
-- Tes baru: `retestDecisions20Des`, `hardening21Des` (31), `superAdminPanel.destructive` (6), `confirmDialogPrompt`, `systemAdminHubTabs` (4), `periodLockDelete22Des` (10).
+- Tes baru: `retestDecisions20Des`, `hardening21Des` (31), `superAdminPanel.destructive` (6), `confirmDialogPrompt`, `systemAdminHubTabs` (4), `periodLockDelete22Des` (10), `excelImportParsing` (18), `BulkImport.workbookSheets` (5).
 
 ## 6. Migrasi yang sudah diterapkan langsung ke Supabase
 
@@ -104,7 +107,7 @@ Tabel `supabase_migrations.schema_migrations` mencatat **cap waktu penerapan** s
 | T-5 | Fungsi legacy lain ber-`p_tenant_id` yang sudah punya cek identitas parsial belum diaudit satu per satu untuk gerbang role | Audit lanjutan |
 | F-12 | Menu Head Bar "Pengaturan" (`/sistem?tab=config`) buntu: Head Bar nyata memakai `role=Bar, sub_role=HEAD_BAR`, sedangkan cek memakai `'head bar'`; hanya tab Buku Stok tampil. Head Bar juga memang tidak boleh membuat/menghapus cabang (RLS) | Keputusan: apa yang boleh dilihat Head Bar di Pengaturan |
 | O-g | Dashboard Purchasing memakai kode status lama untuk bucket | Persetujuan mengubah |
-| O-c | Berkas diterima 20 Des. Hasil uji Upload POS dan Cost Control: `BARVENTIS_UJI_ESB_COST_CONTROL_20261222.md`. Sisa: fitur impor Pembelian Harian dan Stock Opname ada tetapi belum cocok dengan format workbook (F-15, F-16, F-17, bagian 5a dokumen itu), resep beverage yang belum terpetakan, konfirmasi dua selisih di workbook | Keputusan pemilik |
+| O-c | Berkas diterima 20 Des. Hasil uji Upload POS dan Cost Control: `BARVENTIS_UJI_ESB_COST_CONTROL_20261222.md`. F-15, F-16, F-17 sudah diperbaiki di branch kerja (bagian 5b dokumen itu; belum di Vercel). Sisa: nama bahan master vs workbook (69 baris pembelian dan 27 baris opname Resto masih gagal karena ejaan), satuan dan FULL/BROKEN untuk opname, resep beverage yang belum terpetakan, konfirmasi tiga selisih di workbook (Rp502.000 pada 6 Okt, Rp937.424 pemakaian, Rp106.000 kolom TOTAL pembelian yang diketik manual) | Keputusan pemilik |
 | O-f, F-1 | Penyebab F-1 belum terbukti | - |
 | Info F-14 | 4 transaksi (id 274–277, 19 Agustus) milik tenant yang sudah tidak ada. Penyebab tidak terbukti, tidak disentuh | Persetujuan membersihkan |
 | Info | `audit_logs` (10.133 baris), daftar `users`, dan permintaan reset terbaca tenant-wide oleh semua role, tidak per cabang. `pos_templates` dan `seed_data_files` terbaca `anon` (RLS permisif disengaja untuk templat) | Keputusan scoping |
