@@ -15,6 +15,8 @@ Akun Superadmin dipegang pemilik sistem dan tidak pernah dipakai dari sesi otoma
 
 ## Fixture yang sudah disiapkan
 
+> **Diperbarui 20 Des 2026:** tenant `qafixture20des` dan permintaan reset di bawah **sudah dihapus** saat pembersihan data sebelum presentasi klien. Buat ulang tenant fixture lewat langkah SA-B02 (subdomain baru, mis. `qafixture20des3`) dan minta permintaan reset baru dibuatkan sebelum menjalankan bagian C (tidak ada UI untuk mengajukannya, lihat T-2 pada dokumen status, jadi harus dibuat lewat RPC oleh pengembang). Isi tabel di bawah menjelaskan keadaan semula.
+
 | Item | Nilai |
 | --- | --- |
 | Tenant fixture | Nama bisnis `QA FIXTURE 20DES (boleh dihapus)`, subdomain `qafixture20des` |

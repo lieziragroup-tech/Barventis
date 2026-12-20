@@ -17,7 +17,7 @@ const test = base.extend<{ actor: typeof profile }>({ actor: [profile, { option:
 const headBarMenus = [
   'Dashboard', 'Daily Inventory', 'Olah Bahan', 'Permintaan PO', 'Mutasi Gudang',
   'Stock Ledger', 'Stock Opname', 'Gelas & Alat Bar', 'COGS & Menu Pricing',
-  'Upload Penjualan ESB', 'Cost Control', 'Berita Acara', 'Pengaturan',
+  'Upload Penjualan ESB', 'Cost Control', 'Berita Acara',
 ];
 
 test.beforeEach(async ({ page, context, actor }) => {
@@ -100,6 +100,8 @@ test('Head Bar melihat menu operasional yang ditetapkan', async ({ page, isMobil
   for (const label of headBarMenus) {
     await expect(sidebar.getByRole('link', { name: label, exact: true }).first()).toBeVisible();
   }
+  // F-25: Head Bar nyata (role=Bar, sub_role=HEAD_BAR) tidak punya akses Pengaturan; tautan buntu tidak boleh tampil.
+  await expect(sidebar.getByRole('link', { name: 'Pengaturan', exact: true })).toHaveCount(0);
   await sidebar.getByRole('link', { name: 'Olah Bahan', exact: true }).click();
   await expect(page).toHaveURL(/\/dashboard\/olah-bahan$/);
   await expect(page.getByRole('heading', { name: 'Olah Bahan', exact: true, level: 2 })).toBeVisible();
