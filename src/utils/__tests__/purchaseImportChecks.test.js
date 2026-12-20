@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { detectTotalMismatch, summarizeTotalMismatches, resolvePurchaseUnit } from '../purchaseImportChecks';
+import { detectTotalMismatch, summarizeTotalMismatches, resolvePurchaseUnit, pricePerMasterUnit, detectPriceDeviation, summarizePriceDeviations } from '../purchaseImportChecks';
 
 const idr = (n) => `Rp${Math.round(n).toLocaleString('id-ID')}`;
 
@@ -85,3 +85,34 @@ describe('resolvePurchaseUnit', () => {
 function pckMaterial() {
   return { id: 4, name: 'Daun Mint', unit: 'pck', full_pack: 'pck = 50 gr' };
 }
+
+describe('penyimpangan harga file vs harga master (harga transaksi menimpa harga master saat disimpan)', () => {
+  const dev = (name, filePrice, masterPrice) => detectPriceDeviation({ name, date: '2026-10-05', filePrice, masterPrice });
+
+  it('contoh nyata workbook: bengkoang +25% di batas, biji selasih 5x, nutrijelly lychee 9x', () => {
+    expect(dev('bengkoang', 25000, 20000)).toBeNull(); // tepat 25%: tidak ditandai
+    expect(dev('bengkoang', 26000, 20000)).toMatchObject({ change: 0.3 });
+    expect(dev('biji selasih', 56000, 11000).change).toBeCloseTo(4.09, 2);
+    expect(dev('nutrijelly lychee', 50000, 5600).change).toBeGreaterThan(7);
+  });
+  it('harga turun juga ditandai; harga master/file kosong dilewati', () => {
+    expect(dev('Coconut Srispy', 95000, 200000).change).toBeCloseTo(-0.525, 3);
+    expect(dev('baru', 5000, 0)).toBeNull();
+    expect(dev('gratis', 0, 5000)).toBeNull();
+  });
+  it('pricePerMasterUnit: satuan sama apa adanya, satuan terkonversi dibagi faktor, tak terkonversi null', () => {
+    const kg = { id: 1, name: 'Jeruk', unit: 'kg', full_pack: 'kg = 1000 gr' };
+    expect(pricePerMasterUnit({ material: kg, cartUnit: 'kg', cartUnitPrice: 23000 })).toBe(23000);
+    expect(pricePerMasterUnit({ material: kg, cartUnit: 'gr', cartUnitPrice: 23 })).toBeCloseTo(23000, 6);
+    expect(pricePerMasterUnit({ material: kg, cartUnit: 'Carton', cartUnitPrice: 1 })).toBeNull();
+  });
+  it('ringkasan: jumlah, ambang, dan rincian terbesar dulu dengan batas', () => {
+    const list = [dev('A', 26000, 20000), dev('B', 56000, 11000), dev('C', 50000, 5600)];
+    const lines = summarizePriceDeviations(list, idr, 2);
+    expect(lines[0]).toMatch(/^3 baris: harga di file menyimpang lebih dari 25%/);
+    expect(lines[1]).toMatch(/^C \(2026-10-05\): harga file Rp50\.000, harga master Rp5\.600 \(\+793%\)/);
+    expect(lines[2]).toMatch(/^B /);
+    expect(lines[3]).toBe('…dan 1 baris lain.');
+    expect(summarizePriceDeviations([], idr)).toEqual([]);
+  });
+});

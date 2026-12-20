@@ -71,3 +71,45 @@ export function resolvePurchaseUnit({ material, unitLabel, unitConversionMap, un
     detail: `Satuan "${label}" tidak bisa dikonversi ke satuan master "${material.unit}". Pilih cara membacanya.`,
   };
 }
+
+export const PRICE_DEVIATION_THRESHOLD = 0.25;
+
+/**
+ * Harga satuan keranjang dinyatakan per satuan master (bahan dibeli dalam "gr" tetapi master "kg"
+ * dibandingkan setelah dikonversi). null bila tidak bisa dikonversi.
+ */
+export function pricePerMasterUnit({ material, cartUnit, cartUnitPrice, unitConversionMap }) {
+  const price = Number(cartUnitPrice);
+  if (!Number.isFinite(price)) return null;
+  if (normalizeQuantityUnit(cartUnit) === normalizeQuantityUnit(material.unit)) return price;
+  const conversion = convertMaterialQuantity(material, 1, cartUnit, material.unit, unitConversionMap);
+  if (!conversion.resolved || !(conversion.qty > 0)) return null;
+  return price / conversion.qty;
+}
+
+/**
+ * Pembelian menyimpan harga transaksi sebagai harga master, jadi harga file yang jauh dari harga
+ * master (kemasan lain, salah satuan, salah ketik) menggeser HPP semua resep bahan itu.
+ * null bila harga master/file kosong atau selisih <= threshold.
+ */
+export function detectPriceDeviation({ name, date, filePrice, masterPrice, threshold = PRICE_DEVIATION_THRESHOLD }) {
+  const file = Number(filePrice) || 0;
+  const master = Number(masterPrice) || 0;
+  if (!(file > 0) || !(master > 0)) return null;
+  const change = (file - master) / master;
+  if (Math.abs(change) <= threshold) return null;
+  return { name, date, filePrice: file, masterPrice: master, change };
+}
+
+/** Baris peringatan: ringkasan dulu, lalu paling banyak `limit` rincian (terbesar dulu). */
+export function summarizePriceDeviations(deviations, formatIDR, limit = 10) {
+  if (!deviations.length) return [];
+  const sorted = [...deviations].sort((a, b) => Math.abs(b.change) - Math.abs(a.change));
+  const shown = sorted.slice(0, limit).map((d) =>
+    `${d.name} (${d.date}): harga file ${formatIDR(d.filePrice)}, harga master ${formatIDR(d.masterPrice)} (${d.change >= 0 ? '+' : '-'}${Math.round(Math.abs(d.change) * 100)}%)`);
+  return [
+    `${deviations.length} baris: harga di file menyimpang lebih dari ${Math.round(PRICE_DEVIATION_THRESHOLD * 100)}% dari harga master. Saat disimpan, harga master ikut berubah ke harga file dan memengaruhi HPP resep. Pastikan kemasan dan satuannya sama, atau koreksi harga di keranjang sebelum Simpan.`,
+    ...shown,
+    ...(sorted.length > shown.length ? [`…dan ${sorted.length - shown.length} baris lain.`] : []),
+  ];
+}

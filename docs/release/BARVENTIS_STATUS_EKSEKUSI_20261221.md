@@ -48,6 +48,7 @@ Lapisan bukti dipisah supaya tidak tertukar:
 | F-19 | Satuan opname workbook ("pck/grm", "grm", "pcs") dan FULL/BROKEN tidak dipetakan; satuan di workbook ditentukan oleh harga, bukan label | `opnameImportUnits`: faktor dipilih dari kecocokan harga file vs master (satuan label, satuan stok, atau isi kemasan); total dipecah FULL (bulat) + BROKEN (pecahan); harga tak sejalan ditolak dengan pesan dan jadi pilihan manual; kuantitas 0 selalu diterima | **Belum di Vercel.** Tes otomatis (17) dan browser lokal |
 | F-20 | Sheet MARKETLIST ikut terdaftar pada opname; kolom TOTAL pembelian yang diketik manual (4 baris, Rp106.000) tidak terdeteksi; satuan pembelian yang tak bisa dikonversi menggagalkan penyimpanan di RPC | `sheetExclude` untuk MARKETLIST; peringatan TOTAL vs QTY x harga (sistem memakai QTY x harga); satuan yang tak bisa dikonversi menunggu keputusan faktor (qty dikali N, harga dibagi N), bukan diganti label | **Belum di Vercel.** Tes otomatis dan browser lokal |
 | F-21 | Tampilan kuantitas opname dibulatkan ke bilangan bulat (`toFixed(0)`): 0,2 pck tampil 0 dengan selisih 0 (bug lama) | `formatQty` (maks. 3 desimal) pada buku, fisik, selisih, dan ringkasan | **Belum di Vercel.** Browser lokal: Cinamon powder total 0,2 |
+| F-22 | Impor pembelian menyimpan harga file sebagai harga master tanpa pemeriksaan harga (mis. Nutrijelly Lychee Rp50.000 vs master Rp5.600) sehingga HPP resep bergeser diam-diam | Peringatan penyimpangan harga >25% (per satuan master) di panel peringatan impor | **Belum di Vercel** (lihat keadaan rilis). Tes otomatis dan browser lokal: 3 baris ditandai pada workbook Oktober |
 
 ### Hasil verifikasi per perbaikan keamanan (rolled-back, akun demo asli)
 
@@ -82,10 +83,10 @@ Catatan: "Bar Kasuna" diuji lewat profil `barista.kasuna@umatis.id` (terhubung k
 
 ## 5. Tes otomatis dan build
 
-- Vitest penuh: **48 berkas, 587 tes lulus**.
+- Vitest penuh: **48 berkas, 591 tes lulus**.
 - ESLint pada berkas yang diubah: 0 error (peringatan lama tetap ada).
 - `npm run build`: lulus.
-- Tes baru: `retestDecisions20Des`, `hardening21Des` (31), `superAdminPanel.destructive` (6), `confirmDialogPrompt`, `systemAdminHubTabs` (4), `periodLockDelete22Des` (10), `excelImportParsing` (18), `BulkImport.workbookSheets` (5), `materialNameMatch` (17), `opnameImportUnits` (17), `opnameImportApply` (10), `purchaseImportChecks` (11), `BulkImport.resolutions` (8).
+- Tes baru: `retestDecisions20Des`, `hardening21Des` (31), `superAdminPanel.destructive` (6), `confirmDialogPrompt`, `systemAdminHubTabs` (4), `periodLockDelete22Des` (10), `excelImportParsing` (18), `BulkImport.workbookSheets` (5), `materialNameMatch` (17), `opnameImportUnits` (17), `opnameImportApply` (10), `purchaseImportChecks` (15), `BulkImport.resolutions` (8).
 
 ## 6. Migrasi yang sudah diterapkan langsung ke Supabase
 

@@ -9,7 +9,7 @@ import { PO_STATUS_BADGE_META } from '../../components/procurement/poWorkflowHel
 import Pagination from '../../components/shared/Pagination';
 import BulkImport from '../../components/BulkImport';
 import { buildNameResolver, buildNameResolution, aliasesFromChoices, normalizeMaterialName } from '../../utils/materialNameMatch';
-import { detectTotalMismatch, summarizeTotalMismatches, resolvePurchaseUnit } from '../../utils/purchaseImportChecks';
+import { detectTotalMismatch, summarizeTotalMismatches, resolvePurchaseUnit, pricePerMasterUnit, detectPriceDeviation, summarizePriceDeviations } from '../../utils/purchaseImportChecks';
 import { normalizeQuantityUnit } from '../../services/quantityUnits';
 import SwipeableItem from '../../components/shared/SwipeableItem';
 import { TableSkeletonRows, TableLoadingOverlay } from '../../components/shared/TableSkeleton';
@@ -2198,6 +2198,8 @@ export default function Purchasing({ standaloneTab = null, allowedSubTabs = null
           const warnedDuplicates = new Set();
           const warnedUnits = new Set();
           const totalMismatches = [];
+          const priceDeviations = [];
+          const seenDeviations = new Set();
 
           // WBS 0.3 (BUG-04): Parser tanggal Excel aman WIB (bebas geser UTC & aman untuk 08/31/2026 maupun 31/08/2026)
           const formatValidYmd = (y, m, day) => {
@@ -2361,14 +2363,27 @@ export default function Purchasing({ standaloneTab = null, allowedSubTabs = null
               if (supplier) supplier_id = supplier.id;
             }
 
+            // Harga transaksi menjadi harga master saat disimpan: tandai harga yang jauh dari master
+            const cartQty = unitFactor === 1 ? qty : Math.round(qty * unitFactor * 10000) / 10000;
+            const cartPrice = unitFactor === 1 ? unitPrice : Math.round((unitPrice / unitFactor) * 10000) / 10000;
+            const masterUnitPrice = pricePerMasterUnit({ material, cartUnit, cartUnitPrice: cartPrice, unitConversionMap });
+            const deviation = detectPriceDeviation({ name: material.name, date: rowDate, filePrice: masterUnitPrice, masterPrice: material.price });
+            if (deviation) {
+              const devKey = `${material.id}|${Math.round(deviation.filePrice)}`;
+              if (!seenDeviations.has(devKey)) {
+                seenDeviations.add(devKey);
+                priceDeviations.push(deviation);
+              }
+            }
+
             setCart(prev => [...prev, {
               cart_id: Date.now() + Math.random(),
               request_key: `purchase-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
               material_id: material.id,
               name: material.name,
               unit: cartUnit,
-              qty: unitFactor === 1 ? qty : Math.round(qty * unitFactor * 10000) / 10000,
-              unit_price: unitFactor === 1 ? unitPrice : Math.round((unitPrice / unitFactor) * 10000) / 10000,
+              qty: cartQty,
+              unit_price: cartPrice,
               supplier_id: supplier_id,
               date: rowDate,
               destination: 'RESTO'
@@ -2376,7 +2391,7 @@ export default function Purchasing({ standaloneTab = null, allowedSubTabs = null
             success++;
           }
 
-          warnings.unshift(...summarizeTotalMismatches(totalMismatches, formatIDR));
+          warnings.unshift(...summarizeTotalMismatches(totalMismatches, formatIDR), ...summarizePriceDeviations(priceDeviations, formatIDR));
 
           // Kirim missingItems + resolusi ke BulkImport (panel "Perlu keputusan")
           return {
