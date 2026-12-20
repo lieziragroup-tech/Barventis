@@ -4260,7 +4260,9 @@ export const api = {
     });
     if (rpcErr) throw new Error('Gagal menyimpan pembelian secara atomik: ' + rpcErr.message);
 
-    await logAudit('CREATE_PURCHASE_ENTRY', `${rpcResult?.duplicate ? 'Retry duplikat diabaikan. ' : ''}Mencatat pembelian ${payload.qty} ${payload.unit} ke ${destination} (Rp ${(payload.qty * payload.unit_price).toLocaleString('id-ID')}).`);
+    if (!rpcResult?.duplicate) {
+      await logAudit('CREATE_PURCHASE_ENTRY', `Mencatat pembelian ${payload.qty} ${payload.unit} ke ${destination} (Rp ${(payload.qty * payload.unit_price).toLocaleString('id-ID')}).`);
+    }
     return { success: true, duplicate: Boolean(rpcResult?.duplicate), ...rpcResult };
   },
 

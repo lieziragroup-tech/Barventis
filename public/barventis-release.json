@@ -1,5 +1,5 @@
 {
-  "source_revision": "91c485a61956cc11b5ff9bfe7fdb7e6eac999e18",
+  "source_revision": "26111c4962d178942fc301fdaece5ba77e4aaa61",
   "required_application_migrations": [
     "20261214010000",
     "20261214010010",
@@ -21,7 +21,10 @@
     "20261221000001",
     "20261221000002",
     "20261221000003",
-    "20261222000000"
+    "20261222000000",
+    "20261222000001"
   ],
-  "purpose": "staging-qa"
+  "purpose": "staging-qa",
+  "frontend_patch": "f22-purchase-master-price",
+  "patch_sha256": "3826a1fc37eb0e5df37b36128917bb8f5b780e2095d4b0a72b9549dbbc490ab2"
 }

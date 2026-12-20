@@ -124,6 +124,7 @@ export default function Marketlist() {
       unit: mat.unit || 'pck',
       full_pack: mat.full_pack || '',
       price: activePrice,
+      originalPrice: activePrice,
       supplier: mat.supplier || '',
       shelf_life_days: mat.shelf_life_days ?? ''
     });
@@ -137,13 +138,16 @@ export default function Marketlist() {
   const saveEdit = async (id) => {
     setSaving(true);
     try {
+      const price = Number(editForm.price);
+      if (String(editForm.price).trim() === '' || !Number.isFinite(price) || price < 0) {
+        throw new Error('Isi harga master dengan angka nol atau lebih.');
+      }
       await api.updateMaterial(id, {
         name: editForm.name,
         category: editForm.category,
         unit: editForm.unit,
         full_pack: editForm.full_pack,
-        price: parseFloat(editForm.price) || 0,
-        new_price: parseFloat(editForm.price) || 0,
+        ...(price !== editForm.originalPrice ? { price, new_price: price } : {}),
         supplier: editForm.supplier,
         shelf_life_days: editForm.shelf_life_days ? parseInt(editForm.shelf_life_days, 10) : null
       });

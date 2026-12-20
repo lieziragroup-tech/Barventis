@@ -86,7 +86,7 @@ function pckMaterial() {
   return { id: 4, name: 'Daun Mint', unit: 'pck', full_pack: 'pck = 50 gr' };
 }
 
-describe('penyimpangan harga file vs harga master (harga transaksi menimpa harga master saat disimpan)', () => {
+describe('penyimpangan harga nota vs harga master', () => {
   const dev = (name, filePrice, masterPrice) => detectPriceDeviation({ name, date: '2026-10-05', filePrice, masterPrice });
 
   it('contoh nyata workbook: bengkoang +25% di batas, biji selasih 5x, nutrijelly lychee 9x', () => {
@@ -109,7 +109,8 @@ describe('penyimpangan harga file vs harga master (harga transaksi menimpa harga
   it('ringkasan: jumlah, ambang, dan rincian terbesar dulu dengan batas', () => {
     const list = [dev('A', 26000, 20000), dev('B', 56000, 11000), dev('C', 50000, 5600)];
     const lines = summarizePriceDeviations(list, idr, 2);
-    expect(lines[0]).toMatch(/^3 baris: harga di file menyimpang lebih dari 25%/);
+    expect(lines[0]).toMatch(/^3 baris memiliki selisih harga lebih dari 25%/);
+    expect(lines[0]).toContain('Ubah harga master melalui menu Master Bahan.');
     expect(lines[1]).toMatch(/^C \(2026-10-05\): harga file Rp50\.000, harga master Rp5\.600 \(\+793%\)/);
     expect(lines[2]).toMatch(/^B /);
     expect(lines[3]).toBe('…dan 1 baris lain.');
