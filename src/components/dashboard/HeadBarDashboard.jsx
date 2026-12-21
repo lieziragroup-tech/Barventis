@@ -1,4 +1,5 @@
 import { ClipboardCheck, FileText, GlassWater, Scissors } from 'lucide-react';
+import { isPoAwaitingWork, isPoRejected } from '../../services/modules/poWorkflowStatus';
 import { StatusPill } from './DashboardPrimitives';
 import { DashboardAction, DashboardMessage, DashboardMetricStrip, DashboardPanel, DashboardWorkspace } from './DashboardWorkspace';
 
@@ -82,7 +83,7 @@ export default function HeadBarDashboard({
 
   const lowCount = branchLowStockItems.length;
   const activePoCount = branchPos.filter(
-    (order) => !['RECEIVED', 'CANCELLED', 'REJECTED'].includes(String(order.workflow_status || order.status).toUpperCase()),
+    (order) => isPoAwaitingWork(order) && !isPoRejected(order),
   ).length;
   const pendingTransferCount = incomingTransfers.length;
   const stockValue = (count) => loadingStock ? 'Memuat…' : String(count);
