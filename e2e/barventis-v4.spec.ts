@@ -90,6 +90,44 @@ for (const check of roleChecks) {
   });
 }
 
+test.describe('Matriks akses Owner', () => {
+  test.use({ actor: { ...profile, name: 'Owner QA', role: 'Owner', sub_role: '' } });
+
+  test('dapat membuka Daily Inventory dan ditolak di Upload POS serta panel platform', async ({ page }) => {
+    await page.goto('/dashboard/daily-inventory');
+    await expect(page.getByRole('heading', { name: 'Daily Inventory', exact: true, level: 1 })).toBeVisible();
+
+    for (const route of ['/dashboard/pos-upload', '/superadmin/templates', '/superadmin/logs', '/superadmin/reset-approvals']) {
+      await page.goto(route);
+      await expect(page).toHaveURL(/\/unauthorized$/);
+      await expect(page.getByRole('heading', { name: 'Akses Dibatasi' })).toBeVisible();
+    }
+  });
+});
+
+test.describe('Matriks akses Superadmin', () => {
+  test.use({ actor: { ...profile, name: 'Superadmin QA', role: 'Super Admin', sub_role: '' } });
+
+  test('dapat membuka keempat halaman platform', async ({ page }) => {
+    const pages = [
+      ['/superadmin', 'Daftar Client Resto / Tenant'],
+      ['/superadmin/templates', 'Daftar Mapping Kolom Excel POS'],
+      ['/superadmin/logs', 'Log Audit Sistem Terpusat'],
+      ['/superadmin/reset-approvals', 'Persetujuan Reset Data Tenant'],
+    ];
+    for (const [route, heading] of pages) {
+      await page.goto(route);
+      await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+    }
+  });
+});
+
+test('Head Bar bisa membuka Upload POS', async ({ page }) => {
+  await page.goto('/dashboard/pos-upload');
+  await expect(page).toHaveURL(/\/dashboard\/pos-upload$/);
+  await expect(page.locator('main input[type=file]').first()).toBeAttached();
+});
+
 test('Head Bar melihat menu operasional yang ditetapkan', async ({ page, isMobile }) => {
   const sidebar = isMobile ? page.getByRole('navigation', { name: 'Menu Sidebar Mobile' }) : page;
   if (isMobile) {

@@ -9,7 +9,7 @@ const read = (rel) => readFileSync(resolve(root, rel), 'utf8');
 
 const migration = read('supabase/migrations/20261222000000_fix_period_lock_delete_trigger_return.sql');
 const rollback = read('supabase/rollback/20261222000000_rollback_fix_period_lock_delete_trigger_return.sql');
-const manifest = JSON.parse(read('public/barventis-release.json'));
+const manifest = JSON.parse(read('scripts/barventis-release.json'));
 
 const functionBody = (sql, name) => {
   const start = sql.indexOf(`FUNCTION public.${name}()`);

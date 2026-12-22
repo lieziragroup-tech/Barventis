@@ -8,7 +8,7 @@ const root = resolve(here, '../../..');
 const read = (rel) => readFileSync(resolve(root, rel), 'utf8');
 const migration = read('supabase/migrations/20261222000001_preserve_master_price_on_purchase.sql');
 const rollback = read('supabase/rollback/20261222000001_rollback_preserve_master_price_on_purchase.sql');
-const manifest = JSON.parse(read('public/barventis-release.json'));
+const manifest = JSON.parse(read('scripts/barventis-release.json'));
 
 const materialUpdates = (sql) => sql.match(/UPDATE public\.materials SET[\s\S]*?WHERE/g) || [];
 
