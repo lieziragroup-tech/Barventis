@@ -68,7 +68,7 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!api(?:/|$)|assets/|sw\\.js|favicon\\.svg|icons\\.svg|images/).*)",
+      "source": "/((?!api(?:/|$)|assets/|barventis-release\\.json$|sw\\.js|favicon\\.svg|icons\\.svg|images/).*)",
       "destination": "/index.html"
     }
   ]
