@@ -11,6 +11,7 @@ import ErrorBoundary from './components/ErrorBoundary';
 import { lazyWithRetry } from './utils/lazyWithRetry';
 import AuthScreen from './pages/auth/AuthScreen';
 
+const NewLandingPage = lazyWithRetry(() => import('./pages/landing/NewLandingPage'));
 const AppLayout = lazyWithRetry(() => import('./components/AppLayout'));
 const Dashboard = lazyWithRetry(() => import('./pages/shared/Dashboard'));
 
@@ -84,10 +85,12 @@ const ProtectedRoute = ({ allowedRoles, children }) => {
 };
 
 // Root Redirect Component — shows landing page for guests, redirects auth users
-const RootRedirect = () => {
+const RootRedirect = ({ showLanding = false }) => {
   const { activeUser, loading, isAuthenticated } = useAuth();
   if (loading) return <LoadingSpinner />;
-  if (!isAuthenticated || !activeUser) return <Navigate to="/login" replace />;
+  if (!isAuthenticated || !activeUser) {
+    return showLanding ? <RouteErrorBoundary><NewLandingPage /></RouteErrorBoundary> : <Navigate to="/login" replace />;
+  }
 
   const role = resolveInternalRole(activeUser);
   if (role === 'Super Admin') return <Navigate to="/superadmin" replace />;
@@ -137,7 +140,7 @@ export default function App() {
           </AuthRoute>
         } />
 
-        <Route path="/" element={<RootRedirect />} />
+        <Route path="/" element={<RootRedirect showLanding />} />
 
         {/* SUPER ADMIN */}
         <Route path="/superadmin" element={

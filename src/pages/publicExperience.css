@@ -1,0 +1,53 @@
+.bv-public, .bv-auth {
+  --bv-paper: #f7f5ed; --bv-surface: #fffdf7; --bv-ink: #182b24;
+  --bv-muted: #4f6259; --bv-line: #d9ded3; --bv-forest: #102e25;
+  --bv-green: #245844; --bv-lime: #d5ea9e; --bv-lime-ink: #173523;
+  --bv-serif: 'Lora', Georgia, serif; --bv-sans: 'Inter', system-ui, sans-serif;
+  --bv-width: 1280px;
+  background: var(--bv-paper);
+  color: var(--bv-ink);
+  font-family: var(--bv-sans);
+  color-scheme: light;
+}
+
+.bv-public :where(a, button):focus-visible, .bv-auth :where(a, button, input):focus-visible {
+  outline: 2px solid #2a7257;
+  outline-offset: 4px;
+}
+
+.bv-brand {
+  display: inline-flex; align-items: center; gap: 9px; min-height: 44px;
+  color: var(--bv-ink); text-decoration: none;
+  font-family: 'Outfit', var(--bv-sans);
+  font-weight: 700; font-size: 1.43rem; letter-spacing: -.045em; line-height: 1;
+}
+
+.bv-brand img { height: 35px; width: 35px; object-fit: contain; }
+.bv-cta {
+  display: inline-flex; justify-content: center; align-items: center; gap: 10px;
+  min-height: 46px; padding: .7rem 1.05rem; border: 1px solid transparent; border-radius: 8px;
+  text-decoration: none; font-size: .875rem; font-weight: 650; line-height: 1.35;
+  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease, transform 180ms ease;
+}
+.bv-cta:hover { transform: translateY(-2px); }
+.bv-cta:active { transform: translateY(0); }
+.bv-cta--green { background: var(--bv-green); color: #fff; }
+.bv-cta--green:hover { background: var(--bv-forest); color: #fff; }
+.bv-cta--lime { background: var(--bv-lime); color: var(--bv-lime-ink); }
+.bv-cta--lime:hover { background: #e5f1c2; color: var(--bv-lime-ink); }
+.bv-public svg, .bv-auth svg { flex-shrink: 0; }
+
+@keyframes bv-public-enter {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bv-auth *, .bv-public * {
+    animation-duration: .01ms !important;
+    animation-delay: 0ms !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .bv-cta:hover { transform: none; }
+}
