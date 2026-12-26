@@ -1,0 +1,115 @@
+# Pecahan Task Coding: Sistem Paket Langganan
+
+Tanggal: 26 Des 2026. Penulis: Ayling. Setiap task memuat branch `feat/*`, satu tujuan, berkas, minimal dua kriteria penerimaan, dan perintah uji deterministik. **Estimasi waktu `[DATA DIPERLUKAN]`** (tidak ada data kecepatan tim). Semua migrasi ke database hosted hanya atas persetujuan Owner lewat `apply_migration`, bukan `supabase db push`; database dipakai bersama Production dan Preview.
+
+## Urutan dan dependensi
+
+```
+TP-0 (keputusan D-P) -> TP-1 skema + backfill (netral)
+                          -> TP-2 RPC Superadmin + panel
+                          -> TP-3 penegakan (saklar) -> TP-4 tampilan Owner
+TP-5 landing (setelah D-P1, D-P2) tidak bergantung pada database
+TP-6 tutup pendaftaran mandiri (opsional, persetujuan terpisah)
+```
+
+Harness uji SQL lokal memakai pola `supabase/tests/tenants-guard/` (PostgreSQL 16 sementara). Perintah umum: `PGHOST=<host> PGPORT=5432 PGUSER=postgres bash supabase/tests/<nama>/run.sh`, `npm test`, `npm run lint`, `npm run build`.
+
+## TP-0: Jawaban keputusan
+
+Owner menjawab D-P1 sampai D-P11 (PRD bagian 6) atau "pakai default". Hasil: dokumen PRD diperbarui. Tanpa kode.
+
+## TP-1: Skema, seed, dan backfill netral
+
+- **Branch:** `feat/plans-catalog-schema`
+- **Objective:** menambah katalog, langganan, buku pembayaran, dan pengaturan, lalu memindahkan tenant yang ada ke CUSTOM tanpa batas tanpa mengubah perilaku apa pun.
+- **Berkas:** `supabase/migrations/20261227000000_plans_catalog_and_subscriptions.sql`; rollback `supabase/rollback/20261227000000_rollback_plans_catalog_and_subscriptions.sql`; tes SQL `supabase/tests/plans-schema/{00_harness.sql,01_seed.sql,02_scenario.sql,run.sh}`; tes vitest `src/services/__tests__/plansSchema.test.js`; manifes `public/barventis-release.json` (ditambah setelah diterapkan).
+- **Antarmuka:** tabel `subscription_plans`, `tenant_subscriptions`, `subscription_payments`, `plan_settings`; fungsi `bv2_tenant_limits`, `bv2_tenant_effective_state`, `get_my_entitlements_v1`.
+- **Kriteria penerimaan:**
+  1. Seed tiga paket sama persis dengan PRD bagian 3 (tes membaca teks migrasi).
+  2. Setiap tenant yang ada punya tepat satu langganan CUSTOM ACTIVE tanpa batas; `legacy_plan_type` terisi; `tenants.plan_type = 'CUSTOM'`.
+  3. `bv2_tenant_effective_state` benar pada: akhir periode hari ini, hari tenggang terakhir, satu hari sesudahnya, trial habis, `tenants.status = 'suspended'`.
+  4. `authenticated` tidak punya INSERT/UPDATE/DELETE pada empat tabel baru; `anon` tidak punya akses apa pun (tes membaca `has_table_privilege` pada harness dan teks migrasi).
+  5. `plan_settings.enforcement_enabled = false` sesudah migrasi.
+  6. Rollback mengembalikan `plan_type` lama dan menghapus fungsi dan tabel.
+  7. Mutasi: seed `RESTO` diubah menjadi 4 cabang membuat kriteria 1 gagal; menghapus REVOKE membuat kriteria 4 gagal.
+- **Verifikasi:** `bash supabase/tests/plans-schema/run.sh`; `npx vitest run src/services/__tests__/plansSchema.test.js`; `npm test`; `npm run lint`; `npm run build`; sweep baca-saja enam role sebelum dan sesudah penerapan harus identik.
+
+## TP-2: RPC Superadmin dan panel langganan
+
+- **Branch:** `feat/plans-superadmin-rpc`
+- **Objective:** Superadmin mengelola paket dan pembayaran hanya lewat RPC tercatat; form tidak lagi menerima paket atau batas sebagai input bebas.
+- **Berkas:** `supabase/migrations/20261227000100_plans_superadmin_rpcs.sql` (+ rollback); `src/pages/superadmin/SuperAdminPanel.jsx`; `src/pages/superadmin/__tests__/superAdminPanel.destructive.test.jsx` (penyesuaian); `src/services/api.js` (pembungkus RPC); tes SQL `supabase/tests/plans-rpc/`; tes vitest `src/services/__tests__/plansRpc.test.js`.
+- **Antarmuka:** `set_tenant_plan_v1`, `record_subscription_payment_v1`, `void_subscription_payment_v1`, `set_limit_overrides_v1`, `set_plan_setting_v1`.
+- **Kriteria penerimaan:**
+  1. Role selain Super Admin ditolak 42501 pada kelima RPC; `anon` tidak punya EXECUTE.
+  2. `record_subscription_payment_v1` dengan 1 bulan pada tenant yang aktif sampai 15 Jan menghasilkan 15 Feb; pada tenant yang kedaluwarsa menghasilkan hari ini + 1 bulan; `void_subscription_payment_v1` mengembalikan `period_end`.
+  3. Setiap RPC menulis tepat satu baris `audit_logs`.
+  4. `set_limit_overrides_v1` ditolak pada paket selain CUSTOM.
+  5. Panel tidak memuat input teks bebas untuk paket dan batas (tes render).
+  6. Mutasi: menghapus `is_super_admin()` pada RPC mana pun membuat kriteria 1 gagal; menghapus pemanggilan audit membuat kriteria 3 gagal.
+- **Verifikasi:** `bash supabase/tests/plans-rpc/run.sh`; `npx vitest run src/services/__tests__/plansRpc.test.js src/pages/superadmin`; `npm test`; `npm run lint`; `npm run build`. Uji akhir manual oleh Owner (pemegang akun Superadmin) pada tenant uji disposable.
+
+## TP-3: Penegakan batas dan fitur
+
+- **Branch:** `feat/plans-enforce-limits`
+- **Objective:** menolak di server setiap pembuatan yang melampaui batas atau fitur paket, dengan saklar yang dapat dimatikan seketika.
+- **Berkas:** `supabase/migrations/20261227000200_plans_enforce_limits.sql` (+ rollback); `src/services/api.js` (hapus batas 50 dan pesan "Langkah Awal" ~3262-3272; tambah `parsePlanError`); tes SQL `supabase/tests/plans-enforce/`; tes vitest `src/services/__tests__/plansEnforce.test.js`.
+- **Antarmuka:** `bv2_assert_plan_limit`, `bv2_assert_plan_feature`, trigger `bv2_plan_limit_{branches,users,recipes,materials,pos_orders}_trg`, trigger fitur pada `inter_branch_transfers` dan tujuan PO, kontrak error `53400` dengan awalan `PLAN_LIMIT|`, `PLAN_FEATURE|`, `PLAN_SUSPENDED`.
+- **Kriteria penerimaan:**
+  1. Untuk setiap sumber batas: tepat di batas lolos, satu di atasnya ditolak; batas NULL tidak pernah menolak; override CUSTOM menang atas paket.
+  2. Bahan: menambah baris cabang untuk nama yang sudah aktif tidak menaikkan hitungan; nama berbeda huruf besar atau spasi tepi dihitung sama (`lower(trim(...))`).
+  3. Reaktivasi (`is_active` false ke true, `deleted_at` ke NULL) tidak melewati batas; menonaktifkan membebaskan slot.
+  4. Kasir: batas dihitung dengan hari WIB (order 23:59 WIB dan 00:01 WIB berada pada hari berbeda); ditolak pada `floor(batas x 1,10)`; dua sesi bersamaan tidak keduanya lolos pada slot terakhir (kunci per tenant).
+  5. Tenant di atas batas (turun paket) tetap dapat membaca dan mengedit, tidak dapat menambah; tidak ada data berubah.
+  6. SUSPENDED menolak pembuatan baru dengan `PLAN_SUSPENDED`; GRACE tidak menolak.
+  7. UMKM tidak dapat membuat transfer Central dan PO dengan panggilan langsung; RESTO bisa; jalur undangan staf pada batas akun ditolak lewat redeem nyata.
+  8. Saklar mati: tidak ada penolakan sama sekali; saklar hidup: penolakan kembali.
+  9. Mutasi (daftar MUT-PL pada `06_...`): setiap mutasi membuat tepat satu kriteria gagal.
+  10. Pengukuran: impor 1.500 bahan pada tenant 3 cabang tercatat waktunya (garis dasar dan sesudah); keputusan lanjut atau optimasi berdasarkan angka itu.
+- **Prasyarat pembuktian:** pembeda "baris ini PO" pada `invoices` dipastikan dari `pg_get_functiondef('create_purchase_order_v17')` sebelum trigger ditulis.
+- **Verifikasi:** `bash supabase/tests/plans-enforce/run.sh`; `npx vitest run src/services/__tests__/plansEnforce.test.js`; `npm test`; `npm run lint`; `npm run build`; e2e `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=<chromium> npx playwright test --trace off`; uji hosted pada transaksi yang dibatalkan. Penerapan ke hosted pada jendela tenang dengan saklar `false`, lalu `true` setelah uji asap.
+
+## TP-4: Tampilan Owner dan banner
+
+- **Branch:** `feat/plans-owner-view`
+- **Objective:** Owner melihat paket, masa berlaku, dan pemakaian; menu fitur yang tidak termasuk paket disembunyikan.
+- **Berkas:** `src/hooks/useEntitlements.js`, `src/pages/shared/Subscription.jsx`, `src/components/PlanBanner.jsx`, `src/components/AppLayout.jsx`, `src/config/sidebarMenuConfig.js`, `src/App.jsx` (rute), tes `src/hooks/__tests__/useEntitlements.test.js`, `src/pages/shared/__tests__/Subscription.test.jsx`, `src/config/__tests__/sidebarMenuConfig.plans.test.js`.
+- **Kriteria penerimaan:**
+  1. Meter menampilkan nilai yang sama dengan `get_my_entitlements_v1` (tes dengan data tiruan) dan lolos pemeriksaan teks tanpa overflow pada Pixel 7.
+  2. Menu "Mutasi Gudang", "Kirim ke Cabang", dan PO tidak muncul untuk tenant tanpa fitur; "Langganan" hanya untuk Owner.
+  3. Banner GRACE, trial akan habis (7 hari terakhir), kuota kasir 80% dan 100% muncul sesuai status; tidak ada banner untuk CUSTOM tanpa akhir periode.
+  4. Pesan `PLAN_LIMIT` dari server menjadi ajakan naik paket, bukan galat mentah.
+- **Verifikasi:** `npm test`; `npm run lint`; `npm run build`; Playwright untuk Owner, Head Bar, Bar pada Desktop Chrome dan Pixel 7.
+
+## TP-5: Landing dan konfigurasi harga
+
+- **Branch:** `feat/plans-landing-pricing`
+- **Objective:** satu sumber harga publik, tiga kartu paket, tanpa klaim yang tidak didukung sistem.
+- **Berkas:** `src/config/planCatalog.js`, `src/pages/landing/NewLandingPage.tsx` (bagian harga ~845-940), hapus `src/data/landingCopy.js`, tes `src/config/__tests__/planCatalog.parity.test.js`.
+- **Kriteria penerimaan:**
+  1. Tes paritas: nilai di `planCatalog.js` sama dengan seed migrasi TP-1 (harga dan batas).
+  2. Teks landing tidak memuat "Add-On", "AI Assistant", atau frasa "Tanpa Batas" untuk resep; kartu Resto menyebut batas 500.
+  3. `landingCopy.js` tidak ada dan tidak diimpor.
+  4. Hasil build tidak memuat string "Rp 25K" dan "299K".
+- **Verifikasi:** `npm test`; `npm run build`; pemeriksaan visual tiga viewport.
+
+## TP-6: Tutup pendaftaran tenant mandiri (opsional, persetujuan terpisah)
+
+- **Branch:** `feat/plans-close-self-register`
+- **Objective:** `authenticated` dan `anon` tidak dapat lagi memanggil `register_new_tenant_with_profile`.
+- **Berkas:** `supabase/migrations/20261227000300_revoke_register_new_tenant.sql` (+ rollback), `src/services/__tests__/hardening21Des.test.js` (daftar fungsi yang menyebut fungsi ini, OBSERVED baris ~196, disesuaikan), tes SQL.
+- **Kriteria penerimaan:** (1) `has_function_privilege('authenticated', ..., 'EXECUTE')` false; (2) panel Superadmin tetap dapat membuat tenant; (3) rollback memulihkan GRANT.
+- **Pembuktian terlebih dahulu:** apakah pendaftaran Supabase Auth terbuka `UNKNOWN`; jalur pengguna baru tanpa baris `users` belum diuji dan tidak akan diuji pada produksi tanpa fixture.
+- **Verifikasi:** `bash supabase/tests/plans-register/run.sh`; `npm test`.
+
+## Ringkasan
+
+| Task | Menyentuh DB hosted | Dapat di-rollback | Risiko |
+|---|---|---|---|
+| TP-0 | tidak | n/a | rendah |
+| TP-1 | ya (netral) | ya | rendah |
+| TP-2 | ya | ya | sedang |
+| TP-3 | ya (trigger pada tabel inti) | ya, plus saklar | **tinggi** |
+| TP-4 | tidak | ya | rendah |
+| TP-5 | tidak | ya | rendah |
+| TP-6 | ya | ya | sedang |

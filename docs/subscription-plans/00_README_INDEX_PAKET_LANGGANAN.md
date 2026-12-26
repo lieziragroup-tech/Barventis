@@ -1,0 +1,56 @@
+# Paket Dokumen: Sistem Paket Langganan Barventis (UMKM, Resto, Custom)
+
+Tanggal: 26 Des 2026. Branch: `feat/subscription-plans` (dari `feat/pos-v2-tenants-guard` @ `5be7880`). Tahap ini **hanya dokumen**: tidak ada perubahan kode aplikasi, tidak ada migrasi, tidak ada penulisan ke Supabase. Pekerjaan berikutnya dikerjakan bertahap per task dengan persetujuan sebelum menyentuh database hosted.
+
+## Peta dokumen
+
+| # | Berkas | Isi |
+|---|---|---|
+| 00 | `00_README_INDEX_PAKET_LANGGANAN.md` | Indeks ini |
+| 01 | `01_PRD_PAKET_LANGGANAN_20261226.md` | Temuan PL-01..PL-10, tujuan, matriks paket, FR-P1..P11, keputusan D-P1..D-P11, risiko, keterlacakan |
+| 02 | `02_BLUEPRINT_ARSITEKTUR_PAKET_LANGGANAN.md` | Skema aditif, status efektif, hak akses, fungsi, penegakan, migrasi data, perubahan klien |
+| 03 | `03_ADR_PAKET_LANGGANAN.md` | ADR-P1..P8 dan daftar fitur yang ditolak |
+| 04 | `04_HARGA_DAN_MARGIN_PAKET_LANGGANAN.md` | Ekonomi per tenant, titik impas, risiko harga (semua biaya `[ASUMSI]`) |
+| 05 | `05_PECAHAN_TASK_PAKET_LANGGANAN.md` | TP-0..TP-6 dengan branch, berkas, kriteria, perintah uji |
+| 06 | `06_RENCANA_UJI_DAN_RILIS_PAKET_LANGGANAN.md` | Lapisan uji, CX-PLAN-01..19, MUT-PL-1..12, gerbang, rilis, rollback, daftar periksa Owner |
+
+## Paket yang diusulkan (ringkas)
+
+| | UMKM | RESTO | CUSTOM |
+|---|---|---|---|
+| Harga per bulan | Rp50.000 | Rp199.000 | kontrak (mulai Rp399.000 `[ASUMSI]`) |
+| Cabang / akun aktif | 1 / 3 | 3 / 15 | per kontrak |
+| Resep / bahan (nama unik) | 100 / 300 | 500 / 1.500 | tak terbatas |
+| Order kasir bawaan per hari | 150 | 1.500 | per kontrak |
+| Central, mutasi antar cabang, PO 7 tahap | tidak | ya | ya |
+
+## Temuan terpenting
+
+1. **Batas paket yang dijual belum ada di sistem.** Batas resep 50 tidak ditegakkan di mana pun (tiga tenant memakai 64 sampai 74 resep); batas kasir 50 hanya di klien dengan hari UTC; tidak ada tabel langganan, pembayaran, atau trial (PL-02, PL-03, PL-04).
+2. **Landing menjanjikan hal yang tidak ada:** AI tanpa batas, add-on, dan uji coba 14 hari tanpa mekanisme; ada juga berkas harga mati yang bertentangan (PL-05, PL-06).
+3. **`materials` menyimpan satu baris per cabang**, jadi batas bahan harus menghitung nama unik, bukan baris (PL-10).
+4. **Fungsi pendaftaran tenant mandiri** dapat dipanggil `authenticated`, mengisi paket `PRO` dan status `ACTIVE` yang tidak dikenal login, dan dapat menimpa nama perusahaan tenant yang ada; klien tidak memanggilnya. Jalur pengguna baru belum diuji (PL-09).
+5. **Margin:** pada asumsi biaya yang ditulis, satu tenant Resto menyumbang sekitar lima kali kontribusi satu tenant UMKM; UMKM hampir tidak menutup biayanya sendiri setelah dukungan. Harga Resto Rp199.000 memangkas pendapatan kotor 33,4% dibanding harga publik lama Rp299.000.
+
+## Keputusan yang menunggu Owner
+
+D-P1 sampai D-P11 (PRD bagian 6), masing-masing dengan default. Yang paling berpengaruh: D-P2 (PPN, `[DATA DIPERLUKAN]` status PKP), D-P7 (tenant yang ada menjadi CUSTOM tanpa batas), D-P8 (menutup pendaftaran mandiri), D-P10 (nomor WhatsApp penjualan).
+
+## Hasil verifikasi pada tahap dokumen
+
+| Pemeriksaan | Hasil | Status |
+|---|---|---|
+| Sebaran paket dan status 10 tenant, pemakaian cabang, akun, resep, bahan | Sesuai PRD bagian 1 | OBSERVED SQL, 26 Des 2026 |
+| Tidak ada tabel plan, subscription, billing, entitlement | Terkonfirmasi | OBSERVED |
+| Penegakan batas resep dan kasir di klien dan server | Tidak ada selain cek kasir klien | OBSERVED grep dan SQL |
+| Tidak ada integrasi penyedia AI di `src` dan `server.ts` | Terkonfirmasi | OBSERVED grep |
+| `register_new_tenant_with_profile` sebagai Bar yang ada (transaksi dibatalkan) | Ditolak 42501 | OBSERVED |
+| `register_new_tenant_with_profile` sebagai pengguna baru | Tidak diuji | NOT RUN |
+| Pengaturan pendaftaran Supabase Auth | Tidak dapat dibaca dari sesi ini | UNKNOWN |
+| Biaya infrastruktur, dukungan, PPN, jumlah struk nyata | Belum ada data | `[DATA DIPERLUKAN]` |
+
+## Langkah berikutnya
+
+1. Owner menjawab D-P1 sampai D-P11 atau "pakai default".
+2. Mulai TP-1 (skema dan backfill netral) sebagai branch `feat/plans-catalog-schema`; penerapan ke hosted menunggu persetujuan.
+3. TP-5 (landing) dapat berjalan paralel setelah D-P1 dan D-P2 dijawab karena tidak menyentuh database.

@@ -1,0 +1,139 @@
+# Blueprint Arsitektur: Sistem Paket Langganan
+
+Tanggal: 26 Des 2026. Penulis: Ayling dengan penjaga YAGNI `barventis-architect`. Pasangan dokumen: `01_PRD_PAKET_LANGGANAN_20261226.md`. Semua perubahan **aditif** dan bergerak lewat migrasi terpisah yang dapat di-rollback.
+
+## 1. Prinsip
+
+1. **Server menegakkan, klien hanya menampilkan.** Pelajaran PX-13 dan PX-16: apa pun yang dikontrol lewat tombol di layar tetapi bisa ditulis lewat REST langsung bukan kontrol.
+2. **Nol perubahan perilaku pada rilis pertama.** Skema dan backfill (TP-1) tidak menolak apa pun; penegakan (TP-3) hidup lewat saklar yang bisa dimatikan.
+3. **Satu sumber kebenaran.** Batas efektif dihitung di database; konfigurasi harga klien hanya salinan tampilan yang dijaga tes paritas.
+4. **Tidak ada penghapusan data oleh sistem paket.**
+
+## 2. Skema (aditif)
+
+```sql
+subscription_plans(
+  code text PRIMARY KEY,                 -- 'UMKM' | 'RESTO' | 'CUSTOM'
+  name text NOT NULL, sort_order int NOT NULL,
+  price_idr int,                         -- NULL untuk CUSTOM
+  is_public boolean NOT NULL DEFAULT true,
+  max_branches int, max_active_users int, max_recipes int,
+  max_materials int, max_pos_orders_per_day int,   -- NULL = tak terbatas
+  pos_soft_buffer_pct int NOT NULL DEFAULT 10,
+  features jsonb NOT NULL DEFAULT '{}'::jsonb      -- {"central_ibt":true,"po_flow":true}
+);
+
+tenant_subscriptions(
+  tenant_id uuid PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,
+  plan_code text NOT NULL REFERENCES subscription_plans(code),
+  state text NOT NULL CHECK (state IN ('TRIAL','ACTIVE')),
+  trial_ends_at timestamptz, period_start date, period_end date,   -- period_end NULL = tanpa akhir
+  grace_days int NOT NULL DEFAULT 7,
+  limit_overrides jsonb NOT NULL DEFAULT '{}'::jsonb,              -- kunci seperti kolom batas; null JSON = tak terbatas
+  legacy_plan_type text,                                           -- diisi hanya saat backfill (untuk rollback)
+  note text, updated_by uuid, updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+subscription_payments(
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  amount_idr int NOT NULL CHECK (amount_idr > 0),
+  paid_at date NOT NULL, period_start date NOT NULL, period_end date NOT NULL,
+  method text NOT NULL CHECK (method IN ('TRANSFER','QRIS','CASH','OTHER')),
+  reference_note text,                                             -- tanpa data kartu atau rekening lengkap
+  recorded_by uuid, created_at timestamptz NOT NULL DEFAULT now(),
+  voided_at timestamptz, void_reason text
+);
+
+plan_settings(key text PRIMARY KEY, value jsonb NOT NULL);         -- 'enforcement_enabled' = true|false
+```
+
+Status yang **disimpan** hanya `TRIAL` dan `ACTIVE`. Status efektif dihitung (ADR-P5):
+
+| Kondisi | Efektif |
+|---|---|
+| `tenants.status <> 'active'` | SUSPENDED (saklar manual lama tetap berlaku) |
+| TRIAL dan `now() <= trial_ends_at` | TRIAL |
+| TRIAL dan `now() > trial_ends_at` | SUSPENDED |
+| ACTIVE dan `period_end` NULL, atau `today <= period_end` | ACTIVE |
+| ACTIVE dan `today <= period_end + grace_days` | GRACE |
+| ACTIVE dan `today > period_end + grace_days` | SUSPENDED |
+
+`pg_cron` 1.6.4 terpasang (OBSERVED) tetapi **tidak dipakai**: perhitungan lazy menghindari ketergantungan pada job yang bisa mati diam-diam.
+
+## 3. Hak akses dan RLS
+
+- `subscription_plans`: SELECT untuk `authenticated`. Tidak ada INSERT/UPDATE/DELETE untuk `anon` dan `authenticated`.
+- `tenant_subscriptions`: SELECT bagi Owner pada tenantnya sendiri (role `Admin / Owner` dan `Owner`) dan Super Admin; tanpa tulis langsung.
+- `subscription_payments` dan `plan_settings`: SELECT hanya Super Admin; tanpa tulis langsung.
+- Semua penulisan lewat RPC `SECURITY DEFINER` dengan `SET search_path TO 'public','pg_temp'`, pemeriksaan `is_super_admin()` di baris pertama, dan satu entri `audit_logs` per aksi. `REVOKE EXECUTE ... FROM anon, PUBLIC` pada setiap RPC baru (pelajaran S-1).
+- Tulis ke `tenants.plan_type` oleh RPC melewati pelindung T13 karena `is_super_admin()` benar; pelindung tetap menolak role tenant.
+
+## 4. Fungsi
+
+| Fungsi | Peran |
+|---|---|
+| `bv2_tenant_limits(p_tenant uuid) returns jsonb` | Batas efektif: nilai paket ditimpa `limit_overrides`; kunci ada dengan nilai JSON null berarti tak terbatas |
+| `bv2_tenant_effective_state(p_tenant uuid) returns text` | Tabel status efektif di atas |
+| `bv2_assert_plan_limit(p_tenant uuid, p_resource text)` | Internal: lewati bila saklar mati atau batas null; hitung pemakaian; `RAISE` bila melampaui |
+| `bv2_assert_plan_feature(p_tenant uuid, p_feature text)` | Internal: tolak bila `features->>p_feature` bukan `true` |
+| `get_my_entitlements_v1() returns jsonb` | Untuk klien: paket, status, `period_end`, `days_left`, batas, pemakaian `{branches,users,recipes,materials,pos_orders_today}`, fitur, daftar `over_limit` |
+| `set_tenant_plan_v1(p_tenant, p_plan, p_state, p_trial_ends_at, p_period_end, p_note)` | Superadmin; menyetel paket dan sinkron `tenants.plan_type`; turun paket tidak menghapus data |
+| `record_subscription_payment_v1(p_tenant, p_amount, p_paid_at, p_months, p_method, p_reference)` | Superadmin; periode baru mulai dari `max(period_end, hari ini)`, panjang `p_months` bulan; status ACTIVE |
+| `void_subscription_payment_v1(p_payment, p_reason)` | Superadmin; menandai void dan menghitung ulang `period_end` dari pembayaran yang tersisa |
+| `set_limit_overrides_v1(p_tenant, p_overrides jsonb)` | Superadmin; hanya untuk paket CUSTOM |
+| `set_plan_setting_v1(p_key, p_value jsonb)` | Superadmin; saklar `enforcement_enabled` |
+
+## 5. Penegakan
+
+**Kontrak error.** SQLSTATE `53400` (configuration_limit_exceeded). Pesan: `PLAN_LIMIT|<sumber>|<batas>|<saat_ini>` untuk batas, `PLAN_FEATURE|<fitur>` untuk fitur, `PLAN_SUSPENDED` untuk langganan berakhir. Klien mengurai awalan `error.message`, pola yang sudah dipakai pemanggil RPC di `api.js` (misalnya `error.message.replace('AUTH: ', '')`, OBSERVED ~5423); tidak ada normalizer terpusat, jadi TP-3 menambah satu fungsi kecil `parsePlanError` dan memakainya di jalur tulis yang terdampak.
+
+**Predikat hitung (satu per sumber).**
+
+| Sumber | Tabel dan pemicu | Hitungan |
+|---|---|---|
+| `branches` | `BEFORE INSERT OR UPDATE OF is_active` pada `branches` | cabang dengan `tenant_id = X AND is_active` |
+| `users` | `BEFORE INSERT OR UPDATE OF is_active` pada `public.users` (bukan `auth.users`); dilewati bila `tenant_id` NULL | akun `is_active` pada tenant (termasuk Owner) |
+| `recipes` | `BEFORE INSERT OR UPDATE OF deleted_at` pada `recipes` | `count(DISTINCT lower(trim(menu_name)))` dengan `deleted_at IS NULL`; baris yang namanya sudah aktif tidak menambah hitungan |
+| `materials` | `BEFORE INSERT OR UPDATE OF is_active` pada `materials` | `count(DISTINCT lower(trim(name)))` aktif lintas cabang; menambah baris cabang untuk nama yang sudah aktif **tidak** dihitung (PL-10) |
+| `pos_orders` | `BEFORE INSERT` pada `pos_orders` | order tenant sejak 00:00 WIB hari ini; `pg_advisory_xact_lock(hashtext(tenant_id::text))` menyerialkan penghitung per tenant; ditolak bila hitungan >= `floor(batas * (1 + buffer/100))` |
+
+Urutan trigger pada `public.users`: trigger yang ada (`guard_direct_staff_access_v19`, `trg_enforce_role_change`, OBSERVED) tidak diubah; trigger baru bernama `bv2_plan_limit_users_trg` dan diuji lewat jalur redeem undangan nyata (R-P2). Jalur undangan membuat akun lewat fungsi definer, jadi pembatasan di trigger `users` sekaligus menutup jalur itu; pra-cek ramah di pembuatan undangan ditambahkan di klien.
+
+**Gerbang fitur.** `central_ibt`: trigger `BEFORE INSERT` pada `inter_branch_transfers` (terpisah dari `bv2_transfer_guard` yang ada). `po_flow`: `create_purchase_order_v17` (SECURITY DEFINER) menulis `invoices`, `invoice_items`, `po_daily_counters_v17` (OBSERVED). Apakah `invoices` juga memuat faktur pembelian harian `UNKNOWN`, sehingga pembeda "baris ini adalah PO" `UNKNOWN`; TP-3 membaca definisi fungsi dan memilih pembeda (kandidat: `workflow_status` atau sentuhan `po_daily_counters_v17`) sebelum menulis trigger. Bila tidak ada pembeda aman, gerbang dipasang di awal RPC dengan `CREATE OR REPLACE` yang menyalin badan fungsi apa adanya ditambah satu pemanggilan.
+
+**SUSPENDED.** Trigger di atas menolak pembuatan baru dengan `PLAN_SUSPENDED`. Login: setelah `tenants` dibaca (`api.js` ~1309), klien memanggil `get_my_entitlements_v1()`; status SUSPENDED memutus sesi dengan pesan langganan (berbeda dari pesan "dinonaktifkan"). Super Admin (tenant NULL) dilewati. Sesi yang sudah berjalan tidak terputus (R-P3).
+
+**Saklar.** Semua `bv2_assert_*` membaca `plan_settings.enforcement_enabled`; bila `false`, kembali tanpa memeriksa. Nilai awal setelah TP-3 diterapkan: `true`, dengan jalur mematikan seketika lewat `set_plan_setting_v1`.
+
+## 6. Migrasi data (TP-1)
+
+1. Seed tiga paket (angka pada PRD bagian 3; `CUSTOM` semua batas NULL).
+2. Untuk setiap tenant yang ada (10 pada 26 Des 2026): baris `tenant_subscriptions` dengan paket `CUSTOM`, status `ACTIVE`, `period_end` NULL, override kosong, `legacy_plan_type` = nilai lama, catatan "grandfathered 26 Des 2026".
+3. `UPDATE tenants SET plan_type = 'CUSTOM'` untuk tenant tersebut (dijalankan sebagai pemilik database, lolos T13).
+4. `pos_daily_limit` dan `recipe_limit` pada `tenants` menjadi usang (tidak dibaca lagi); kolom tidak dihapus pada rilis ini.
+5. `plan_settings.enforcement_enabled` diisi `false` pada TP-1 dan baru `true` pada TP-3.
+
+Rollback TP-1: kembalikan `tenants.plan_type` dari `legacy_plan_type`, lalu drop fungsi dan tabel (tabel `subscription_payments` hanya di-drop bila kosong).
+
+## 7. Klien
+
+| Berkas | Perubahan |
+|---|---|
+| `src/config/planCatalog.js` (baru) | Salinan tampilan harga dan batas untuk landing; dijaga tes paritas dengan seed migrasi |
+| `src/hooks/useEntitlements.js` (baru) | Memanggil `get_my_entitlements_v1`, menyimpan per sesi, menyegarkan saat fokus |
+| `src/pages/shared/Subscription.jsx` (baru) | Halaman Owner: paket, masa berlaku, meter, ajakan naik paket (nomor WhatsApp D-P10) |
+| `src/components/PlanBanner.jsx` (baru), `AppLayout.jsx` | Banner trial akan habis, GRACE, kuota kasir 80% dan 100% |
+| `src/config/sidebarMenuConfig.js` | Sembunyikan "Mutasi Gudang", "Kirim ke Cabang", dan menu PO bila fitur mati; item "Langganan" untuk Owner |
+| `src/pages/superadmin/SuperAdminPanel.jsx` | Pilih paket dari katalog, catat pembayaran, override Custom, saklar; hapus input bebas paket dan batas |
+| `src/services/api.js` | Hapus batas 50 yang dikodekan keras dan pesan "Langkah Awal" (~3262-3272); petakan `PLAN_*`; gerbang login |
+| `src/pages/landing/NewLandingPage.tsx` | Tiga kartu dari `planCatalog.js`; buang klaim AI dan add-on; hapus `src/data/landingCopy.js` |
+
+## 8. Urutan migrasi
+
+`20261227000000_plans_catalog_and_subscriptions.sql` (TP-1), `20261227000100_plans_superadmin_rpcs.sql` (TP-2), `20261227000200_plans_enforce_limits.sql` (TP-3), `20261227000300_revoke_register_new_tenant.sql` (TP-6, opsional). Cap waktu yang tercatat di hosted ditentukan `apply_migration` dan berbeda dari nama berkas (OBSERVED pada T13: berkas `20261226000000`, hosted `20261226082329`); manifes rilis memakai nama berkas. Setiap migrasi punya rollback pada `supabase/rollback/`.
+
+## 9. Dampak ke dokumen lain
+
+- POS v2 (`docs/upgrade-pos/`, branch `feat/pos-sales-upgrade`): keputusan D6 (batas 50 transaksi paket Langkah Awal) **digantikan** dokumen ini. `checkout_pos_v2` tidak mengulang cek batas; trigger `pos_orders` menanganinya dan klien memetakan `PLAN_LIMIT|pos_orders`. Replay offline (T5) harus lolos dengan penanda `over_limit` (D-P11).
+- `register_new_tenant_with_profile`: lihat TP-6.

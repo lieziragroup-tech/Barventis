@@ -1,0 +1,107 @@
+# Rencana Uji dan Rilis: Sistem Paket Langganan
+
+Tanggal: 26 Des 2026. Penulis: Ayling dengan Izumi. Pasangan: `05_PECAHAN_TASK_PAKET_LANGGANAN.md`. Protokol bukti: `OBSERVED` / `ASSUMPTION` / `UNKNOWN` / `NOT RUN`.
+
+## 1. Aturan keselamatan (database bersama)
+
+Production dan Preview memakai database yang sama (`nooqzgaagmiaykxjqoaj`). Setiap penulisan ke hosted nyata. Karena itu:
+
+1. Perilaku trigger diuji **lokal** pada PostgreSQL 16 sementara (pola `supabase/tests/tenants-guard/`), lalu diverifikasi pada hosted hanya dengan **transaksi yang selalu dibatalkan** (blok `DO` yang diakhiri `RAISE EXCEPTION`), seperti verifikasi T13.
+2. Uji yang menulis dan tidak dapat dibatalkan hanya pada tenant fixture disposable yang dibuat Owner lewat panel Superadmin.
+3. Akun demo (enam akun `@umatis.id`) tidak diubah atau dinonaktifkan. Tidak ada login sebagai Superadmin oleh sesi ini; uji jalur Superadmin dilakukan Owner.
+4. Kata sandi demo, token, kunci, dan email pribadi tidak masuk berkas, laporan, atau permintaan luar. Pemindaian sebelum commit: pola rahasia nol, em-dash nol.
+5. Mendorong branch memicu pratinjau Vercel yang berbagi database; kode tidak menulis, jadi aman. Mendorong ke `main` (Production) butuh persetujuan Owner setiap kali.
+6. Migrasi hanya lewat `apply_migration` atas persetujuan; tidak ada `supabase db push`.
+
+## 2. Lapisan uji
+
+| Lapisan | Alat | Cakupan |
+|---|---|---|
+| L1 Statis | vitest membaca teks migrasi, rollback, dan kode klien | Bentuk trigger, tidak ada GRANT berlebih, paritas harga, tidak ada klaim terlarang |
+| L2 SQL lokal | PostgreSQL 16 sementara, harness per task | Perilaku batas, status, RPC, hak akses; asersi dan mutasi |
+| L3 Hosted dibatalkan | `execute_sql` dengan `RAISE EXCEPTION` akhir | Isi fungsi identik (md5), perilaku dengan akun nyata, tanpa data tersisa |
+| L4 Unit dan komponen | vitest, Testing Library | Hook, halaman Langganan, banner, menu |
+| L5 e2e | Playwright (Desktop Chrome dan Pixel 7) | Tenant grandfathered tidak berubah; Owner melihat halaman; role lain tidak |
+| L6 Manual Owner | Daftar periksa Superadmin | Panel mengubah paket, mencatat pembayaran, saklar |
+
+Garis dasar yang harus tetap hijau: `npm test` 51 file / 619 tes, `npm run lint` 0 error, `npm run build` berhasil, e2e 28 lulus (OBSERVED pada basis `722d04a`; tidak dijalankan ulang pada `5be7880` karena T13 tidak mengubah UI).
+
+## 3. Kasus uji `CX-PLAN` (untuk Codex dan QA)
+
+| ID | Lapisan | Persyaratan | Langkah | Hasil diharapkan |
+|---|---|---|---|---|
+| CX-PLAN-01 | L1, L3 | FR-P1 | Baca `subscription_plans` | Tiga paket sesuai PRD bagian 3 |
+| CX-PLAN-02 | L2, L3 | FR-P6 | Owner dan Bar mencoba INSERT/UPDATE pada empat tabel baru lewat REST | Ditolak (izin) |
+| CX-PLAN-03 | L2 | FR-P4 | UMKM tambah cabang ke-2; RESTO cabang ke-3 lalu ke-4 | UMKM ke-2 ditolak `PLAN_LIMIT|branches|1|1`; RESTO ke-3 lolos, ke-4 ditolak |
+| CX-PLAN-04 | L2 | FR-P4 | Redeem undangan staf pada tenant UMKM dengan 3 akun aktif | Akun ke-4 ditolak lewat jalur redeem nyata |
+| CX-PLAN-05 | L2 | FR-P4 | Resep ke-100 dan ke-101 pada UMKM; menu bernama sama dengan beda huruf | Ke-101 ditolak; nama kembar tidak menambah hitungan |
+| CX-PLAN-06 | L2 | FR-P4, PL-10 | Bahan ke-300 dan ke-301 (nama unik); baris cabang kedua untuk nama yang sudah aktif | Nama baru ke-301 ditolak; baris cabang untuk nama lama lolos |
+| CX-PLAN-07 | L2 | FR-P4 | Nonaktifkan bahan lalu aktifkan kembali pada batas | Reaktivasi pada batas ditolak; setelah menghapus satu, lolos |
+| CX-PLAN-08 | L2 | FR-P4 | Order kasir ke-165 dan ke-166 pada UMKM; order 23:59 WIB dan 00:01 WIB | Ke-166 ditolak; hari berganti pada 00:00 WIB; dua sesi bersamaan tidak keduanya lolos pada slot terakhir |
+| CX-PLAN-09 | L2 | FR-P5 | UMKM membuat transfer Central dan PO lewat panggilan langsung; RESTO melakukan hal sama | UMKM `PLAN_FEATURE|...`; RESTO lolos |
+| CX-PLAN-10 | L2, L5 | FR-P2 | Majukan tanggal melewati periode + 7 hari; login | Login baru ditolak dengan pesan langganan; pembuatan baru lewat sesi yang sudah berjalan ditolak `PLAN_SUSPENDED` |
+| CX-PLAN-11 | L2, L4 | FR-P2, FR-P7 | Periode + 3 hari | Banner GRACE; semua fungsi berjalan |
+| CX-PLAN-12 | L2 | FR-P3 | Catat pembayaran 1 bulan, 2 bulan; void yang terakhir; Owner membaca buku | Periode benar; void mengembalikan; Owner tidak dapat membaca buku |
+| CX-PLAN-13 | L5 | FR-P9 | Jalankan seluruh e2e `CX-REG` pada tenant grandfathered | Semua lulus; tidak ada penolakan baru |
+| CX-PLAN-14 | L2 | FR-P4, ADR-P3 | Turunkan tenant dengan 3 cabang ke UMKM | Data utuh; edit jalan; tambah cabang ditolak; daftar `over_limit` memuat cabang |
+| CX-PLAN-15 | L4 | FR-P6 | Render panel Superadmin | Tidak ada input teks bebas paket atau batas; override hanya untuk CUSTOM |
+| CX-PLAN-16 | L1 | FR-P8 | Periksa build dan sumber landing | Tiga kartu; tanpa "Add-On", "AI Assistant", "Rp 25K", "299K"; `landingCopy.js` tidak ada |
+| CX-PLAN-17 | L4, L5 | FR-P7 | Owner membuka Langganan; Bar mencoba | Meter cocok dengan SQL; Bar tidak melihat menu dan rute ditolak |
+| CX-PLAN-18 | L2, L3 | FR-P11 | `authenticated` memanggil fungsi pendaftaran | Ditolak (izin) |
+| CX-PLAN-19 | L2 | FR-P10 | Saklar `false`, lalu `true`, lalu sekali lagi | `false`: tidak ada penolakan; `true`: penolakan kembali; setiap perubahan tercatat di `audit_logs` |
+
+## 4. Mutation check
+
+Setiap mutasi diterapkan pada salinan, dijalankan terhadap tes terkait, lalu dikembalikan; tepat satu kriteria yang diharapkan harus gagal.
+
+| ID | Mutasi | Harus gagal |
+|---|---|---|
+| MUT-PL-1 | Ubah `>=` menjadi `>` pada batas cabang | CX-PLAN-03 |
+| MUT-PL-2 | Hitung baris, bukan nama unik, pada bahan | CX-PLAN-06 |
+| MUT-PL-3 | Hapus `UPDATE OF is_active` dari trigger bahan | CX-PLAN-07 |
+| MUT-PL-4 | Ganti batas hari WIB dengan UTC | CX-PLAN-08 |
+| MUT-PL-5 | Hapus kunci advisory per tenant | CX-PLAN-08 (dua sesi) |
+| MUT-PL-6 | Hapus gerbang fitur Central | CX-PLAN-09 |
+| MUT-PL-7 | Hapus masa tenggang (SUSPENDED mulai sehari setelah periode) | CX-PLAN-11 |
+| MUT-PL-8 | `void` menghapus baris alih-alih menandai | CX-PLAN-12 |
+| MUT-PL-9 | Cabut `REVOKE` pada RPC Superadmin | CX-PLAN-02 |
+| MUT-PL-10 | Hapus pemeriksaan saklar | CX-PLAN-19 |
+| MUT-PL-11 | Ubah harga di `planCatalog.js` | CX-PLAN-01, tes paritas |
+| MUT-PL-12 | Backfill ke UMKM alih-alih CUSTOM | CX-PLAN-13 |
+
+## 5. Gerbang GO / NO-GO
+
+| Gerbang | Syarat |
+|---|---|
+| G0 | D-P1 sampai D-P11 terjawab atau default disetujui |
+| G1 | TP-1: tes SQL, vitest, `npm test`, lint, build hijau; mutasi gagal sesuai harapan; persetujuan Owner untuk `apply_migration`; sweep enam role sebelum dan sesudah identik |
+| G2 | TP-2: tes hijau; Owner mengubah paket tenant uji dari panel dan mencatat pembayaran uji (daftar periksa pada bagian 7) |
+| G3 | TP-3: tes SQL batas-tepat, 12 mutasi, pengukuran impor 1.500 bahan; penerapan pada jendela tenang dengan saklar `false`; uji asap pada fixture; baru `true` |
+| G4 | TP-4 dan TP-5: tes dan e2e hijau; tinjauan visual tiga viewport |
+| G5 | Persetujuan Owner untuk mendorong ke `main` (Production Vercel) |
+
+NO-GO otomatis bila: sweep enam role menunjukkan respons >= 400 atau galat konsol baru; penolakan `PLAN_LIMIT` muncul pada tenant grandfathered; atau tes baseline turun.
+
+## 6. Urutan rilis dan rollback
+
+1. TP-1 diterapkan (netral). Verifikasi: sweep enam role identik, `get_my_entitlements_v1` untuk satu akun Owner, hitung 10 langganan CUSTOM.
+2. TP-2 diterapkan, lalu panel diuji Owner.
+3. TP-3 diterapkan dengan saklar `false`; uji asap pada fixture; saklar `true`.
+4. TP-4 dan TP-5 dikirim lewat branch dan digabung ke `main` hanya atas persetujuan.
+5. TP-6 secara terpisah bila disetujui.
+
+Rollback tiap tahap: saklar `false` (detik); drop trigger lalu fungsi (menit, skrip rollback); pemulihan `tenants.plan_type` dari `legacy_plan_type`. Tabel pembayaran dipertahankan bila sudah berisi data.
+
+## 7. Daftar periksa manual Owner (jalur Superadmin)
+
+Dilakukan Owner pada tenant uji disposable; sesi ini tidak masuk sebagai Superadmin.
+
+1. Buat tenant uji dengan paket UMKM; periksa halaman Langganan Owner tenant itu menampilkan batas UMKM.
+2. Ubah ke RESTO; periksa batas berubah dan menu Central muncul.
+3. Catat pembayaran 1 bulan; periksa akhir periode; void; periksa kembali.
+4. Matikan saklar penegakan; tambah cabang ke-2 pada UMKM berhasil; nyalakan; ditolak.
+5. Ubah paket tenant lama ke UMKM; data tetap utuh, penambahan baru ditolak, daftar `over_limit` muncul.
+
+## 8. Hal yang tidak diuji pada tahap dokumen
+
+`NOT RUN`: seluruh migrasi dan kode TP-1 sampai TP-6 belum ada; uji penetrasi jalur pendaftaran pengguna baru; kinerja impor massal; kebenaran angka kasir 150 dan 1.500 terhadap data struk nyata; perilaku "AI Hemat" pada playground landing.
