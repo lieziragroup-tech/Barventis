@@ -1,0 +1,58 @@
+# Paket Perencanaan: Upgrade POS v2 (branch `feat/pos-sales-upgrade`)
+
+Tanggal: 26 Des 2026. Status: **perencanaan saja**. Tidak ada kode aplikasi, migrasi, atau tulis database yang dijalankan untuk paket ini.
+
+## Apa isi paket ini
+
+Permintaan Owner produk: menyiapkan PRD, blueprint, dan dokumen pendukung untuk upgrade yang berfokus pada sistem POS plus beberapa upgrade lain, di branch baru, dikerjakan oleh tim studio.
+
+| Berkas | Isi | Peran |
+|---|---|---|
+| `01_PRD_UPGRADE_POS_V2_20261226.md` | Latar, tujuan, bukan-tujuan, 12 masalah terbukti (PX-01..12), persyaratan fungsional per paket kerja, MVP cut, keputusan terbuka D1..D10, risiko, keterlacakan | Ayling, Akari |
+| `02_BLUEPRINT_ARSITEKTUR_POS_V2.md` | Peta berkas, model data aditif, kontrak RPC, faktor stok resep, protokol offline, aturan satu sumber penjualan, migrasi dan rollback, keamanan, performa | Ayling, barventis-architect |
+| `03_ADR_POS_V2.md` | ADR-001..007: checkout server-authoritative, idempotensi, antrean offline, satu sumber per cabang-hari, snapshot, penolakan fitur, faktor stok | Ayling |
+| `04_SPEC_UX_KASIR_POS_V2.md` | Tugas utama kasir, Design Dials, token tiga lapis, layout, state komponen, aksesibilitas, teks UI, hipotesis uji | Nia, Antislop |
+| `05_PECAHAN_TASK_CODING_POS_V2.md` | Kontrak task T0..T12 (branch, tujuan, berkas, acceptance criteria, perintah verifikasi), urutan, aturan eksekusi | Ayling |
+| `06_RENCANA_UJI_DAN_RILIS_POS_V2.md` | Lapisan uji, kasus `CX-POS-01..20`, mutation check, gerbang GO/NO-GO, urutan rilis dan rollback, pemeriksaan keselamatan | Ayling, Izumi |
+
+Urutan baca: PRD (bagian 1, 5, 9, 10) lalu ADR lalu blueprint. UX dan task dibaca saat pekerjaan dimulai.
+
+## Basis dan konteks
+
+- Basis kode: `origin/main` pada `722d04a`. Commit ini satu langkah di atas `1d04163` dan hanya mengubah `src/components/dashboard/HeadBarDashboard.jsx` (hitungan "PO aktif" memakai `isPoAwaitingWork` dan `isPoRejected`) serta `e2e/barventis-v4.spec.ts` (kasus `CX-REG-15`). Tidak menyentuh area POS (OBSERVED lewat `git diff`).
+- Baseline uji pada basis ini: `npm test` = 50 file, 609 tes lulus (dijalankan 26 Des 2026). Lint, build, dan e2e tidak dijalankan untuk paket ini karena tidak ada kode yang berubah (`NOT RUN`).
+- Kondisi data live saat tinjauan: `pos_orders` 0 baris, `pos_order_items` 0 baris, 397 transaksi `POS_SALE` seluruhnya dari impor ESB.
+
+## Keputusan yang sudah diambil Owner produk
+
+1. Kasir bawaan menjadi POS utama; ESB tetap jalur impor.
+2. Ikut: pemetaan menu dan resep; Cost Control dan dashboard Owner; offline dan performa lapangan.
+3. Ditunda: backup, restore, audit admin (T-1..T-6).
+4. Branch `feat/pos-sales-upgrade`; tanpa PR; `main` tidak disentuh.
+
+## Temuan terpenting dari tinjauan kode (rinci di PRD bagian 5)
+
+- **PX-01** RPC checkout lama memercayai harga, total, pemotongan, dan baris ledger dari klien; tanpa cek role.
+- **PX-02** Tidak ada idempotensi; nomor order dari klien (angka acak) sehingga retry bisa menggandakan penjualan dan pemotongan stok.
+- **PX-03** Nama pelanggan diperbarui ke kolom yang tidak ada di tabel dan galatnya tidak dicek, sehingga hilang diam-diam.
+- **PX-04** Batas 50 transaksi per hari ditulis mati di klien dengan batas UTC; kolom `tenants.pos_daily_limit` yang ada diabaikan.
+- **PX-10** Omzet dan teori pemakaian bisa berasal dari sumber berbeda pada cabang-hari yang sama; basis net/gross ESB belum diketahui.
+- **PX-11** Konversi satuan resep hanya ada di JS, sehingga checkout server-authoritative butuh faktor stok tersimpan (ADR-007).
+- Terminal: 126 warna hex dan 0 `var(--` pada CSS, 30 `onClick` dengan 25 `<button` dan 0 atribut `aria-` pada JSX; kartu menu adalah `div` yang diklik.
+
+## Keputusan yang masih menunggu jawaban (PRD bagian 10)
+
+D1 aturan satu sumber per cabang-hari; D2 kebijakan stok minus; D3 role kasir; D4 pembayaran manual atau gateway; D5 pajak, service, dan basis `POS_SALE`; D6 batas harian paket; D7 wewenang void; D8 struk; D9 tiga selisih workbook Oktober; D10 menu tanpa bahan di kasir. Setiap keputusan sudah punya default yang dipakai dokumen; menjawab "pakai default" cukup.
+
+## Yang sengaja tidak dilakukan di tahap ini
+
+- Tidak ada perubahan kode, migrasi, atau tulis ke Supabase (produksi dan Preview berbagi database `nooqzgaagmiaykxjqoaj`).
+- Tidak ada estimasi waktu atau biaya (tidak ada data kecepatan tim): `[DATA DIPERLUKAN]`.
+- Tidak ada klaim hasil usability (spesifikasi UX hanya memuat hipotesis, `NOT RUN`).
+- Hal yang masih `UNKNOWN` dikumpulkan sebagai T0 (13 butir) dan dijawab sebelum tugas kode pertama.
+
+## Langkah berikutnya
+
+1. Owner produk menjawab D1..D10 (atau "pakai default").
+2. Jalankan T0 dan tulis `07_HASIL_SPIKE_T0.md`.
+3. Mulai T1 pada branch tugas `feat/pos-v2-schema`, tes SQL lebih dulu, migrasi diterapkan ke hosted hanya atas persetujuan.
