@@ -216,10 +216,10 @@ Prioritas: P0 = T0..T7, T9, dan T13; P1 = T8, T10, T11, T12 (lihat PRD bagian 9)
 
 ---
 
-## T13: Pelindung kolom `tenants` dan pencabutan baca `whatsapp_token`
+## T13: Pelindung kolom entitlement `tenants`
 
 - **Branch:** `feat/pos-v2-tenants-guard`
-- **Objective:** mencegah role tenant (Owner, Head Bar, dan lain-lain) mengubah kolom entitlement `plan_type`, `pos_daily_limit`, `recipe_limit`, `status` pada `tenants`, dan menutup baca `whatsapp_token` dari `anon` dan `authenticated`.
+- **Objective:** mencegah role tenant (Owner, Head Bar, dan lain-lain) mengubah kolom entitlement `plan_type`, `pos_daily_limit`, `recipe_limit`, `status` pada `tenants`. Pencabutan baca `whatsapp_token` (FR-H3) **tidak** termasuk: `select('*')` dipakai aplikasi.
 - **Berkas:** migrasi baru `supabase/migrations/<stempel setelah 20261222000001>_guard_tenant_entitlement_columns.sql`; rollback `supabase/rollback/<stempel>_rollback_guard_tenant_entitlement_columns.sql`; tes SQL `supabase/tests/tenants-guard/{00_harness.sql,01_seed.sql,02_scenario.sql,run.sh}` (pola `supabase/tests/retest-p0-ibt/`); tes vitest `src/services/__tests__/tenantsGuard.test.js` (pola `hardening21Des.test.js`: membaca teks migrasi dan rollback).
 - **Interface:** fungsi `public.bv2_guard_tenant_entitlement()` (trigger `BEFORE UPDATE ON public.tenants`); tidak ada perubahan API klien.
 - **Acceptance criteria:**
@@ -227,6 +227,7 @@ Prioritas: P0 = T0..T7, T9, dan T13; P1 = T8, T10, T11, T12 (lihat PRD bagian 9)
   2. Sebagai Superadmin dan `service_role`: keempat kolom tetap bisa diubah (jalur `SuperAdminPanel.jsx`).
   3. Sebagai Owner: UPDATE `company_name`, `overhead_pct`, `pos_tax_rate`, `pos_service_charge`, `locked_until_month`, `locked_until_year`, `is_pos_enabled` tetap berhasil (jalur `updateTenantSettings` dan `TenantAdminPanel.jsx`).
   4. UPDATE yang menulis nilai terlindung yang sama dengan nilai lama tidak ditolak (klien yang mengirim seluruh baris tidak rusak).
-  5. `anon` dan `authenticated` tidak punya `SELECT` pada `whatsapp_token`; rollback mengembalikannya.
+  5. Migrasi tidak mengubah hak akses, kebijakan RLS, atau data (tes membaca teks migrasi); rollback menghapus trigger lalu fungsi.
   6. Mutasi: menghapus pemeriksaan `is_super_admin()` membuat kriteria 2 gagal; menghapus trigger membuat kriteria 1 gagal.
+- **Status (26 Des 2026):** kode dan tes selesai di branch `feat/pos-v2-tenants-guard`. Tes SQL lokal (PostgreSQL 16, skema minimal): 30 asersi OK; mutasi `no_super_admin` gagal di "Superadmin ubah plan_type", `no_trigger` gagal di asersi pemasangan trigger, dan tanpa trigger asersi perilaku "Owner ubah plan_type ditolak" gagal. Vitest `tenantsGuard.test.js` 10 tes; tiga mutasi (hapus `recipe_limit`, Owner mengirim `plan_type`, migrasi mengubah RLS) masing-masing membuat satu tes gagal. `npm test` 51 file / 619 tes, lint 0 error, build berhasil. **Belum diterapkan ke database hosted** (menunggu persetujuan Owner). Pemeriksaan live yang dilakukan: kolom, hak, kebijakan, dan nol trigger pada `tenants`, serta `delete_tenant_permanently` tidak menulis keempat kolom.
 - **Verifikasi:** `PGHOST=<host> PGPORT=5432 PGUSER=postgres bash supabase/tests/tenants-guard/run.sh`; `npx vitest run src/services/__tests__/tenantsGuard.test.js`; `npm test`; `npm run lint`; `npm run build`. Penerapan ke database hosted hanya atas persetujuan Owner (lewat `apply_migration`, bukan `supabase db push`).

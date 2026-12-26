@@ -142,7 +142,7 @@ Temuan PX-13 dan PX-16 berlaku pada sistem yang sedang berjalan, bukan hanya pad
 |---|---|---|
 | FR-H1 | Trigger `BEFORE UPDATE` pada `tenants` menolak (42501) perubahan `plan_type`, `pos_daily_limit`, `recipe_limit`, `status` kecuali oleh `is_super_admin()` atau `service_role`. Kolom lain (`company_name`, `overhead_pct`, `pos_tax_rate`, `pos_service_charge`, `locked_until_*`, `is_pos_enabled`, `whatsapp_*`) tetap bisa ditulis sesuai kebijakan RLS yang ada | Owner dan Head Bar yang mengubah `plan_type` lewat REST langsung ditolak; Superadmin tetap bisa lewat panel; `updateTenantSettings` normal tetap berhasil; baris tak berubah bila nilai kolom terlindung sama |
 | FR-H2 | Daftar pemanggil `deduct_stock_atomic` dan rancangan pemisahan tambah-stok dan kurang-stok bertipe (RPC terpisah, dengan baris ledger) disusun; belum mengubah perilaku | T0 butir 7 terjawab; keputusan pemisahan ditulis di ADR sebelum ada perubahan kode. Tidak ada penolakan qty negatif sebelum pemanggil sah dipindah |
-| FR-H3 | Hak `SELECT` kolom `whatsapp_token` dicabut dari `anon` dan `authenticated`; pembacaan token hanya lewat jalur server | Kolom tidak terbaca role tenant; pengiriman WhatsApp tetap jalan (dicek di T13 bila fitur dipakai); `NOT RUN` sampai ada tenant bertoken |
+| FR-H3 (ditunda) | Pembacaan `whatsapp_token` oleh role tenant ditutup tanpa merusak aplikasi. Mencabut hak `SELECT` kolom itu **tidak dilakukan**: `api.js` memakai `select('*')` pada `tenants` (`getTenantSettings`, `updateTenantSettings`, `SuperAdminPanel`), sehingga pencabutan akan membuat pemuatan pengaturan gagal. Opsi yang tidak merusak: pindahkan token ke tabel khusus tanpa hak baca role tenant, atau simpan terenkripsi di sisi server | Dikerjakan bila ada tenant yang mengisi token (saat ini 0 dari 10). Tanpa uji perilaku sampai desain dipilih |
 
 ## 7. Persyaratan non-fungsional
 
@@ -176,7 +176,7 @@ Metrik berikut bisa diuji tanpa data klien. Target numerik performa ditetapkan s
 **Kritik terhadap arah.** Mengganti ESB dengan kasir bawaan adalah penjualan yang berat bila klien sudah memakai ESB. Yang mendorong nilai Barventis adalah kecocokan penjualan dengan stok, bukan fitur kasir. Karena itu urutan yang disarankan: kasir native dipilot di **satu cabang**, cabang lain tetap ESB (aturan satu sumber per cabang-hari memungkinkan ini). Keputusan arah tetap milik Owner produk dan dicatat sebagai keputusan, bukan sebagai terbukti.
 
 **Potongan:**
-- **P0:** WP-A, WP-B, WP-D, dan WP-H (FR-H1, FR-H3). Tanpa tiga yang pertama kasir bawaan tidak aman dijadikan POS utama; WP-H berlaku pada sistem yang sudah berjalan dan boleh dirilis lebih dulu.
+- **P0:** WP-A, WP-B, WP-D, dan WP-H (FR-H1; FR-H3 ditunda). Tanpa tiga yang pertama kasir bawaan tidak aman dijadikan POS utama; WP-H berlaku pada sistem yang sudah berjalan dan boleh dirilis lebih dulu.
 - **P1:** WP-C (shift) dan WP-E, WP-F. Shift tidak mendorong akuisisi atau retensi nilai kontrol biaya; ia hanya menaikkan kredibilitas sebagai pengganti kasir. Masuk setelah P0 terbukti di pilot.
 - **Ditunda:** backup/restore/audit admin, gateway pembayaran, hardware, loyalti, split bill, meja.
 - **Dibuang dulu:** desain ulang visual menyeluruh di luar kasir; fitur yang tidak punya acceptance criteria di bagian 6.
@@ -220,7 +220,7 @@ Setiap keputusan punya default yang dipakai dokumen ini bila tidak dijawab. Jawa
 | Fase | Isi | Gerbang keluar |
 |---|---|---|
 | 0 | T0 spike dan jawaban D1..D10 | Bagian UNKNOWN di dokumen ini terjawab atau tetap tertulis |
-| 0b | T13 (FR-H1, FR-H3) boleh dirilis sebelum fase lain karena tidak bergantung pada POS | Uji SQL tiga peran lulus; advisor tanpa temuan baru; persetujuan Owner untuk migrasi hosted |
+| 0b | T13 (FR-H1) boleh dirilis sebelum fase lain karena tidak bergantung pada POS | Uji SQL tiga peran lulus; advisor tanpa temuan baru; persetujuan Owner untuk migrasi hosted |
 | 1 | T1, T2, T3, T4 (database aditif, tidak terlihat pengguna) | Tes SQL lulus di PostgreSQL lokal; advisor Supabase tanpa temuan baru |
 | 2 | T5, T6 (klien dan antrean) di balik cabang `native_pos_since` NULL | `npm test` lulus; e2e offline lulus |
 | 3 | T7, T8, T9 (UI, shift, pemetaan) | e2e 2 viewport; audit aksesibilitas |
@@ -234,7 +234,8 @@ Setiap keputusan punya default yang dipakai dokumen ini bila tidak dijawab. Jawa
 | FR-A1..A8 | PX-01..05, PX-07 | §3, §4, §6, §11 | T1, T3, T4, T5 | CX-POS-01..07 |
 | FR-A9 | PX-15 | §4, §11 | T3, T7 | CX-POS-21 |
 | FR-B8 | PX-14 | §2, §4 | T7, T10 | CX-POS-22 |
-| FR-H1, H3 | PX-16 | §4, §11 | T13 | CX-POS-23, 24 |
+| FR-H1 | PX-16 | §4, §11 | T13 | CX-POS-23 |
+| FR-H3 | PX-16 (sebagian) | §4 | ditunda | (tidak ada) |
 | FR-H2 | PX-13 | §11 | T0, T13 | (rancangan, tanpa uji perilaku) |
 | FR-B1..B4, B7 | PX-06 | §7, §12 | T6 | CX-POS-08..10 |
 | FR-B5, B6 | PX-08, PX-09, PX-04 | §2 | T7 | CX-POS-11, 12 |

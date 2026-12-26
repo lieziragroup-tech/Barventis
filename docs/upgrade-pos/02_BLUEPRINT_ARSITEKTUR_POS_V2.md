@@ -164,7 +164,7 @@ Hanya Owner. Ditolak bila ada impor ESB aktif (`pos_upload_logs.superseded_at IS
 **Pelindung kolom `tenants`** (FR-H1, PX-16). Fungsi trigger `bv2_guard_tenant_entitlement()` pada `BEFORE UPDATE ON public.tenants`:
 - Jika `NEW.plan_type`, `NEW.pos_daily_limit`, `NEW.recipe_limit`, atau `NEW.status` berbeda dari `OLD` (`IS DISTINCT FROM`) dan bukan `public.is_super_admin()` dan `auth.role() <> 'service_role'`, maka `RAISE EXCEPTION ... USING ERRCODE = '42501'`.
 - Tidak mengubah kebijakan RLS yang ada (Superadmin menulis lewat tabel langsung, OBSERVED); tidak menyentuh kolom lain. Rollback: `DROP TRIGGER` dan `DROP FUNCTION` (aditif).
-- Hak `SELECT` `whatsapp_token` dicabut dari `anon` dan `authenticated` (FR-H3); pembaca sah memakai jalur server.
+- FR-H3 (pencabutan baca `whatsapp_token`) **ditunda**: `select('*')` pada `tenants` dipakai aplikasi, jadi pencabutan hak kolom merusak pemuatan pengaturan. Desain pengganti dipilih bila ada token terisi (0 dari 10 tenant pada 26 Des 2026).
 
 **`deduct_stock_atomic`** (FR-H2, PX-13): tidak diubah di rilis ini. `checkout_pos_v2` tidak memanggilnya. Rancangan pemisahan tambah dan kurang stok bertipe ditulis setelah T0 butir 7.
 ## 5. Faktor stok resep
@@ -235,7 +235,7 @@ Dampak ke pembacaan:
 
 **Rollback:**
 - Sebelum ada order native: kosongkan `native_pos_since`, `REVOKE EXECUTE` pada RPC baru, redeploy klien lama.
-- Pelindung `tenants` (T13): `DROP TRIGGER` dan `DROP FUNCTION`; hak `SELECT` `whatsapp_token` dikembalikan lewat berkas rollback.
+- Pelindung `tenants` (T13): `DROP TRIGGER` dan `DROP FUNCTION` (berkas rollback `20261226000000_rollback_guard_tenant_entitlement_columns.sql`).
 - Setelah ada order native: tidak ada penghapusan data; void order bermasalah, tetapkan `native_pos_since` ke NULL hanya bila order sudah void atau diekspor. Perubahan skema tidak di-undo (kolom tambahan tidak merusak klien lama).
 - `REVOKE` fungsi lama `checkout_pos_atomic`: migrasi terpisah setelah pilot dan persetujuan eksplisit; sampai itu, jalur lama tetap terbuka (risiko PX-01 tetap ada hingga saat itu, dicatat di rencana rilis).
 

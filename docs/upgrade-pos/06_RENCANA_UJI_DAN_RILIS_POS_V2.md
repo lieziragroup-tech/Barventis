@@ -52,7 +52,7 @@ Oracle adalah sesuatu yang bisa diperiksa, bukan "terlihat benar".
 | CX-POS-21 | L1, L2 | FR-A9 | Bar dan Head Bar memanggil `set_pos_settings_v1`; Owner memanggilnya; lalu ubah tarif dan baca order lama | Bar dan Head Bar ditolak, Owner berhasil dan tercatat di `audit_logs`; order lama tidak berubah |
 | CX-POS-22 | L1, L3 | FR-B8 | Login sebagai Bar, Head Bar, Owner, Purchasing, Central pada cabang aktif dan belum aktif | Item menu "Kasir" hanya untuk tiga role pada cabang aktif; URL langsung pada cabang belum aktif menampilkan `NOT_ENABLED` |
 | CX-POS-23 | L2 | FR-H1 | Owner, Head Bar, Superadmin, `service_role` mengubah `plan_type`, `pos_daily_limit`, `recipe_limit`, `status` dan kolom lain | Dua peran pertama ditolak 42501 pada kolom terlindung dan berhasil pada kolom lain; dua peran terakhir berhasil |
-| CX-POS-24 | L2 | FR-H3 | Baca `whatsapp_token` sebagai `anon` dan `authenticated` | Ditolak pada tingkat hak akses |
+| CX-POS-24 | - | FR-H3 | Ditunda (pencabutan baca `whatsapp_token` merusak `select('*')`); kasus ditulis setelah desain pengganti dipilih | - |
 
 Tambahan lintas fase: guard role e2e (Purchasing dan Central ke `/unauthorized`), sweep L4 enam role tanpa galat setelah deploy Preview.
 
