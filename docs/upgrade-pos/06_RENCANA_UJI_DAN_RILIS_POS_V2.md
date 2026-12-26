@@ -51,7 +51,7 @@ Oracle adalah sesuatu yang bisa diperiksa, bukan "terlihat benar".
 | CX-POS-20 | L1 | FR-E5, E6 | Ubah resep setelah penjualan; periksa tiga selisih workbook | Margin periode lalu tidak bergeser; tiga angka tetap ditandai "butuh keputusan owner" |
 | CX-POS-21 | L1, L2 | FR-A9 | Bar dan Head Bar memanggil `set_pos_settings_v1`; Owner memanggilnya; lalu ubah tarif dan baca order lama | Bar dan Head Bar ditolak, Owner berhasil dan tercatat di `audit_logs`; order lama tidak berubah |
 | CX-POS-22 | L1, L3 | FR-B8 | Login sebagai Bar, Head Bar, Owner, Purchasing, Central pada cabang aktif dan belum aktif | Item menu "Kasir" hanya untuk tiga role pada cabang aktif; URL langsung pada cabang belum aktif menampilkan `NOT_ENABLED` |
-| CX-POS-23 | L2 | FR-H1 | Owner, Head Bar, Superadmin, `service_role` mengubah `plan_type`, `pos_daily_limit`, `recipe_limit`, `status` dan kolom lain | Dua peran pertama ditolak 42501 pada kolom terlindung dan berhasil pada kolom lain; dua peran terakhir berhasil |
+| CX-POS-23 | L2 | FR-H1 | Owner, Head Bar, Superadmin, `service_role` mengubah `plan_type`, `pos_daily_limit`, `recipe_limit`, `status` dan kolom lain | Owner ditolak 42501 pada kolom terlindung dan berhasil pada kolom lain; Head Bar nyata ditahan RLS sebelum trigger (0 baris); Superadmin dan `service_role` berhasil |
 | CX-POS-24 | - | FR-H3 | Ditunda (pencabutan baca `whatsapp_token` merusak `select('*')`); kasus ditulis setelah desain pengganti dipilih | - |
 
 Tambahan lintas fase: guard role e2e (Purchasing dan Central ke `/unauthorized`), sweep L4 enam role tanpa galat setelah deploy Preview.
@@ -72,7 +72,7 @@ Setiap mutasi dibuat sementara, tes yang ditarget dijalankan dan **harus gagal**
 | MUT-P8 | `getInternalPosTheory` tanpa filter `COMPLETED` | Tes T5 |
 | MUT-P9 | Hitung hari dengan UTC pada riwayat | CX-POS-12 |
 | MUT-P10 | Hapus pengecualian `is_super_admin()` pada pelindung `tenants` | CX-POS-23 (jalur Superadmin) |
-| MUT-P11 | Hapus trigger pelindung `tenants` | CX-POS-23 (jalur Owner dan Head Bar) |
+| MUT-P11 | Hapus trigger pelindung `tenants` | CX-POS-23 (jalur Owner) |
 
 ## 5. Gerbang rilis (GO/NO-GO)
 

@@ -40,7 +40,7 @@ Urutan baca: PRD (bagian 1, 5, 9, 10) lalu ADR lalu blueprint. UX dan task dibac
 - **PX-11** Konversi satuan resep hanya ada di JS, sehingga checkout server-authoritative butuh faktor stok tersimpan (ADR-007).
 - **PX-13** `deduct_stock_atomic` dapat dipanggil langsung oleh user login mana pun di cabangnya (batas cabang ada, batas role dan ledger tidak ada); qty negatif dipakai pemanggil sah sehingga tidak bisa langsung ditutup. Eksploitasi tidak diuji.
 - **PX-14** Terminal kasir tidak punya menu atau tautan; satu-satunya referensi adalah definisi rute. Ini penyebab `pos_orders` 0 baris.
-- **PX-15** Tombol Setup pajak terminal gagal untuk Bar biasa dan berhasil untuk Head Bar karena kebijakan RLS `tenants`.
+- **PX-15** Tombol Setup pajak terminal gagal untuk Bar **dan** Head Bar nyata (role `Bar` + `sub_role HEAD_BAR`) karena kebijakan RLS `tenants` hanya mengenal role; hanya Owner yang berhasil. Diuji OBSERVED pada transaksi yang dibatalkan, 26 Des 2026 (versi sebelumnya menulis Head Bar berhasil; itu salah).
 - **PX-16** (di luar POS, keamanan) Role tenant yang boleh mengubah baris `tenants` miliknya juga punya hak UPDATE pada `plan_type`, `pos_daily_limit`, `recipe_limit`, `status` tanpa trigger pelindung. UI tidak menyediakannya; eksploitasi lewat REST langsung tidak diuji. Ditangani T13 (FR-H1), yang boleh dirilis lebih dulu; pencabutan baca `whatsapp_token` (FR-H3) ditunda karena merusak `select('*')`.
 - Terminal: 126 warna hex dan 0 `var(--` pada CSS, 30 `onClick` dengan 25 `<button` dan 0 atribut `aria-` pada JSX; kartu menu adalah `div` yang diklik.
 
@@ -59,7 +59,8 @@ D1 aturan satu sumber per cabang-hari; D2 kebijakan stok minus; D3 role kasir; D
 | Sweep browser produksi, 6 role (Head Bar BSD, Head Bar Kasuna, Bar BSD, Central, Purchasing, Owner), hanya baca | 49 halaman, 0 respons Supabase >= 400, 0 pageerror, 0 galat konsol, 0 teks cacat atau overflow | OBSERVED |
 | Advisor keamanan Supabase | 0 ERROR; WARN `anon_security_definer_function_executable` 27 (sama dengan baseline 21 Des), `function_search_path_mutable` 21, `authenticated_security_definer_function_executable` 103, `auth_leaked_password_protection` 1, `extension_in_public` 1 | OBSERVED; angka baseline selain 27 `UNKNOWN` |
 | Deployment `722d04a` | status Vercel Production sukses | OBSERVED |
-| T13 pelindung `tenants` di PostgreSQL lokal (branch `feat/pos-v2-tenants-guard`) | 30 asersi OK; 2 mutasi gagal sesuai harapan; vitest 10 tes; `npm test` 619 lulus | OBSERVED (belum diterapkan ke hosted) |
+| T13 pelindung `tenants` di PostgreSQL lokal (branch `feat/pos-v2-tenants-guard`) | 30 asersi OK; 2 mutasi gagal sesuai harapan; vitest 10 tes; `npm test` 619 lulus | OBSERVED |
+| T13 pada database hosted, 26 Des 2026 (transaksi uji dibatalkan) | Isi fungsi identik dengan berkas migrasi (md5 sama); Owner ditolak 42501 pada `plan_type`, `pos_daily_limit`/`recipe_limit`, `status`; nilai sama dan kolom biasa berhasil; Bar dan Head Bar nyata 0 baris. Jalur Superadmin pada hosted belum diuji | OBSERVED; Superadmin `NOT RUN` |
 | Superadmin, tulis ke database hosted, eksploitasi PX-13 dan PX-16, performa | tidak dijalankan | NOT RUN |
 
 Sweep produksi tidak menyentuh akun Superadmin dan tidak mengklik tombol simpan atau hapus. Daftar menu tiap role tidak memuat `/dashboard/pos-terminal`, sejalan dengan PX-14.
