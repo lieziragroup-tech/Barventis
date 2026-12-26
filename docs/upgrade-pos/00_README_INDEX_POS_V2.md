@@ -48,6 +48,21 @@ Urutan baca: PRD (bagian 1, 5, 9, 10) lalu ADR lalu blueprint. UX dan task dibac
 
 D1 aturan satu sumber per cabang-hari; D2 kebijakan stok minus; D3 role kasir; D4 pembayaran manual atau gateway; D5 pajak, service, dan basis `POS_SALE`; D6 batas harian paket; D7 wewenang void; D8 struk; D9 tiga selisih workbook Oktober; D10 menu tanpa bahan di kasir. Setiap keputusan sudah punya default yang dipakai dokumen; menjawab "pakai default" cukup.
 
+## Hasil uji sesi 26 Des 2026 (basis `722d04a`)
+
+| Uji | Hasil | Penanda |
+|---|---|---|
+| `npm test` (vitest) | 50 file, 609 tes lulus | OBSERVED |
+| `npm run lint` | 0 error, 244 warning (sama dengan baseline) | OBSERVED |
+| `npm run build` | berhasil | OBSERVED |
+| e2e Playwright (Desktop Chrome dan Pixel 7) | 28 lulus, termasuk `CX-REG-15` untuk Head Bar, Central, Purchasing | OBSERVED |
+| Sweep browser produksi, 6 role (Head Bar BSD, Head Bar Kasuna, Bar BSD, Central, Purchasing, Owner), hanya baca | 49 halaman, 0 respons Supabase >= 400, 0 pageerror, 0 galat konsol, 0 teks cacat atau overflow | OBSERVED |
+| Advisor keamanan Supabase | 0 ERROR; WARN `anon_security_definer_function_executable` 27 (sama dengan baseline 21 Des), `function_search_path_mutable` 21, `authenticated_security_definer_function_executable` 103, `auth_leaked_password_protection` 1, `extension_in_public` 1 | OBSERVED; angka baseline selain 27 `UNKNOWN` |
+| Deployment `722d04a` | status Vercel Production sukses | OBSERVED |
+| Superadmin, tulis ke database, eksploitasi PX-13 dan PX-16, performa | tidak dijalankan | NOT RUN |
+
+Sweep produksi tidak menyentuh akun Superadmin dan tidak mengklik tombol simpan atau hapus. Daftar menu tiap role tidak memuat `/dashboard/pos-terminal`, sejalan dengan PX-14.
+
 ## Yang sengaja tidak dilakukan di tahap ini
 
 - Tidak ada perubahan kode, migrasi, atau tulis ke Supabase (produksi dan Preview berbagi database `nooqzgaagmiaykxjqoaj`).
