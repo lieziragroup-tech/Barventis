@@ -8,12 +8,12 @@ Permintaan Owner produk: menyiapkan PRD, blueprint, dan dokumen pendukung untuk 
 
 | Berkas | Isi | Peran |
 |---|---|---|
-| `01_PRD_UPGRADE_POS_V2_20261226.md` | Latar, tujuan, bukan-tujuan, 12 masalah terbukti (PX-01..12), persyaratan fungsional per paket kerja, MVP cut, keputusan terbuka D1..D10, risiko, keterlacakan | Ayling, Akari |
+| `01_PRD_UPGRADE_POS_V2_20261226.md` | Latar, tujuan, bukan-tujuan, 16 masalah terbukti (PX-01..16), persyaratan fungsional per paket kerja, MVP cut, keputusan terbuka D1..D10, risiko, keterlacakan | Ayling, Akari |
 | `02_BLUEPRINT_ARSITEKTUR_POS_V2.md` | Peta berkas, model data aditif, kontrak RPC, faktor stok resep, protokol offline, aturan satu sumber penjualan, migrasi dan rollback, keamanan, performa | Ayling, barventis-architect |
 | `03_ADR_POS_V2.md` | ADR-001..007: checkout server-authoritative, idempotensi, antrean offline, satu sumber per cabang-hari, snapshot, penolakan fitur, faktor stok | Ayling |
 | `04_SPEC_UX_KASIR_POS_V2.md` | Tugas utama kasir, Design Dials, token tiga lapis, layout, state komponen, aksesibilitas, teks UI, hipotesis uji | Nia, Antislop |
-| `05_PECAHAN_TASK_CODING_POS_V2.md` | Kontrak task T0..T12 (branch, tujuan, berkas, acceptance criteria, perintah verifikasi), urutan, aturan eksekusi | Ayling |
-| `06_RENCANA_UJI_DAN_RILIS_POS_V2.md` | Lapisan uji, kasus `CX-POS-01..20`, mutation check, gerbang GO/NO-GO, urutan rilis dan rollback, pemeriksaan keselamatan | Ayling, Izumi |
+| `05_PECAHAN_TASK_CODING_POS_V2.md` | Kontrak task T0..T13 (branch, tujuan, berkas, acceptance criteria, perintah verifikasi), urutan, aturan eksekusi | Ayling |
+| `06_RENCANA_UJI_DAN_RILIS_POS_V2.md` | Lapisan uji, kasus `CX-POS-01..24`, mutation check, gerbang GO/NO-GO, urutan rilis dan rollback, pemeriksaan keselamatan | Ayling, Izumi |
 
 Urutan baca: PRD (bagian 1, 5, 9, 10) lalu ADR lalu blueprint. UX dan task dibaca saat pekerjaan dimulai.
 
@@ -38,6 +38,10 @@ Urutan baca: PRD (bagian 1, 5, 9, 10) lalu ADR lalu blueprint. UX dan task dibac
 - **PX-04** Batas 50 transaksi per hari ditulis mati di klien dengan batas UTC; kolom `tenants.pos_daily_limit` yang ada diabaikan.
 - **PX-10** Omzet dan teori pemakaian bisa berasal dari sumber berbeda pada cabang-hari yang sama; basis net/gross ESB belum diketahui.
 - **PX-11** Konversi satuan resep hanya ada di JS, sehingga checkout server-authoritative butuh faktor stok tersimpan (ADR-007).
+- **PX-13** `deduct_stock_atomic` dapat dipanggil langsung oleh user login mana pun di cabangnya (batas cabang ada, batas role dan ledger tidak ada); qty negatif dipakai pemanggil sah sehingga tidak bisa langsung ditutup. Eksploitasi tidak diuji.
+- **PX-14** Terminal kasir tidak punya menu atau tautan; satu-satunya referensi adalah definisi rute. Ini penyebab `pos_orders` 0 baris.
+- **PX-15** Tombol Setup pajak terminal gagal untuk Bar biasa dan berhasil untuk Head Bar karena kebijakan RLS `tenants`.
+- **PX-16** (di luar POS, keamanan) Role tenant yang boleh mengubah baris `tenants` miliknya juga punya hak UPDATE pada `plan_type`, `pos_daily_limit`, `recipe_limit`, `status` tanpa trigger pelindung. UI tidak menyediakannya; eksploitasi lewat REST langsung tidak diuji. Ditangani T13, yang boleh dirilis lebih dulu.
 - Terminal: 126 warna hex dan 0 `var(--` pada CSS, 30 `onClick` dengan 25 `<button` dan 0 atribut `aria-` pada JSX; kartu menu adalah `div` yang diklik.
 
 ## Keputusan yang masih menunggu jawaban (PRD bagian 10)
@@ -55,4 +59,4 @@ D1 aturan satu sumber per cabang-hari; D2 kebijakan stok minus; D3 role kasir; D
 
 1. Owner produk menjawab D1..D10 (atau "pakai default").
 2. Jalankan T0 dan tulis `07_HASIL_SPIKE_T0.md`.
-3. Mulai T1 pada branch tugas `feat/pos-v2-schema`, tes SQL lebih dulu, migrasi diterapkan ke hosted hanya atas persetujuan.
+3. Mulai T13 (pelindung `tenants`, mandiri) dan T1 pada branch tugas `feat/pos-v2-schema`, tes SQL lebih dulu, migrasi diterapkan ke hosted hanya atas persetujuan.

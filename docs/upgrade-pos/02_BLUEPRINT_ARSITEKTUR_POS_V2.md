@@ -69,7 +69,7 @@
 | `supabase/tests/pos-v2/` | Skema minimal dan asersi SQL | Baru (T3, T4, T10) |
 | `src/**/__tests__/` dan `e2e/pos-v2.spec.ts` | Tes unit, komponen, e2e | Baru (per task) |
 
-Catatan: tautan menu ke `/dashboard/pos-terminal` tidak ditemukan di `src/config` dan `src/components` (OBSERVED lewat grep); apakah ada di `src/pages` `UNKNOWN`, diperiksa di T7.
+Catatan: satu-satunya referensi literal ke `/dashboard/pos-terminal` di `src`, `e2e`, dan `server.ts` adalah rute `src/App.jsx:254`; menu `src/config/sidebarMenuConfig.js` tidak memuatnya (OBSERVED grep 26 Des 2026, PX-14). T7 menambahkan item menu "Kasir" (FR-B8).
 
 ## 3. Model data (aditif)
 
@@ -156,6 +156,17 @@ Menerima `[{ingredient_id, stock_qty_per_portion, stock_unit}]`; memeriksa kepem
 ### 4.6 `set_branch_native_pos_since_v1(p_branch_id uuid, p_since date) returns jsonb` (T10)
 Hanya Owner. Ditolak bila ada impor ESB aktif (`pos_upload_logs.superseded_at IS NULL`) dengan `period_end >= p_since` untuk cabang itu; ditolak memundurkan tanggal bila sudah ada order native; mengosongkan (NULL) hanya bila belum ada order native. Audit `POS_NATIVE_ENABLED`.
 
+
+### 4.x Tambahan hasil tinjauan lanjutan (26 Des 2026)
+
+**`set_pos_settings_v1(p_tax_rate numeric, p_service_rate numeric)`** (FR-A9). `SECURITY DEFINER`, `search_path = public, pg_temp`; Owner saja `[ASUMSI]`; nilai 0..100; menulis `tenants.pos_tax_rate` dan `pos_service_charge`; menulis `audit_logs`. Menggantikan UPDATE `tenants` langsung dari modal Setup (PX-15).
+
+**Pelindung kolom `tenants`** (FR-H1, PX-16). Fungsi trigger `bv2_guard_tenant_entitlement()` pada `BEFORE UPDATE ON public.tenants`:
+- Jika `NEW.plan_type`, `NEW.pos_daily_limit`, `NEW.recipe_limit`, atau `NEW.status` berbeda dari `OLD` (`IS DISTINCT FROM`) dan bukan `public.is_super_admin()` dan `auth.role() <> 'service_role'`, maka `RAISE EXCEPTION ... USING ERRCODE = '42501'`.
+- Tidak mengubah kebijakan RLS yang ada (Superadmin menulis lewat tabel langsung, OBSERVED); tidak menyentuh kolom lain. Rollback: `DROP TRIGGER` dan `DROP FUNCTION` (aditif).
+- Hak `SELECT` `whatsapp_token` dicabut dari `anon` dan `authenticated` (FR-H3); pembaca sah memakai jalur server.
+
+**`deduct_stock_atomic`** (FR-H2, PX-13): tidak diubah di rilis ini. `checkout_pos_v2` tidak memanggilnya. Rancangan pemisahan tambah dan kurang stok bertipe ditulis setelah T0 butir 7.
 ## 5. Faktor stok resep
 
 **Masalah (PX-11):** konversi resep ke satuan stok hanya ada di JS dan bergantung pada tiga hal: keluarga satuan baku, definisi `full_pack` bahan, dan baris `unit_conversions` (OBSERVED `convertMaterialQuantity`). Menulis ulang di SQL berarti dua sumber kebenaran.
@@ -224,6 +235,7 @@ Dampak ke pembacaan:
 
 **Rollback:**
 - Sebelum ada order native: kosongkan `native_pos_since`, `REVOKE EXECUTE` pada RPC baru, redeploy klien lama.
+- Pelindung `tenants` (T13): `DROP TRIGGER` dan `DROP FUNCTION`; hak `SELECT` `whatsapp_token` dikembalikan lewat berkas rollback.
 - Setelah ada order native: tidak ada penghapusan data; void order bermasalah, tetapkan `native_pos_since` ke NULL hanya bila order sudah void atau diekspor. Perubahan skema tidak di-undo (kolom tambahan tidak merusak klien lama).
 - `REVOKE` fungsi lama `checkout_pos_atomic`: migrasi terpisah setelah pilot dan persetujuan eksplisit; sampai itu, jalur lama tetap terbuka (risiko PX-01 tetap ada hingga saat itu, dicatat di rencana rilis).
 

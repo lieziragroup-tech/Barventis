@@ -1,6 +1,6 @@
 # Rencana Uji dan Rilis: Upgrade POS v2
 
-Rujukan: PRD (`01_...`), blueprint (`02_...`), task (`05_...`). Penanda bukti: `OBSERVED`, `ASSUMPTION`, `UNKNOWN`, `NOT RUN`. Seluruh hasil uji di dokumen ini berstatus **NOT RUN**: ini rencana, belum ada kode yang diuji.
+Rujukan: PRD (`01_...`), blueprint (`02_...`), task (`05_...`). Kasus `CX-POS-01..24` dan mutasi `MUT-P1..P11`. Penanda bukti: `OBSERVED`, `ASSUMPTION`, `UNKNOWN`, `NOT RUN`. Seluruh hasil uji di dokumen ini berstatus **NOT RUN**: ini rencana, belum ada kode yang diuji.
 
 ## 1. Prinsip
 
@@ -49,6 +49,10 @@ Oracle adalah sesuatu yang bisa diperiksa, bukan "terlihat benar".
 | CX-POS-18 | L2 | FR-E2 | Query audit "cabang-hari dengan dua sumber" setelah seluruh rangkaian | 0 baris |
 | CX-POS-19 | L1, L3 | FR-E3, E4 | Dashboard Owner pada data ESB Agustus sampai Oktober; rincian metode bayar dan sumber | Default periode berdata; jumlah rincian = omzet total |
 | CX-POS-20 | L1 | FR-E5, E6 | Ubah resep setelah penjualan; periksa tiga selisih workbook | Margin periode lalu tidak bergeser; tiga angka tetap ditandai "butuh keputusan owner" |
+| CX-POS-21 | L1, L2 | FR-A9 | Bar dan Head Bar memanggil `set_pos_settings_v1`; Owner memanggilnya; lalu ubah tarif dan baca order lama | Bar dan Head Bar ditolak, Owner berhasil dan tercatat di `audit_logs`; order lama tidak berubah |
+| CX-POS-22 | L1, L3 | FR-B8 | Login sebagai Bar, Head Bar, Owner, Purchasing, Central pada cabang aktif dan belum aktif | Item menu "Kasir" hanya untuk tiga role pada cabang aktif; URL langsung pada cabang belum aktif menampilkan `NOT_ENABLED` |
+| CX-POS-23 | L2 | FR-H1 | Owner, Head Bar, Superadmin, `service_role` mengubah `plan_type`, `pos_daily_limit`, `recipe_limit`, `status` dan kolom lain | Dua peran pertama ditolak 42501 pada kolom terlindung dan berhasil pada kolom lain; dua peran terakhir berhasil |
+| CX-POS-24 | L2 | FR-H3 | Baca `whatsapp_token` sebagai `anon` dan `authenticated` | Ditolak pada tingkat hak akses |
 
 Tambahan lintas fase: guard role e2e (Purchasing dan Central ke `/unauthorized`), sweep L4 enam role tanpa galat setelah deploy Preview.
 
@@ -67,6 +71,8 @@ Setiap mutasi dibuat sementara, tes yang ditarget dijalankan dan **harus gagal**
 | MUT-P7 | Void mengembalikan stok tanpa memeriksa `status` | CX-POS-07 |
 | MUT-P8 | `getInternalPosTheory` tanpa filter `COMPLETED` | Tes T5 |
 | MUT-P9 | Hitung hari dengan UTC pada riwayat | CX-POS-12 |
+| MUT-P10 | Hapus pengecualian `is_super_admin()` pada pelindung `tenants` | CX-POS-23 (jalur Superadmin) |
+| MUT-P11 | Hapus trigger pelindung `tenants` | CX-POS-23 (jalur Owner dan Head Bar) |
 
 ## 5. Gerbang rilis (GO/NO-GO)
 
@@ -77,11 +83,11 @@ Rilis ke klien hanya bila semua gerbang berikut terpenuhi. Gerbang yang belum te
 | G0 | Seluruh `UNKNOWN` di T0 terjawab atau tetap tertulis dengan alasan; D1..D10 dijawab Owner |
 | G1 | `npm test`, `npm run lint` (0 error), `npm run build` hijau; e2e hijau di dua viewport |
 | G2 | Suite SQL `supabase/tests/pos-v2/` hijau di PostgreSQL lokal, termasuk uji paralel dan deadlock |
-| G3 | Semua mutasi MUT-P1..P9 membuat tes yang ditarget gagal |
+| G3 | Semua mutasi MUT-P1..P11 membuat tes yang ditarget gagal |
 | G4 | Advisor Supabase tanpa temuan baru dibanding baseline (leaked-password protection dan peringatan `SECURITY DEFINER` anon yang sudah ada adalah baseline, OBSERVED pada rilis sebelumnya) |
 | G5 | Sweep L4 enam role di Preview: nol galat Supabase >= 400, nol pageerror, nol teks cacat |
 | G6 | Pilot pada tenant fixture selesai tanpa defect P0 atau P1: online, offline, void, shift, impor ESB bertabrakan ditolak |
-| G7 | Putaran Codex menyelesaikan `CX-POS-01..20` tanpa FAIL; kasus BLOCKED terdaftar dengan alasan |
+| G7 | Putaran Codex menyelesaikan `CX-POS-01..24` tanpa FAIL; kasus BLOCKED terdaftar dengan alasan |
 | G8 | Persetujuan eksplisit Owner untuk: menerapkan migrasi ke database hosted, menggabungkan ke `main`, dan mengaktifkan `native_pos_since` pada cabang klien pertama |
 
 ## 6. Urutan rilis dan rollback

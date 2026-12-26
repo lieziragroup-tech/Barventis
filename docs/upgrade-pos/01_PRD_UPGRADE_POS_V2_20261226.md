@@ -69,6 +69,10 @@ Catatan: model yang berlaku 6 role (Head Bar = `role=Bar, sub_role=HEAD_BAR`). T
 | PX-10 | Basis penjualan tidak sejajar. Teori pemakaian harian memakai ESB bila ada data ESB bertanggal (`hasDatedEsb ? {} : getInternalPosTheory`), sedangkan omzet `POS_SALE` menjumlah semua baris. Cabang-hari yang berisi ESB dan order native akan punya omzet ganda tetapi teori hanya dari ESB. Juga: baris ESB per cabang-hari bernilai `SUM(total)` ESB (basis net/gross `UNKNOWN`), baris native per order bernilai total termasuk pajak dan service | OBSERVED `api.js` `getDailyPosTheoreticalUsage` (~6533), `20261214010200_commit_esb_sales_import.sql` |
 | PX-11 | Konversi satuan resep ke satuan stok hanya ada di JS (`convertMaterialQuantity` memakai keluarga satuan baku, definisi `full_pack`, dan tabel `unit_conversions`). Tidak ada padanan SQL. RPC ESB pun menerima angka teori hasil hitung klien dan hanya memvalidasi cakupan dan struktur | OBSERVED `src/services/quantityUnits.js`; `commit_esb_sales_import_v1` |
 | PX-12 | Keputusan pemetaan menu ESB disimpan per batch (`pos_upload_logs.mapping_decisions`); apakah terbawa ke upload berikutnya `UNKNOWN`. Impor ESB juga membuat resep kosong (`INSERT INTO recipes`, biaya 0) untuk menu baru. Sisa menu beverage belum terpetakan: BSD 58, Kasuna 22 | OBSERVED RPC ESB dan data demo; lintas batch `UNKNOWN` (diverifikasi di T0) |
+| PX-13 | `deduct_stock_atomic(bigint, numeric)` (`SECURITY DEFINER`) dapat dipanggil langsung oleh role `authenticated`. Fungsi memanggil `bv2_assert_branch_access`, jadi lintas cabang ditolak untuk non-admin; tetapi di dalam cabangnya sendiri user role apa pun dapat mengubah `materials.qty_resto` dengan jumlah bertanda apa pun, tanpa baris ledger dan tanpa cek role. Qty negatif dipakai secara sah oleh tiga pemanggil di `api.js` (tambah stok hasil olahan, koreksi selisih), sehingga tidak bisa ditutup dengan menolak qty negatif | OBSERVED: `pg_get_functiondef` dan grant pada database live 26 Des 2026; `api.js` pemanggil di baris ~292, 3146, 5559, 5619, 6069, 6113, 6421, 6431. Eksploitasi `NOT RUN` (tidak diuji di produksi) |
+| PX-14 | Terminal kasir tidak punya jalan masuk. Satu-satunya referensi literal ke `/dashboard/pos-terminal` di `src`, `e2e`, dan `server.ts` adalah definisi rute `src/App.jsx:254`; menu ada di `src/config/sidebarMenuConfig.js` dan tidak memuatnya. Pengguna hanya bisa masuk dengan mengetik URL. Konsisten dengan `pos_orders` 0 baris | OBSERVED grep 26 Des 2026. Penyusunan path secara dinamis `UNKNOWN` (kecil kemungkinannya) |
+| PX-15 | Tombol "Setup" terminal meng-UPDATE tabel `tenants` langsung dari klien (`api.updateTenantSettings`). Kebijakan RLS `bv60_tenants_owner_update` mengizinkan role owner, admin, **head bar**, supervisor, superadmin; `tenant_update_policy` hanya `Admin / Owner`. Akibatnya Head Bar berhasil mengubah pajak, sedangkan Bar biasa ditolak dengan "Izin ditolak atau data resto tidak ditemukan" | OBSERVED `pg_policies` dan `api.js` ~5162-5174. Perilaku UI `NOT RUN` |
+| PX-16 | Kebijakan yang sama membuka seluruh baris `tenants` milik sendiri untuk role itu. Role `authenticated` punya hak UPDATE pada kolom `plan_type`, `pos_daily_limit`, `recipe_limit`, `status`, dan tidak ada trigger yang melindunginya. Secara teori Owner atau Head Bar dapat menaikkan paket dan batasnya sendiri lewat panggilan REST langsung. UI Owner tidak memuat kontrol ini; Superadmin menulisnya lewat tabel langsung (`SuperAdminPanel.jsx` ~297-332), jadi pelindung harus membiarkan `is_super_admin()` lolos. Ini temuan keamanan di luar POS yang ditemukan saat tinjauan | OBSERVED: `pg_policies`, `information_schema.column_privileges`, `pg_trigger` (0 trigger non-internal) pada 26 Des 2026. Eksploitasi `NOT RUN` (tidak diuji di produksi). Kolom `whatsapp_token` juga dapat dibaca role `authenticated` dan `anon` pada tingkat hak akses (baris dibatasi RLS); 0 dari 10 tenant memiliki token terisi saat ini |
 
 ## 6. Persyaratan fungsional
 
@@ -85,6 +89,7 @@ Paket kerja (WP): A POS Core v2, B Offline dan performa, C Shift kasir, D Resep 
 | FR-A6 | Hanya Bar, Head Bar, Owner pada cabang aktif miliknya (Owner: cabang terpilih) yang boleh checkout; `branches.native_pos_since` harus terisi dan `<=` tanggal penjualan | Role lain dan cabang lain ditolak 42501 |
 | FR-A7 | Void/refund oleh Head Bar atau Owner (D7), alasan wajib, mengembalikan stok dan menandai ledger `is_reversed`, menulis audit; tidak bisa dua kali | Void dua kali: kedua kalinya ditolak; stok kembali tepat sekali |
 | FR-A8 | Baris ledger native memakai `source_module = 'pos_native'`, `source_record_id` = id order; `POS_SALE.amount` = subtotal sebelum pajak dan service (D5) | Dashboard dapat memisahkan sumber; HPP% tidak terdorong pajak |
+| FR-A9 | Pajak dan service dipindah dari modal Setup terminal ke Pengaturan Owner dan ditulis lewat RPC `set_pos_settings_v1` (Owner saja `[ASUMSI]`, nilai 0..100, tercatat di `audit_logs`) | Bar dan Head Bar tidak bisa mengubah tarif; terminal tidak memuat modal Setup; perubahan tarif tidak mengubah order lama (snapshot) |
 
 ### WP-B Offline dan performa (P0)
 | ID | Persyaratan | Kriteria penerimaan |
@@ -96,6 +101,7 @@ Paket kerja (WP): A POS Core v2, B Offline dan performa, C Shift kasir, D Resep 
 | FR-B5 | Pecah `PosTerminal.jsx` menjadi komponen berfokus tunggal; ganti logika konversi modal cek stok dengan faktor resep (FR-D1) | Tidak ada berkas terminal melebihi 300 baris `[ASUMSI]`; modal cek stok tidak punya tabel satuan sendiri |
 | FR-B6 | Ekspor riwayat dan filter "hari ini" memakai hari WIB | Order pukul 00:30 WIB masuk "hari ini" |
 | FR-B7 | Anggaran performa: waktu dari ketuk Bayar sampai konfirmasi online, dan waktu muat katalog | Angka dasar diukur dulu (`[DATA DIPERLUKAN]`); target ditetapkan setelah baseline T0, bukan sekarang |
+| FR-B8 | Terminal punya pintu masuk: item menu "Kasir" di `src/config/sidebarMenuConfig.js` untuk Bar, Head Bar, Owner pada cabang yang `native_pos_since` terisi; Owner mengaktifkan cabang lewat `set_branch_native_pos_since_v1`. Cabang belum aktif: item tersembunyi untuk Bar dan Head Bar, Owner melihat tombol "Aktifkan kasir" | e2e: item muncul untuk tiga role dan tidak untuk Purchasing dan Central; mengetik URL pada cabang belum aktif menampilkan pesan `NOT_ENABLED`, bukan terminal kosong |
 
 ### WP-C Shift kasir (P1)
 | ID | Persyaratan | Kriteria penerimaan |
@@ -129,6 +135,15 @@ Paket kerja (WP): A POS Core v2, B Offline dan performa, C Shift kasir, D Resep 
 | FR-F1 | `GuidebookModal.jsx` dan `Onboarding.jsx` memuat alur kasir bawaan, offline, shift | Teks panduan sesuai fitur yang rilis |
 | FR-F2 | Kasus Codex `CX-POS-*` ditambahkan ke panduan uji | Memuat kasus idempotency, offline, void, aturan satu sumber, WIB |
 
+### WP-H Hardening database (P0, tidak bergantung pada POS)
+Temuan PX-13 dan PX-16 berlaku pada sistem yang sedang berjalan, bukan hanya pada kasir v2, sehingga dibuat paket tersendiri yang boleh dirilis lebih dulu (T13).
+
+| ID | Persyaratan | Kriteria penerimaan |
+|---|---|---|
+| FR-H1 | Trigger `BEFORE UPDATE` pada `tenants` menolak (42501) perubahan `plan_type`, `pos_daily_limit`, `recipe_limit`, `status` kecuali oleh `is_super_admin()` atau `service_role`. Kolom lain (`company_name`, `overhead_pct`, `pos_tax_rate`, `pos_service_charge`, `locked_until_*`, `is_pos_enabled`, `whatsapp_*`) tetap bisa ditulis sesuai kebijakan RLS yang ada | Owner dan Head Bar yang mengubah `plan_type` lewat REST langsung ditolak; Superadmin tetap bisa lewat panel; `updateTenantSettings` normal tetap berhasil; baris tak berubah bila nilai kolom terlindung sama |
+| FR-H2 | Daftar pemanggil `deduct_stock_atomic` dan rancangan pemisahan tambah-stok dan kurang-stok bertipe (RPC terpisah, dengan baris ledger) disusun; belum mengubah perilaku | T0 butir 7 terjawab; keputusan pemisahan ditulis di ADR sebelum ada perubahan kode. Tidak ada penolakan qty negatif sebelum pemanggil sah dipindah |
+| FR-H3 | Hak `SELECT` kolom `whatsapp_token` dicabut dari `anon` dan `authenticated`; pembacaan token hanya lewat jalur server | Kolom tidak terbaca role tenant; pengiriman WhatsApp tetap jalan (dicek di T13 bila fitur dipakai); `NOT RUN` sampai ada tenant bertoken |
+
 ## 7. Persyaratan non-fungsional
 
 - **Atomik:** seluruh perubahan stok dan ledger satu transaksi di RPC `SECURITY DEFINER` dengan `SET search_path`, `REVOKE ... FROM PUBLIC, anon`, `GRANT ... TO authenticated` (prinsip barventis-architect nomor 5).
@@ -161,7 +176,7 @@ Metrik berikut bisa diuji tanpa data klien. Target numerik performa ditetapkan s
 **Kritik terhadap arah.** Mengganti ESB dengan kasir bawaan adalah penjualan yang berat bila klien sudah memakai ESB. Yang mendorong nilai Barventis adalah kecocokan penjualan dengan stok, bukan fitur kasir. Karena itu urutan yang disarankan: kasir native dipilot di **satu cabang**, cabang lain tetap ESB (aturan satu sumber per cabang-hari memungkinkan ini). Keputusan arah tetap milik Owner produk dan dicatat sebagai keputusan, bukan sebagai terbukti.
 
 **Potongan:**
-- **P0:** WP-A, WP-B, WP-D. Tanpa ini kasir bawaan tidak aman dijadikan POS utama.
+- **P0:** WP-A, WP-B, WP-D, dan WP-H (FR-H1, FR-H3). Tanpa tiga yang pertama kasir bawaan tidak aman dijadikan POS utama; WP-H berlaku pada sistem yang sudah berjalan dan boleh dirilis lebih dulu.
 - **P1:** WP-C (shift) dan WP-E, WP-F. Shift tidak mendorong akuisisi atau retensi nilai kontrol biaya; ia hanya menaikkan kredibilitas sebagai pengganti kasir. Masuk setelah P0 terbukti di pilot.
 - **Ditunda:** backup/restore/audit admin, gateway pembayaran, hardware, loyalti, split bill, meja.
 - **Dibuang dulu:** desain ulang visual menyeluruh di luar kasir; fitur yang tidak punya acceptance criteria di bagian 6.
@@ -197,12 +212,15 @@ Setiap keputusan punya default yang dipakai dokumen ini bila tidak dijawab. Jawa
 | `plpgsql` tidak bisa diuji di pg-mem | Tes RPC lemah | T0 memastikan; cadangan: skema SQL minimal di PostgreSQL lokal seperti `supabase/tests/retest-p0-ibt/` (sudah ada, dipakai pada rilis 19 Des) |
 | Estimasi waktu | Rencana melenceng | Tidak ada estimasi; `[DATA DIPERLUKAN]` kecepatan tim |
 | Perubahan Preview langsung memengaruhi presentasi klien | Reputasi | Branch tidak digabung ke `main` tanpa persetujuan eksplisit setiap kali |
+| Pelindung kolom `tenants` (FR-H1) salah memblokir alur sah | Owner atau Superadmin gagal menyimpan pengaturan | Uji SQL untuk tiga peran; Superadmin lolos lewat `is_super_admin()`; rollback = hapus trigger (aditif); diterapkan ke database hosted hanya atas persetujuan |
+| Menutup `deduct_stock_atomic` terlalu cepat | Pemanggil sah (Daily Inventory, olah bahan, transfer) berhenti | FR-H2 hanya rancangan; tidak menolak qty negatif sebelum pemanggil dipindah |
 
 ## 12. Rencana rilis
 
 | Fase | Isi | Gerbang keluar |
 |---|---|---|
 | 0 | T0 spike dan jawaban D1..D10 | Bagian UNKNOWN di dokumen ini terjawab atau tetap tertulis |
+| 0b | T13 (FR-H1, FR-H3) boleh dirilis sebelum fase lain karena tidak bergantung pada POS | Uji SQL tiga peran lulus; advisor tanpa temuan baru; persetujuan Owner untuk migrasi hosted |
 | 1 | T1, T2, T3, T4 (database aditif, tidak terlihat pengguna) | Tes SQL lulus di PostgreSQL lokal; advisor Supabase tanpa temuan baru |
 | 2 | T5, T6 (klien dan antrean) di balik cabang `native_pos_since` NULL | `npm test` lulus; e2e offline lulus |
 | 3 | T7, T8, T9 (UI, shift, pemetaan) | e2e 2 viewport; audit aksesibilitas |
@@ -214,6 +232,10 @@ Setiap keputusan punya default yang dipakai dokumen ini bila tidak dijawab. Jawa
 | Persyaratan | Masalah | Blueprint | Task | Uji |
 |---|---|---|---|---|
 | FR-A1..A8 | PX-01..05, PX-07 | §3, §4, §6, §11 | T1, T3, T4, T5 | CX-POS-01..07 |
+| FR-A9 | PX-15 | §4, §11 | T3, T7 | CX-POS-21 |
+| FR-B8 | PX-14 | §2, §4 | T7, T10 | CX-POS-22 |
+| FR-H1, H3 | PX-16 | §4, §11 | T13 | CX-POS-23, 24 |
+| FR-H2 | PX-13 | §11 | T0, T13 | (rancangan, tanpa uji perilaku) |
 | FR-B1..B4, B7 | PX-06 | §7, §12 | T6 | CX-POS-08..10 |
 | FR-B5, B6 | PX-08, PX-09, PX-04 | §2 | T7 | CX-POS-11, 12 |
 | FR-C1..C3 | (kebutuhan baru) | §3, §4 | T8 | CX-POS-13 |
