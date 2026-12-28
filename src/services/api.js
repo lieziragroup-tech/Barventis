@@ -492,6 +492,18 @@ async function getInternalPosTheory(tenantId, branchId, date, materials) {
   return result;
 }
 
+// Pemanggil RPC paket langganan: pesan galat dibersihkan dari awalan AUTH dan fungsi yang belum ada di database diberi pesan jelas.
+async function callPlanRpc(fn, params) {
+  const { data, error } = await supabase.rpc(fn, params);
+  if (error) {
+    if (error.code === 'PGRST202' || String(error.message || '').includes('Could not find the function')) {
+      throw new Error('SYSTEM_UPDATE_REQUIRED: Fitur langganan memerlukan migrasi database TP-2 (plans_superadmin_rpcs) yang belum diterapkan.');
+    }
+    throw new Error(String(error.message || 'Permintaan ditolak.').replace('AUTH: ', ''));
+  }
+  return data;
+}
+
 export const api = {
   // Daily Inventory
   // Get header/items for a given date
@@ -5475,6 +5487,60 @@ export const api = {
       throw new Error(error.message.replace('AUTH: ', ''));
     }
     return true;
+  },
+
+  // ---- Paket langganan (TP-2). Semua penulisan lewat RPC Superadmin; tabelnya tidak punya hak tulis untuk klien. ----
+  async getPlanCatalog() {
+    const { data, error } = await supabase.from('subscription_plans').select('*').order('sort_order', { ascending: true });
+    if (error) throw new Error('Gagal memuat katalog paket: ' + error.message);
+    return data || [];
+  },
+
+  async getTenantSubscriptions() {
+    const { data, error } = await supabase.from('tenant_subscriptions').select('*');
+    if (error) throw new Error('Gagal memuat langganan tenant: ' + error.message);
+    return data || [];
+  },
+
+  async getSubscriptionPayments(tenantId) {
+    const { data, error } = await supabase
+      .from('subscription_payments')
+      .select('*')
+      .eq('tenant_id', tenantId)
+      .order('created_at', { ascending: false });
+    if (error) throw new Error('Gagal memuat riwayat pembayaran: ' + error.message);
+    return data || [];
+  },
+
+  async getPlanSettings() {
+    const { data, error } = await supabase.from('plan_settings').select('*');
+    if (error) throw new Error('Gagal memuat pengaturan paket: ' + error.message);
+    return data || [];
+  },
+
+  async setTenantPlan({ tenantId, plan, state, trialEndsAt = null, periodEnd = null, note = null }) {
+    return callPlanRpc('set_tenant_plan_v1', {
+      p_tenant: tenantId, p_plan: plan, p_state: state,
+      p_trial_ends_at: trialEndsAt, p_period_end: periodEnd, p_note: note
+    });
+  },
+
+  async recordSubscriptionPayment({ tenantId, amount, paidAt, months, method, reference = null }) {
+    return callPlanRpc('record_subscription_payment_v1', {
+      p_tenant: tenantId, p_amount: amount, p_paid_at: paidAt, p_months: months, p_method: method, p_reference: reference
+    });
+  },
+
+  async voidSubscriptionPayment(paymentId, reason) {
+    return callPlanRpc('void_subscription_payment_v1', { p_payment: paymentId, p_reason: reason });
+  },
+
+  async setLimitOverrides(tenantId, overrides) {
+    return callPlanRpc('set_limit_overrides_v1', { p_tenant: tenantId, p_overrides: overrides });
+  },
+
+  async setEnforcementEnabled(enabled) {
+    return callPlanRpc('set_plan_setting_v1', { p_key: 'enforcement_enabled', p_value: !!enabled });
   },
 
   getInvoicesStats: async (branchIdArg = null, locationFilter = null) => {

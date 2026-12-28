@@ -7,7 +7,7 @@ Tanggal: 26 Des 2026. Branch: `feat/subscription-plans` (dari `feat/pos-v2-tenan
 | # | Berkas | Isi |
 |---|---|---|
 | 00 | `00_README_INDEX_PAKET_LANGGANAN.md` | Indeks ini |
-| 01 | `01_PRD_PAKET_LANGGANAN_20261226.md` | Temuan PL-01..PL-11, tujuan, matriks paket, FR-P1..P11, keputusan D-P1..D-P11, risiko, keterlacakan |
+| 01 | `01_PRD_PAKET_LANGGANAN_20261226.md` | Temuan PL-01..PL-12, tujuan, matriks paket, FR-P1..P11, keputusan D-P1..D-P11, risiko, keterlacakan |
 | 02 | `02_BLUEPRINT_ARSITEKTUR_PAKET_LANGGANAN.md` | Skema aditif, status efektif, hak akses, fungsi, penegakan, migrasi data, perubahan klien |
 | 03 | `03_ADR_PAKET_LANGGANAN.md` | ADR-P1..P8 dan daftar fitur yang ditolak |
 | 04 | `04_HARGA_DAN_MARGIN_PAKET_LANGGANAN.md` | Ekonomi per tenant, titik impas, risiko harga (semua biaya `[ASUMSI]`) |
@@ -53,8 +53,12 @@ D-P1 sampai D-P11 (PRD bagian 6), masing-masing dengan default. Yang paling berp
 
 Branch `feat/plans-catalog-schema` menambah TP-1 di atas dokumen ini: migrasi, rollback, tes SQL lokal, dan tes vitest. Migrasi **sudah diterapkan ke database hosted** (versi hosted `20261228033210`, atas persetujuan Owner) dan dicatat di manifes rilis; bukti ada di berkas 05. Perilaku aplikasi tidak berubah: semua tenant CUSTOM tanpa batas dan saklar penegakan `false`. Temuan baru PL-11 (jalur hapus tenant menemukan tabel ber-`tenant_id` secara otomatis) memengaruhi desain trigger buku pembayaran.
 
+## Pembaruan 28 Des 2026 (TP-2)
+
+Branch `feat/plans-superadmin-rpc` menambah TP-2: lima RPC Superadmin (`set_tenant_plan_v1`, `record_subscription_payment_v1`, `void_subscription_payment_v1`, `set_limit_overrides_v1`, `set_plan_setting_v1`), panel Langganan per tenant, dan form tenant tanpa kolom paket atau batas bebas. Migrasi `20261227000100` **belum diterapkan ke hosted** dan belum ada di manifes rilis; hanya diuji pada PostgreSQL lokal sekali pakai (rincian dan daftar `NOT RUN` di berkas 05). Temuan baru **PL-12**: saklar global `enforcement_enabled` tidak dapat ditulis ke `audit_logs` karena `tenant_id NOT NULL`; jejaknya `plan_settings.updated_by` dan `updated_at`. Pilihan penutup menunggu keputusan Owner.
+
 ## Langkah berikutnya
 
 1. Owner menjawab D-P1 sampai D-P11 atau "pakai default".
-2. TP-1 (skema dan backfill netral) selesai: diuji lokal dan diterapkan ke hosted (rincian di berkas 05). Berikutnya TP-2 (RPC Superadmin dan panel langganan) di branch `feat/plans-superadmin-rpc`; branch `feat/plans-catalog-schema` belum digabung ke `main` dan penggabungan menunggu persetujuan eksplisit.
+2. TP-1 (skema dan backfill netral) selesai: diuji lokal dan diterapkan ke hosted (rincian di berkas 05). TP-2 (RPC Superadmin dan panel langganan) selesai dibangun dan diuji lokal di branch `feat/plans-superadmin-rpc`; penerapan migrasinya ke hosted menunggu persetujuan eksplisit. Branch `feat/plans-catalog-schema` dan `feat/plans-superadmin-rpc` belum digabung ke `main` dan penggabungan menunggu persetujuan eksplisit.
 3. TP-5 (landing) dapat berjalan paralel setelah D-P1 dan D-P2 dijawab karena tidak menyentuh database.

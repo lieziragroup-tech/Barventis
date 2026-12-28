@@ -41,7 +41,7 @@ Tanggal: 26 Des 2026. Penulis: Ayling. Format: Konteks, Keputusan, Trade-off, Da
 
 **Konteks.** Database dipakai bersama Production dan Preview; trigger pada `users`, `branches`, `recipes`, `materials`, dan `pos_orders` memengaruhi setiap tulis.
 **Keputusan.** `plan_settings.enforcement_enabled` dibaca oleh semua `bv2_assert_*`. TP-1 menaruhnya `false`; TP-3 mengaktifkannya setelah tes lulus. Mematikan membutuhkan satu panggilan RPC Superadmin, tanpa deploy dan tanpa migrasi.
-**Trade-off.** Satu baris konfigurasi tambahan dan satu titik yang, bila salah dimatikan, membuat semua batas tidak berlaku; perubahan saklar tercatat di `audit_logs`.
+**Trade-off.** Satu baris konfigurasi tambahan dan satu titik yang, bila salah dimatikan, membuat semua batas tidak berlaku; perubahan saklar tercatat di `plan_settings.updated_by` dan `updated_at` serta nilai lama dan baru pada hasil RPC; `audit_logs` tidak dapat memuatnya karena `tenant_id` wajib terisi (PL-12, pilihan penutup A atau D menunggu keputusan Owner).
 **Dampak.** Rilis TP-3 dapat dibatalkan dalam hitungan detik bila ada penolakan yang tidak diharapkan.
 
 ## ADR-P7: Cabang sebagai metrik nilai utama, resep dan bahan longgar

@@ -48,7 +48,7 @@ Garis dasar yang harus tetap hijau: `npm test` 51 file / 619 tes, `npm run lint`
 | CX-PLAN-16 | L1 | FR-P8 | Periksa build dan sumber landing | Tiga kartu; tanpa "Add-On", "AI Assistant", "Rp 25K", "299K"; `landingCopy.js` tidak ada |
 | CX-PLAN-17 | L4, L5 | FR-P7 | Owner membuka Langganan; Bar mencoba | Meter cocok dengan SQL; Bar tidak melihat menu dan rute ditolak |
 | CX-PLAN-18 | L2, L3 | FR-P11 | `authenticated` memanggil fungsi pendaftaran | Ditolak (izin) |
-| CX-PLAN-19 | L2 | FR-P10 | Saklar `false`, lalu `true`, lalu sekali lagi | `false`: tidak ada penolakan; `true`: penolakan kembali; setiap perubahan tercatat di `audit_logs` |
+| CX-PLAN-19 | L2 | FR-P10 | Saklar `false`, lalu `true`, lalu sekali lagi | `false`: tidak ada penolakan; `true`: penolakan kembali; setiap perubahan tercatat: nilai lama dan baru pada hasil RPC serta `plan_settings.updated_by` dan `updated_at` (PL-12: tidak ada baris `audit_logs` untuk saklar global) |
 
 ## 4. Mutation check
 
@@ -75,7 +75,7 @@ Setiap mutasi diterapkan pada salinan, dijalankan terhadap tes terkait, lalu dik
 |---|---|
 | G0 | D-P1 sampai D-P11 terjawab atau default disetujui |
 | G1 | TP-1: tes SQL, vitest, `npm test`, lint, build hijau; mutasi gagal sesuai harapan; persetujuan Owner untuk `apply_migration`; sweep enam role sebelum dan sesudah identik. **LULUS 28 Des 2026** (bukti di berkas 05, TP-1) |
-| G2 | TP-2: tes hijau; Owner mengubah paket tenant uji dari panel dan mencatat pembayaran uji (daftar periksa pada bagian 7) |
+| G2 | TP-2: tes hijau (**LULUS lokal 28 Des 2026**, bukti di berkas 05); persetujuan Owner untuk `apply_migration`; sesudah diterapkan, Owner mengubah paket tenant uji dari panel dan mencatat pembayaran uji (daftar periksa pada bagian 7a) |
 | G3 | TP-3: tes SQL batas-tepat, 12 mutasi, pengukuran impor 1.500 bahan; penerapan pada jendela tenang dengan saklar `false`; uji asap pada fixture; baru `true` |
 | G4 | TP-4 dan TP-5: tes dan e2e hijau; tinjauan visual tiga viewport |
 | G5 | Persetujuan Owner untuk mendorong ke `main` (Production Vercel) |
@@ -101,6 +101,20 @@ Dilakukan Owner pada tenant uji disposable; sesi ini tidak masuk sebagai Superad
 3. Catat pembayaran 1 bulan; periksa akhir periode; void; periksa kembali.
 4. Matikan saklar penegakan; tambah cabang ke-2 pada UMKM berhasil; nyalakan; ditolak.
 5. Ubah paket tenant lama ke UMKM; data tetap utuh, penambahan baru ditolak, daftar `over_limit` muncul.
+
+## 7a. Daftar periksa TP-2 (setelah migrasi diterapkan)
+
+Dilakukan Owner (pemegang akun Superadmin) pada tenant uji disposable yang dibuat khusus; jangan memakai tenant demo dan jangan memakai tenant produksi.
+
+1. Panel Superadmin, tab Tenant: daftar menampilkan kolom Paket / Langganan; tenant lama tampil Custom, Aktif.
+2. Buat Tenant Baru: kolom paket awal berupa pilihan dari katalog (tidak ada kolom Limit POS atau Limit Resep). Pilih UMKM; tenant muncul dengan status Uji coba sekitar 14 hari.
+3. Tombol Langganan pada tenant uji: ubah ke RESTO dengan status Aktif dan akhir periode 15 bulan depan; ubah paket meminta konfirmasi.
+4. Catat pembayaran 1 bulan (mis. Rp199.000, metode Transfer): akhir periode bergeser 1 bulan dari 15 bulan depan. Catat pembayaran identik dua kali berturut-turut: yang kedua ditolak.
+5. Batalkan pembayaran terakhir dengan alasan: akhir periode kembali; tombol Batalkan tanpa alasan tidak dapat dikonfirmasi.
+6. Ubah tenant uji ke CUSTOM: bagian Override batas muncul (hanya kolom angka dan dua kotak centang); simpan batas cabang 1; kosongkan lagi. Pada paket selain CUSTOM bagian itu tidak ada.
+7. Tab Audit: filter aksi `SET_TENANT_PLAN`, `RECORD_SUBSCRIPTION_PAYMENT`, `VOID_SUBSCRIPTION_PAYMENT`, `SET_LIMIT_OVERRIDES` masing-masing menampilkan baris sesuai langkah di atas.
+8. Saklar penegakan: nyalakan dan matikan kembali (konfirmasi muncul). Selama TP-3 belum terpasang saklar hanya menyimpan nilai; pastikan akhirnya **MATI**.
+9. Hapus tenant uji lewat Hapus (konfirmasi ketik nama): berhasil, dan langganan serta pembayarannya ikut terhapus (PL-11).
 
 ## 8. Hal yang tidak diuji pada tahap dokumen
 
