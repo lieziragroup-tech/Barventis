@@ -21,11 +21,11 @@ const walk = (dir) => readdirSync(dir).flatMap((name) => {
 });
 
 describe('T13: pelindung kolom entitlement tenants', () => {
-  it('migrasi tercatat sebagai migrasi terakhir pada manifes rilis', () => {
+  it('migrasi tercatat tepat sekali pada manifes rilis (migrasi sesudahnya boleh menyusul)', () => {
     const manifest = JSON.parse(read('public/barventis-release.json'));
-    const listed = [...manifest.required_application_migrations].sort();
-    expect(listed.at(-1)).toBe(migrationName.slice(0, 14));
+    const listed = manifest.required_application_migrations;
     expect(listed.filter((v) => v === migrationName.slice(0, 14))).toHaveLength(1);
+    expect([...listed].sort()).toEqual(listed);
   });
 
   it('memasang trigger BEFORE UPDATE FOR EACH ROW pada public.tenants', () => {

@@ -74,7 +74,7 @@ Setiap mutasi diterapkan pada salinan, dijalankan terhadap tes terkait, lalu dik
 | Gerbang | Syarat |
 |---|---|
 | G0 | D-P1 sampai D-P11 terjawab atau default disetujui |
-| G1 | TP-1: tes SQL, vitest, `npm test`, lint, build hijau; mutasi gagal sesuai harapan; persetujuan Owner untuk `apply_migration`; sweep enam role sebelum dan sesudah identik |
+| G1 | TP-1: tes SQL, vitest, `npm test`, lint, build hijau; mutasi gagal sesuai harapan; persetujuan Owner untuk `apply_migration`; sweep enam role sebelum dan sesudah identik. **LULUS 28 Des 2026** (bukti di berkas 05, TP-1) |
 | G2 | TP-2: tes hijau; Owner mengubah paket tenant uji dari panel dan mencatat pembayaran uji (daftar periksa pada bagian 7) |
 | G3 | TP-3: tes SQL batas-tepat, 12 mutasi, pengukuran impor 1.500 bahan; penerapan pada jendela tenang dengan saklar `false`; uji asap pada fixture; baru `true` |
 | G4 | TP-4 dan TP-5: tes dan e2e hijau; tinjauan visual tiga viewport |

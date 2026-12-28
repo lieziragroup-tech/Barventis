@@ -119,9 +119,11 @@ describe('TP-1: netral terhadap perilaku yang ada', () => {
     expect(migration).not.toMatch(/CREATE FUNCTION/);
   });
 
-  it('manifes rilis belum memuat migrasi ini: ditambahkan hanya setelah diterapkan ke hosted (gerbang G1)', () => {
+  it('manifes rilis memuat migrasi ini tepat sekali dan terurut (diterapkan ke hosted 28 Des 2026, versi hosted 20261228033210)', () => {
     const manifest = JSON.parse(read('public/barventis-release.json'));
-    expect(manifest.required_application_migrations).not.toContain(stamp);
+    const listed = manifest.required_application_migrations;
+    expect(listed.filter((v) => v === stamp)).toHaveLength(1);
+    expect([...listed].sort()).toEqual(listed);
   });
 });
 

@@ -51,10 +51,10 @@ D-P1 sampai D-P11 (PRD bagian 6), masing-masing dengan default. Yang paling berp
 
 ## Pembaruan 28 Des 2026
 
-Branch `feat/plans-catalog-schema` menambah TP-1 di atas dokumen ini: migrasi, rollback, tes SQL lokal, dan tes vitest. Migrasi **belum** diterapkan ke database hosted. Temuan baru PL-11 (jalur hapus tenant menemukan tabel ber-`tenant_id` secara otomatis) memengaruhi desain trigger buku pembayaran.
+Branch `feat/plans-catalog-schema` menambah TP-1 di atas dokumen ini: migrasi, rollback, tes SQL lokal, dan tes vitest. Migrasi **sudah diterapkan ke database hosted** (versi hosted `20261228033210`, atas persetujuan Owner) dan dicatat di manifes rilis; bukti ada di berkas 05. Perilaku aplikasi tidak berubah: semua tenant CUSTOM tanpa batas dan saklar penegakan `false`. Temuan baru PL-11 (jalur hapus tenant menemukan tabel ber-`tenant_id` secara otomatis) memengaruhi desain trigger buku pembayaran.
 
 ## Langkah berikutnya
 
 1. Owner menjawab D-P1 sampai D-P11 atau "pakai default".
-2. TP-1 (skema dan backfill netral) sudah dibangun dan diuji lokal di branch `feat/plans-catalog-schema` (rincian di berkas 05); **penerapan ke hosted menunggu persetujuan eksplisit**, termasuk 10 baris `tenant_subscriptions` yang akan ditulis.
+2. TP-1 (skema dan backfill netral) selesai: diuji lokal dan diterapkan ke hosted (rincian di berkas 05). Berikutnya TP-2 (RPC Superadmin dan panel langganan) di branch `feat/plans-superadmin-rpc`; branch `feat/plans-catalog-schema` belum digabung ke `main` dan penggabungan menunggu persetujuan eksplisit.
 3. TP-5 (landing) dapat berjalan paralel setelah D-P1 dan D-P2 dijawab karena tidak menyentuh database.
