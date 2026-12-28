@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
     getPlanCatalog: vi.fn(),
     getTenantSubscriptions: vi.fn(),
     getPlanSettings: vi.fn(),
+    getPlanSettingChanges: vi.fn(),
     getSubscriptionPayments: vi.fn(),
     setTenantPlan: vi.fn(),
     recordSubscriptionPayment: vi.fn(),
@@ -73,6 +74,7 @@ beforeEach(() => {
   h.api.getPlanCatalog.mockResolvedValue(PLANS);
   h.api.getTenantSubscriptions.mockResolvedValue(SUBS);
   h.api.getPlanSettings.mockResolvedValue([{ key: 'enforcement_enabled', value: false }]);
+  h.api.getPlanSettingChanges.mockResolvedValue([]);
   h.api.getSubscriptionPayments.mockResolvedValue(PAYMENTS);
   h.api.getSuperAdminAuditLogsPaged.mockResolvedValue({ data: [], totalCount: 0 });
   h.api.setTenantPlan.mockResolvedValue({ effective_state: 'TRIAL' });
@@ -326,5 +328,43 @@ describe('Saklar penegakan global', () => {
     await act(async () => { fireEvent.click(confirmDialog().getByRole('button', { name: 'Nyalakan' })); });
     await waitFor(() => expect(h.api.setEnforcementEnabled).toHaveBeenCalledWith(true));
     await waitFor(() => expect(screen.getByTestId('enforcement-state').textContent).toBe('NYALA'));
+  });
+
+  // PL-12 opsi D: jejak perubahan saklar (plan_setting_changes) ditampilkan, 5 terakhir.
+  it('riwayat saklar: kosong, berisi (waktu WIB dan perubahan nilai), dan gagal dimuat tidak menyembunyikan saklar', async () => {
+    await renderTenants();
+    expect(h.api.getPlanSettingChanges).toHaveBeenCalledWith(5);
+    expect(within(screen.getByTestId('enforcement-history')).getByText('Belum ada perubahan tercatat.')).toBeTruthy();
+    cleanup();
+
+    h.api.getPlanSettingChanges.mockResolvedValue([
+      { id: 'c2', key: 'enforcement_enabled', old_value: true, new_value: false, changed_by: 'sa', changed_at: '2026-12-28T08:05:00Z' },
+      { id: 'c1', key: 'enforcement_enabled', old_value: false, new_value: true, changed_by: 'sa', changed_at: '2026-12-28T08:00:00Z' },
+      { id: 'c0', key: 'enforcement_enabled', old_value: null, new_value: false, changed_by: 'sa', changed_at: '2026-12-27T01:00:00Z' },
+    ]);
+    await renderTenants();
+    const items = within(screen.getByTestId('enforcement-history')).getAllByRole('listitem').map((li) => li.textContent);
+    expect(items).toHaveLength(3);
+    expect(items[0]).toContain('15.05'); // 08:05 UTC = 15:05 WIB
+    expect(items[0]).toContain('WIB');
+    expect(items[0]).toContain('NYALA -> MATI');
+    expect(items[1]).toContain('MATI -> NYALA');
+    expect(items[2]).toContain('belum ada -> MATI');
+    cleanup();
+
+    h.api.getPlanSettingChanges.mockRejectedValue(new Error('relation "plan_setting_changes" does not exist'));
+    await renderTenants();
+    expect(within(screen.getByTestId('enforcement-history')).getByText('Riwayat belum dapat dimuat.')).toBeTruthy();
+    expect(screen.getByTestId('enforcement-state').textContent).toBe('MATI');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('riwayat dimuat ulang setelah saklar diubah', async () => {
+    await renderTenants();
+    const before = h.api.getPlanSettingChanges.mock.calls.length;
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Nyalakan' })); });
+    await act(async () => { fireEvent.click(confirmDialog().getByRole('button', { name: 'Nyalakan' })); });
+    await waitFor(() => expect(h.api.setEnforcementEnabled).toHaveBeenCalledWith(true));
+    await waitFor(() => expect(h.api.getPlanSettingChanges.mock.calls.length).toBe(before + 1));
   });
 });

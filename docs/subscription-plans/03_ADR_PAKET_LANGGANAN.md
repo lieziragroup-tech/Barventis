@@ -41,7 +41,7 @@ Tanggal: 26 Des 2026. Penulis: Ayling. Format: Konteks, Keputusan, Trade-off, Da
 
 **Konteks.** Database dipakai bersama Production dan Preview; trigger pada `users`, `branches`, `recipes`, `materials`, dan `pos_orders` memengaruhi setiap tulis.
 **Keputusan.** `plan_settings.enforcement_enabled` dibaca oleh semua `bv2_assert_*`. TP-1 menaruhnya `false`; TP-3 mengaktifkannya setelah tes lulus. Mematikan membutuhkan satu panggilan RPC Superadmin, tanpa deploy dan tanpa migrasi.
-**Trade-off.** Satu baris konfigurasi tambahan dan satu titik yang, bila salah dimatikan, membuat semua batas tidak berlaku; perubahan saklar tercatat di `plan_settings.updated_by` dan `updated_at` serta nilai lama dan baru pada hasil RPC; `audit_logs` tidak dapat memuatnya karena `tenant_id` wajib terisi (PL-12, pilihan penutup A atau D menunggu keputusan Owner).
+**Trade-off.** Satu baris konfigurasi tambahan dan satu titik yang, bila salah dimatikan, membuat semua batas tidak berlaku; perubahan saklar tercatat di `plan_settings.updated_by` dan `updated_at` serta nilai lama dan baru pada hasil RPC; `audit_logs` tidak dapat memuatnya karena `tenant_id` wajib terisi (PL-12); Owner memilih opsi D, lihat ADR-P9.
 **Dampak.** Rilis TP-3 dapat dibatalkan dalam hitungan detik bila ada penolakan yang tidak diharapkan.
 
 ## ADR-P7: Cabang sebagai metrik nilai utama, resep dan bahan longgar
@@ -57,6 +57,13 @@ Tanggal: 26 Des 2026. Penulis: Ayling. Format: Konteks, Keputusan, Trade-off, Da
 **Keputusan.** Backfill ke `CUSTOM` dengan override kosong dan `period_end` NULL. Tidak ada perilaku yang berubah; Superadmin memindahkan tenant ke paket sebenarnya saat kontrak disepakati.
 **Trade-off.** Tenant demo dan tenant uji tidak pernah "berbayar" secara otomatis; itu benar adanya sampai Owner memutuskan lain.
 **Dampak.** Rilis TP-1 dapat dibuktikan netral: sweep enam role sebelum dan sesudah harus identik.
+
+## ADR-P9: Jejak saklar global di tabel append-only tersendiri (PL-12, opsi D)
+
+**Konteks.** `audit_logs.tenant_id` bersifat `NOT NULL` dan trigger `audit_logs_validate_insert` mewajibkan tenant ada, sedangkan saklar `enforcement_enabled` berlaku untuk semua tenant. Tanpa jejak yang layak, orang yang mematikan penegakan seluruh paket tidak dapat dilacak. Dua pilihan: (A) membuat `audit_logs.tenant_id` nullable, atau (D) tabel kecil tersendiri.
+**Keputusan.** Owner memilih D pada 28 Des 2026. Tabel `plan_setting_changes` (kunci, nilai lama, nilai baru, pelaku, waktu), tanpa `tenant_id`, hanya Super Admin yang dapat membaca, ditulis hanya oleh `set_plan_setting_v1` dalam transaksi yang sama dengan perubahan nilai, dengan trigger yang menolak UPDATE, DELETE, dan TRUNCATE. Setiap panggilan yang berhasil menulis satu baris, termasuk panggilan tanpa perubahan nilai (terlihat sebagai nilai lama sama dengan nilai baru): yang dicatat adalah siapa menekan saklar, bukan hanya perubahan efektifnya.
+**Trade-off.** Satu tabel dan satu trigger tambahan, dan jejak saklar tidak muncul di tab Audit (panel menampilkan lima perubahan terakhir di kartu saklar). Opsi A ditolak karena menyentuh tabel immutable yang dipakai semua modul, mengubah batasan yang diandalkan pembaca audit lain, dan sulit di-rollback.
+**Dampak.** Rollback tidak pernah menghapus riwayat: tabel hanya di-DROP bila kosong, sebaliknya dipertahankan bersama pelindungnya. Tabel tanpa `tenant_id` tidak ikut terhapus saat tenant dihapus permanen. Bila kelak ada pengaturan global kedua, tabel ini sudah memuat kolom `key`.
 
 ## Fitur yang ditolak (barventis-architect, YAGNI)
 

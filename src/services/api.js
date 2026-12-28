@@ -5518,6 +5518,17 @@ export const api = {
     return data || [];
   },
 
+  // Jejak perubahan saklar penegakan (PL-12 opsi D, migrasi 20261227000110); hanya Super Admin yang lolos RLS.
+  async getPlanSettingChanges(limit = 5) {
+    const { data, error } = await supabase
+      .from('plan_setting_changes')
+      .select('id,key,old_value,new_value,changed_by,changed_at')
+      .order('changed_at', { ascending: false })
+      .limit(limit);
+    if (error) throw new Error('Gagal memuat riwayat saklar: ' + error.message);
+    return data || [];
+  },
+
   async setTenantPlan({ tenantId, plan, state, trialEndsAt = null, periodEnd = null, note = null }) {
     return callPlanRpc('set_tenant_plan_v1', {
       p_tenant: tenantId, p_plan: plan, p_state: state,

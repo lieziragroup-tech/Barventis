@@ -46,6 +46,13 @@ subscription_payments(
 );
 
 plan_settings(key text PRIMARY KEY, value jsonb NOT NULL);         -- 'enforcement_enabled' = true|false
+
+-- PL-12 opsi D (TP-2.1, migrasi 20261227000110): jejak perubahan saklar global, append-only, tanpa tenant_id.
+plan_setting_changes(
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), key text NOT NULL,
+  old_value jsonb, new_value jsonb NOT NULL,
+  changed_by uuid NOT NULL, changed_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
 ```
 
 Status yang **disimpan** hanya `TRIAL` dan `ACTIVE`. Status efektif dihitung (ADR-P5):
@@ -66,7 +73,8 @@ Status yang **disimpan** hanya `TRIAL` dan `ACTIVE`. Status efektif dihitung (AD
 - `subscription_plans`: SELECT untuk `authenticated`. Tidak ada INSERT/UPDATE/DELETE untuk `anon` dan `authenticated`.
 - `tenant_subscriptions`: SELECT bagi Owner pada tenantnya sendiri (role `Admin / Owner` dan `Owner`) dan Super Admin; tanpa tulis langsung.
 - `subscription_payments` dan `plan_settings`: SELECT hanya Super Admin; tanpa tulis langsung.
-- Semua penulisan lewat RPC `SECURITY DEFINER` dengan `SET search_path TO 'public','pg_temp'`, pemeriksaan `is_super_admin()` di baris pertama, dan satu entri `audit_logs` per aksi berbasis tenant (pengecualian: `set_plan_setting_v1` bersifat global dan tidak dapat menulis `audit_logs`, lihat PL-12). `REVOKE EXECUTE ... FROM anon, PUBLIC` pada setiap RPC baru (pelajaran S-1).
+- `plan_setting_changes` (TP-2.1): SELECT hanya Super Admin; tanpa tulis langsung; trigger menolak UPDATE, DELETE (per baris), dan TRUNCATE (per pernyataan) dengan 42501 untuk siapa pun termasuk pemilik tabel. Tanpa kolom `tenant_id`, jadi `delete_tenant_permanently` tidak menyentuhnya dan jejak saklar tidak hilang saat tenant dihapus.
+- Semua penulisan lewat RPC `SECURITY DEFINER` dengan `SET search_path TO 'public','pg_temp'`, pemeriksaan `is_super_admin()` di baris pertama, dan satu entri `audit_logs` per aksi berbasis tenant (pengecualian: `set_plan_setting_v1` bersifat global dan tidak dapat menulis `audit_logs`, lihat PL-12; jejaknya satu baris `plan_setting_changes` per panggilan sejak TP-2.1). `REVOKE EXECUTE ... FROM anon, PUBLIC` pada setiap RPC baru (pelajaran S-1).
 - Pelindung buku pembayaran (trigger `BEFORE UPDATE`) menolak UPDATE selain void sekali dengan alasan. DELETE **sengaja tidak** diblokir trigger: klien tidak punya hak DELETE (REVOKE), sedangkan `delete_tenant_permanently` (SECURITY DEFINER) menghapus setiap tabel ber-`tenant_id` (PL-11) dan akan gagal bila trigger menahan DELETE. Konsekuensi: pembayaran ikut hilang saat tenant dihapus permanen, jadi ekspor dulu bila riwayatnya dibutuhkan.
 - Tulis ke `tenants.plan_type` oleh RPC (mulai TP-2) melewati pelindung T13 karena `is_super_admin()` benar; pelindung tetap menolak role tenant.
 
@@ -85,7 +93,7 @@ Status yang **disimpan** hanya `TRIAL` dan `ACTIVE`. Status efektif dihitung (AD
 | `record_subscription_payment_v1(p_tenant, p_amount, p_paid_at, p_months, p_method, p_reference)` | Superadmin; periode baru mulai dari `max(period_end bila ACTIVE, hari ini WIB)`, panjang `p_months` bulan kalender (1..36); nominal bilangan bulat > 0, metode TRANSFER/QRIS/CASH/OTHER, tanggal bayar tidak di masa depan; tenant tanpa langganan ditolak (55000, setel paket dulu); pembayaran identik dalam 2 menit ditolak (23505, klik ganda); status ACTIVE dan `trial_ends_at` dikosongkan; status tenant `suspended` tidak dibuka oleh pembayaran; audit `RECORD_SUBSCRIPTION_PAYMENT` |
 | `void_subscription_payment_v1(p_payment, p_reason)` | Superadmin; alasan wajib, void sekali saja (55000 untuk yang kedua); `period_end` dihitung ulang hanya bila pembayaran itu penentu akhir periode saat ini: menjadi `max(period_end)` pembayaran yang tersisa, atau `period_start` pembayaran yang dibatalkan bila tidak ada sisa; perpanjangan manual yang lebih panjang tidak disentuh; audit `VOID_SUBSCRIPTION_PAYMENT` memuat akhir periode sebelum dan sesudah |
 | `set_limit_overrides_v1(p_tenant, p_overrides jsonb)` | Superadmin; hanya untuk paket CUSTOM (22023 selain itu; CHECK `tenant_subscriptions_overrides_plan_chk` menjaga invarian yang sama pada tabel). Mengganti seluruh objek (`{}` mengosongkan). Kunci batas: `null` atau bilangan bulat 0..1.000.000 (2.0 dan 1e1 dinormalkan ke 2 dan 10); `pos_soft_buffer_pct` bilangan bulat 0..100 dan tidak boleh null; `features` harus memuat tepat `central_ibt` dan `po_flow` bertipe boolean (penimpaan dangkal `||` akan menghapus kunci yang hilang, jadi sebagian ditolak); kunci tak dikenal ditolak; audit `SET_LIMIT_OVERRIDES` |
-| `set_plan_setting_v1(p_key, p_value jsonb)` | Superadmin; hanya kunci `enforcement_enabled` dengan nilai boolean; hasil memuat nilai lama dan baru; **tidak menulis `audit_logs`** (PL-12), jejaknya `plan_settings.updated_by` dan `updated_at` |
+| `set_plan_setting_v1(p_key, p_value jsonb)` | Superadmin; hanya kunci `enforcement_enabled` dengan nilai boolean; hasil memuat nilai lama dan baru; **tidak menulis `audit_logs`** (PL-12); sejak TP-2.1 menulis satu baris `plan_setting_changes` (kunci, nilai lama, nilai baru, pelaku, waktu) per panggilan yang berhasil, termasuk panggilan tanpa perubahan nilai; bentuk hasil tidak berubah. Sebelum TP-2.1 jejaknya hanya `plan_settings.updated_by` dan `updated_at` |
 
 ## 5. Penegakan
 

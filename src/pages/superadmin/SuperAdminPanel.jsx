@@ -57,6 +57,8 @@ export default function SuperAdminPanel({ tab }) {
   const [plans, setPlans] = useState([]);
   const [subscriptions, setSubscriptions] = useState({});
   const [enforcementOn, setEnforcementOn] = useState(false);
+  // null = riwayat belum dapat dimuat (mis. migrasi jejak belum diterapkan); [] = belum ada perubahan tercatat.
+  const [settingChanges, setSettingChanges] = useState([]);
   const [planDataError, setPlanDataError] = useState('');
   const [subscriptionTenant, setSubscriptionTenant] = useState(null);
 
@@ -124,6 +126,17 @@ export default function SuperAdminPanel({ tab }) {
     } catch (err) {
       console.error(err);
       setPlanDataError(err.message);
+    }
+    await loadSettingChanges();
+  };
+
+  // Riwayat saklar dimuat terpisah: kegagalannya tidak boleh menyembunyikan paket dan saklar itu sendiri.
+  const loadSettingChanges = async () => {
+    try {
+      setSettingChanges(await api.getPlanSettingChanges(5));
+    } catch (err) {
+      console.error(err);
+      setSettingChanges(null);
     }
   };
 
@@ -343,6 +356,7 @@ export default function SuperAdminPanel({ tab }) {
       const res = await api.setEnforcementEnabled(next);
       setEnforcementOn(res?.new_value === true);
       displayToast(`Penegakan batas paket ${res?.new_value === true ? 'NYALA' : 'MATI'}.`, 'success');
+      await loadSettingChanges();
     } catch (err) {
       displayToast(err.message, 'error');
     }
@@ -756,7 +770,8 @@ export default function SuperAdminPanel({ tab }) {
               </div>
             )}
             {!planDataError && !loading && (
-              <div style={{ marginBottom: '12px', padding: '8px 12px', borderRadius: '8px', border: `1px solid ${colors.border}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+              <div style={{ marginBottom: '12px', padding: '8px 12px', borderRadius: '8px', border: `1px solid ${colors.border}` }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
                 <div style={{ fontSize: '0.75rem', color: colors.textSecondary }}>
                   <strong style={{ color: colors.textPrimary }}>Saklar penegakan batas paket:</strong>{' '}
                   <span data-testid="enforcement-state" style={{ fontWeight: 700, color: enforcementOn ? colors.danger : colors.success }}>{enforcementOn ? 'NYALA' : 'MATI'}</span>
@@ -765,6 +780,24 @@ export default function SuperAdminPanel({ tab }) {
                 <button type="button" onClick={handleToggleEnforcement} style={{ padding: '4px 10px', fontSize: '0.725rem', border: 'none', borderRadius: '6px', fontWeight: 600, cursor: 'pointer', background: enforcementOn ? colors.successGlow : colors.dangerGlow, color: enforcementOn ? colors.success : colors.danger }}>
                   {enforcementOn ? 'Matikan' : 'Nyalakan'}
                 </button>
+              </div>
+              <details data-testid="enforcement-history" style={{ marginTop: '6px', fontSize: '0.725rem', color: colors.textSecondary }}>
+                <summary style={{ cursor: 'pointer', color: colors.textMuted }}>Riwayat saklar (5 terakhir)</summary>
+                {settingChanges === null ? (
+                  <p style={{ margin: '4px 0 0', color: colors.textMuted }}>Riwayat belum dapat dimuat.</p>
+                ) : settingChanges.length === 0 ? (
+                  <p style={{ margin: '4px 0 0', color: colors.textMuted }}>Belum ada perubahan tercatat.</p>
+                ) : (
+                  <ul style={{ margin: '4px 0 0', paddingLeft: '16px' }}>
+                    {settingChanges.map((c) => (
+                      <li key={c.id}>
+                        {new Date(c.changed_at).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Jakarta' })} WIB:{' '}
+                        {c.old_value === null || c.old_value === undefined ? 'belum ada' : (c.old_value === true ? 'NYALA' : 'MATI')} {'->'} {c.new_value === true ? 'NYALA' : 'MATI'}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </details>
               </div>
             )}
 

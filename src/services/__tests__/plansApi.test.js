@@ -89,6 +89,21 @@ describe('pembacaan (SELECT lewat RLS Superadmin)', () => {
     expect(pay.order).toHaveBeenCalledWith('created_at', { ascending: false });
   });
 
+  it('riwayat saklar: tabel plan_setting_changes, terbaru dulu, dibatasi 5 secara bawaan, galat dibungkus', async () => {
+    const c = { select: vi.fn(() => c), order: vi.fn(() => c), limit: vi.fn(() => c), then: (res, rej) => Promise.resolve({ data: [{ id: 'c1' }], error: null }).then(res, rej) };
+    from.mockReturnValueOnce(c);
+    await expect(api.getPlanSettingChanges()).resolves.toEqual([{ id: 'c1' }]);
+    expect(from).toHaveBeenLastCalledWith('plan_setting_changes');
+    expect(c.select).toHaveBeenCalledWith('id,key,old_value,new_value,changed_by,changed_at');
+    expect(c.order).toHaveBeenCalledWith('changed_at', { ascending: false });
+    expect(c.limit).toHaveBeenCalledWith(5);
+
+    const c2 = { select: vi.fn(() => c2), order: vi.fn(() => c2), limit: vi.fn(() => c2), then: (res, rej) => Promise.resolve({ data: null, error: { message: 'relation does not exist' } }).then(res, rej) };
+    from.mockReturnValueOnce(c2);
+    await expect(api.getPlanSettingChanges(20)).rejects.toThrow('Gagal memuat riwayat saklar: relation does not exist');
+    expect(c2.limit).toHaveBeenCalledWith(20);
+  });
+
   it('galat baca dibungkus dengan pesan berbahasa Indonesia dan data kosong menjadi []', async () => {
     from.mockReturnValueOnce(builder({ data: null, error: { message: 'permission denied' } }));
     await expect(api.getTenantSubscriptions()).rejects.toThrow('Gagal memuat langganan tenant: permission denied');

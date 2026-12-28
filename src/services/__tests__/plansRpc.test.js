@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 // TP-2 / FR-P6, FR-P10: RPC Superadmin untuk paket, pembayaran manual, override Custom, dan saklar penegakan.
-// Perilaku SQL diuji di supabase/tests/plans-rpc/run.sh (PostgreSQL lokal, 160 asersi, 30 mutasi);
+// Perilaku SQL diuji di supabase/tests/plans-rpc/run.sh (PostgreSQL lokal, 186 asersi termasuk PL-12 opsi D, 48 mutasi);
 // tes ini menjaga isi migrasi dan rollback supaya tidak bergeser diam-diam.
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '../../..');

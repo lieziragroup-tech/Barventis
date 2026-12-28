@@ -48,7 +48,7 @@ Garis dasar yang harus tetap hijau: `npm test` 51 file / 619 tes, `npm run lint`
 | CX-PLAN-16 | L1 | FR-P8 | Periksa build dan sumber landing | Tiga kartu; tanpa "Add-On", "AI Assistant", "Rp 25K", "299K"; `landingCopy.js` tidak ada |
 | CX-PLAN-17 | L4, L5 | FR-P7 | Owner membuka Langganan; Bar mencoba | Meter cocok dengan SQL; Bar tidak melihat menu dan rute ditolak |
 | CX-PLAN-18 | L2, L3 | FR-P11 | `authenticated` memanggil fungsi pendaftaran | Ditolak (izin) |
-| CX-PLAN-19 | L2 | FR-P10 | Saklar `false`, lalu `true`, lalu sekali lagi | `false`: tidak ada penolakan; `true`: penolakan kembali; setiap perubahan tercatat: nilai lama dan baru pada hasil RPC serta `plan_settings.updated_by` dan `updated_at` (PL-12: tidak ada baris `audit_logs` untuk saklar global) |
+| CX-PLAN-19 | L2 | FR-P10 | Saklar `false`, lalu `true`, lalu sekali lagi | `false`: tidak ada penolakan; `true`: penolakan kembali; setiap perubahan tercatat: nilai lama dan baru pada hasil RPC, `plan_settings.updated_by` dan `updated_at`, dan sejak TP-2.1 satu baris `plan_setting_changes` per panggilan, termasuk panggilan tanpa perubahan nilai (PL-12: tidak ada baris `audit_logs` untuk saklar global); jejak tidak dapat diubah atau dihapus |
 
 ## 4. Mutation check
 
@@ -68,6 +68,10 @@ Setiap mutasi diterapkan pada salinan, dijalankan terhadap tes terkait, lalu dik
 | MUT-PL-10 | Hapus pemeriksaan saklar | CX-PLAN-19 |
 | MUT-PL-11 | Ubah harga di `planCatalog.js` | CX-PLAN-01, tes paritas |
 | MUT-PL-12 | Backfill ke UMKM alih-alih CUSTOM | CX-PLAN-13 |
+| MUT-PL-13 | Hapus penulisan baris jejak pada `set_plan_setting_v1` | CX-PLAN-19, skenario K |
+| MUT-PL-14 | Lepas pelindung append-only (UPDATE, DELETE, atau TRUNCATE) | CX-PLAN-19, skenario L |
+| MUT-PL-15 | Beri klien hak tulis, buka kebijakan baca, atau matikan RLS pada `plan_setting_changes` | CX-PLAN-19, skenario J dan L |
+| MUT-PL-16 | Lewati panggilan tanpa perubahan nilai, tukar nilai lama dan baru, atau catat pelaku acak | CX-PLAN-19, skenario K |
 
 ## 5. Gerbang GO / NO-GO
 
@@ -115,7 +119,7 @@ Catatan: migrasi TP-2 sudah ada di database bersama, tetapi panel baru hanya ter
 5. Batalkan pembayaran terakhir dengan alasan: akhir periode kembali; tombol Batalkan tanpa alasan tidak dapat dikonfirmasi.
 6. Ubah tenant uji ke CUSTOM: bagian Override batas muncul (hanya kolom angka dan dua kotak centang); simpan batas cabang 1; kosongkan lagi. Pada paket selain CUSTOM bagian itu tidak ada.
 7. Tab Audit: filter aksi `SET_TENANT_PLAN`, `RECORD_SUBSCRIPTION_PAYMENT`, `VOID_SUBSCRIPTION_PAYMENT`, `SET_LIMIT_OVERRIDES` masing-masing menampilkan baris sesuai langkah di atas.
-8. Saklar penegakan: nyalakan dan matikan kembali (konfirmasi muncul). Selama TP-3 belum terpasang saklar hanya menyimpan nilai; pastikan akhirnya **MATI**.
+8. Saklar penegakan: nyalakan dan matikan kembali (konfirmasi muncul). Selama TP-3 belum terpasang saklar hanya menyimpan nilai; pastikan akhirnya **MATI**. Sesudah migrasi TP-2.1 diterapkan: buka "Riwayat saklar (5 terakhir)" di kartu saklar; kedua perubahan tadi muncul dengan waktu WIB dan arah nilai yang benar, terbaru di atas. Sebelum TP-2.1 diterapkan, kartu itu menampilkan "Riwayat belum dapat dimuat." (bukan galat).
 9. Hapus tenant uji lewat Hapus (konfirmasi ketik nama): berhasil, dan langganan serta pembayarannya ikut terhapus (PL-11).
 
 ## 8. Hal yang tidak diuji pada tahap dokumen
