@@ -36,7 +36,7 @@ tenant_subscriptions(
 
 subscription_payments(
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
   amount_idr int NOT NULL CHECK (amount_idr > 0),
   paid_at date NOT NULL, period_start date NOT NULL, period_end date NOT NULL,
   method text NOT NULL CHECK (method IN ('TRANSFER','QRIS','CASH','OTHER')),
@@ -67,7 +67,8 @@ Status yang **disimpan** hanya `TRIAL` dan `ACTIVE`. Status efektif dihitung (AD
 - `tenant_subscriptions`: SELECT bagi Owner pada tenantnya sendiri (role `Admin / Owner` dan `Owner`) dan Super Admin; tanpa tulis langsung.
 - `subscription_payments` dan `plan_settings`: SELECT hanya Super Admin; tanpa tulis langsung.
 - Semua penulisan lewat RPC `SECURITY DEFINER` dengan `SET search_path TO 'public','pg_temp'`, pemeriksaan `is_super_admin()` di baris pertama, dan satu entri `audit_logs` per aksi. `REVOKE EXECUTE ... FROM anon, PUBLIC` pada setiap RPC baru (pelajaran S-1).
-- Tulis ke `tenants.plan_type` oleh RPC melewati pelindung T13 karena `is_super_admin()` benar; pelindung tetap menolak role tenant.
+- Pelindung buku pembayaran (trigger `BEFORE UPDATE`) menolak UPDATE selain void sekali dengan alasan. DELETE **sengaja tidak** diblokir trigger: klien tidak punya hak DELETE (REVOKE), sedangkan `delete_tenant_permanently` (SECURITY DEFINER) menghapus setiap tabel ber-`tenant_id` (PL-11) dan akan gagal bila trigger menahan DELETE. Konsekuensi: pembayaran ikut hilang saat tenant dihapus permanen, jadi ekspor dulu bila riwayatnya dibutuhkan.
+- Tulis ke `tenants.plan_type` oleh RPC (mulai TP-2) melewati pelindung T13 karena `is_super_admin()` benar; pelindung tetap menolak role tenant.
 
 ## 4. Fungsi
 
@@ -75,7 +76,9 @@ Status yang **disimpan** hanya `TRIAL` dan `ACTIVE`. Status efektif dihitung (AD
 |---|---|
 | `bv2_tenant_limits(p_tenant uuid) returns jsonb` | Batas efektif: nilai paket ditimpa `limit_overrides`; kunci ada dengan nilai JSON null berarti tak terbatas |
 | `bv2_tenant_effective_state(p_tenant uuid) returns text` | Tabel status efektif di atas |
-| `bv2_assert_plan_limit(p_tenant uuid, p_resource text)` | Internal: lewati bila saklar mati atau batas null; hitung pemakaian; `RAISE` bila melampaui |
+| `bv2_plan_enforcement_enabled() returns boolean` | Internal (TP-1): membaca `plan_settings.enforcement_enabled`; baris hilang dianggap `false` |
+| `bv2_plan_usage(p_tenant uuid, p_resource text) returns bigint` | Internal (TP-1): satu-satunya definisi pemakaian (`branches`, `users`, `recipes`, `materials`, `pos_orders`) sesuai predikat di bawah; dipakai `get_my_entitlements_v1` sekarang dan `bv2_assert_plan_limit` di TP-3 |
+| `bv2_assert_plan_limit(p_tenant uuid, p_resource text)` | Internal (TP-3): lewati bila saklar mati atau batas null; panggil `bv2_plan_usage`; `RAISE` bila pemakaian + 1 melampaui |
 | `bv2_assert_plan_feature(p_tenant uuid, p_feature text)` | Internal: tolak bila `features->>p_feature` bukan `true` |
 | `get_my_entitlements_v1() returns jsonb` | Untuk klien: paket, status, `period_end`, `days_left`, batas, pemakaian `{branches,users,recipes,materials,pos_orders_today}`, fitur, daftar `over_limit` |
 | `set_tenant_plan_v1(p_tenant, p_plan, p_state, p_trial_ends_at, p_period_end, p_note)` | Superadmin; menyetel paket dan sinkron `tenants.plan_type`; turun paket tidak menghapus data |
@@ -110,11 +113,11 @@ Urutan trigger pada `public.users`: trigger yang ada (`guard_direct_staff_access
 
 1. Seed tiga paket (angka pada PRD bagian 3; `CUSTOM` semua batas NULL).
 2. Untuk setiap tenant yang ada (10 pada 26 Des 2026): baris `tenant_subscriptions` dengan paket `CUSTOM`, status `ACTIVE`, `period_end` NULL, override kosong, `legacy_plan_type` = nilai lama, catatan "grandfathered 26 Des 2026".
-3. `UPDATE tenants SET plan_type = 'CUSTOM'` untuk tenant tersebut (dijalankan sebagai pemilik database, lolos T13).
+3. `tenants.plan_type` **tidak diubah** pada TP-1 (deviasi dari rancangan awal yang menuliskan `'CUSTOM'`). Alasan: panel Superadmin hanya mengenal `LANGKAH_AWAL` pada badge dan logikanya (`SuperAdminPanel.jsx` ~812-815), jadi mengubah nilainya hanya mengubah tampilan tanpa manfaat dan menyentuh tabel `tenants` hosted. Kolom menjadi cermin lama yang disinkronkan `set_tenant_plan_v1` mulai TP-2.
 4. `pos_daily_limit` dan `recipe_limit` pada `tenants` menjadi usang (tidak dibaca lagi); kolom tidak dihapus pada rilis ini.
 5. `plan_settings.enforcement_enabled` diisi `false` pada TP-1 dan baru `true` pada TP-3.
 
-Rollback TP-1: kembalikan `tenants.plan_type` dari `legacy_plan_type`, lalu drop fungsi dan tabel (tabel `subscription_payments` hanya di-drop bila kosong).
+Rollback TP-1: drop fungsi dan tabel. Skrip berhenti bila `subscription_payments` berisi data atau `tenant_subscriptions` sudah berbeda dari hasil backfill, supaya data tidak hilang diam-diam. `tenants.plan_type` tidak perlu dipulihkan karena tidak diubah; rollback TP-2 ke atas wajib memulihkannya dari `legacy_plan_type`.
 
 ## 7. Klien
 

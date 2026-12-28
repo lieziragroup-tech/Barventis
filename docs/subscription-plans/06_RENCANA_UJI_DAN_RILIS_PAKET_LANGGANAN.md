@@ -90,7 +90,7 @@ NO-GO otomatis bila: sweep enam role menunjukkan respons >= 400 atau galat konso
 4. TP-4 dan TP-5 dikirim lewat branch dan digabung ke `main` hanya atas persetujuan.
 5. TP-6 secara terpisah bila disetujui.
 
-Rollback tiap tahap: saklar `false` (detik); drop trigger lalu fungsi (menit, skrip rollback); pemulihan `tenants.plan_type` dari `legacy_plan_type`. Tabel pembayaran dipertahankan bila sudah berisi data.
+Rollback tiap tahap: saklar `false` (detik); drop trigger lalu fungsi (menit, skrip rollback); pemulihan `tenants.plan_type` dari `legacy_plan_type` (relevan sejak TP-2; TP-1 tidak mengubah kolom itu). Tabel pembayaran dipertahankan bila sudah berisi data.
 
 ## 7. Daftar periksa manual Owner (jalur Superadmin)
 

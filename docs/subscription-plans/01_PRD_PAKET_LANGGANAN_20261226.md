@@ -17,6 +17,7 @@ Penulis: Ayling (PM/arsitek) dengan Akari (pemangkas MVP dan analis bisnis). Pro
 | PL-08 | Gerbang status hanya saat login (`api.js` ~1309: `tenant.status !== 'active'`). Sesi yang sedang berjalan tidak terputus dan RLS tidak memeriksa status tenant | OBSERVED kode; perilaku `NOT RUN` |
 | PL-09 | `register_new_tenant_with_profile` dapat dieksekusi `anon` dan `authenticated`, mengisi `plan_type = 'PRO'` (tidak dikenal) dan `status = 'ACTIVE'` huruf besar (login menolak karena bukan `'active'`), dan `ON CONFLICT (name) DO UPDATE` mengubah `company_name` tenant yang sudah ada. Klien tidak memanggilnya. Dicoba sebagai pengguna Bar yang ada (transaksi dibatalkan): ditolak 42501 oleh trigger perubahan role. Jalur pengguna baru tanpa baris `users` dan pengaturan pendaftaran Supabase Auth: `UNKNOWN` / `NOT RUN` | OBSERVED SQL |
 | PL-10 | `materials` menyimpan satu bahan sebagai satu baris per cabang (tenant `test`: 368 baris aktif, 184 nama unik). Batas bahan yang menghitung baris akan menghitung tenant multi-cabang dua sampai tiga kali lipat. `recipes` tidak terduplikasi per cabang (74 baris = 74 menu unik) | OBSERVED SQL |
+| PL-11 | `delete_tenant_permanently` (Superadmin) menemukan sendiri setiap tabel `public` ber-kolom `tenant_id uuid` selain `audit_logs` dan `tenants`, lalu menjalankan `DELETE ... WHERE tenant_id = $1` per tabel dalam urutan berdasarkan FK. Tabel baru ber-`tenant_id` ikut terhapus; trigger yang menahan DELETE pada buku pembayaran akan menggagalkan penghapusan tenant | OBSERVED isi fungsi live 28 Des 2026; fungsi asli terhadap tabel baru `NOT RUN` (menunggu penerapan; harness lokal menguji DELETE per `tenant_id` dan cascade) |
 
 ## 2. Tujuan dan bukan-tujuan
 
@@ -113,6 +114,7 @@ Garis dasar `[DATA DIPERLUKAN]`; target tidak dikarang. Kandidat yang diukur: ju
 |---|---|---|---|
 | PL-01, PL-07 | FR-P1, FR-P2, FR-P6 | TP-1, TP-2 | CX-PLAN-01, 02, 15 |
 | PL-02, PL-03, PL-10 | FR-P4 | TP-3 | CX-PLAN-03 sampai 08 |
+| PL-11 | FR-P3 | TP-1 | L1 skenario J (SQL lokal) |
 | PL-04 | FR-P2, FR-P3, FR-P7 | TP-1, TP-2, TP-4 | CX-PLAN-10 sampai 12, 17 |
 | PL-05, PL-06 | FR-P8 | TP-5 | CX-PLAN-16 |
 | PL-08 | FR-P2, FR-P4 | TP-3 | CX-PLAN-10 |

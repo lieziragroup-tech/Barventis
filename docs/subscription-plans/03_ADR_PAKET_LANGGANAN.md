@@ -26,8 +26,8 @@ Tanggal: 26 Des 2026. Penulis: Ayling. Format: Konteks, Keputusan, Trade-off, Da
 ## ADR-P4: Penagihan manual dengan buku pembayaran append-only; gateway ditunda
 
 **Konteks.** Tidak ada alur penagihan sama sekali (PL-04). ADR-006 POS v2 menolak gateway untuk pembayaran **di kasir**; keputusan ini terpisah karena menyangkut langganan Barventis.
-**Keputusan.** Superadmin menerima transfer atau QRIS di luar sistem dan mencatatnya lewat RPC. Buku pembayaran tidak dapat di-UPDATE atau DELETE; koreksi lewat void dengan alasan. Periode diperpanjang per bulan.
-**Trade-off.** Tidak ada perpanjangan otomatis dan tidak ada pengingat ke pelanggan dari sistem; beban kerja Superadmin tumbuh linear terhadap jumlah tenant. Cukup untuk puluhan tenant pertama; di atas itu gateway menjadi task terpisah. Biaya integrasi, akun merchant, dan kewajiban rahasia webhook dihindari sekarang.
+**Keputusan.** Superadmin menerima transfer atau QRIS di luar sistem dan mencatatnya lewat RPC. Klien tidak punya hak tulis langsung ke buku pembayaran; trigger menolak UPDATE selain void sekali dengan alasan, jadi koreksi lewat void. Baris hanya dihapus oleh penghapusan tenant permanen oleh Superadmin (PL-11), yang ikut menghapus pembayarannya. Periode diperpanjang per bulan.
+**Trade-off.** Tidak ada perpanjangan otomatis dan tidak ada pengingat ke pelanggan dari sistem; beban kerja Superadmin tumbuh linear terhadap jumlah tenant. Cukup untuk puluhan tenant pertama; di atas itu gateway menjadi task terpisah. Biaya integrasi, akun merchant, dan kewajiban rahasia webhook dihindari sekarang. Riwayat pembayaran tenant yang dihapus permanen ikut hilang (trigger penahan DELETE akan menggagalkan fungsi hapus tenant), jadi MRR historis diekspor sebelum penghapusan.
 **Dampak.** MRR dihitung dari buku pembayaran, bukan dari harga paket, sehingga diskon dan tunggakan terlihat jujur.
 
 ## ADR-P5: Status efektif dihitung dari tanggal, tanpa cron

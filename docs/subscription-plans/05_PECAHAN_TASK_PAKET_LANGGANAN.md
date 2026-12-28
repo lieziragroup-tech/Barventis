@@ -23,17 +23,20 @@ Owner menjawab D-P1 sampai D-P11 (PRD bagian 6) atau "pakai default". Hasil: dok
 - **Branch:** `feat/plans-catalog-schema`
 - **Objective:** menambah katalog, langganan, buku pembayaran, dan pengaturan, lalu memindahkan tenant yang ada ke CUSTOM tanpa batas tanpa mengubah perilaku apa pun.
 - **Berkas:** `supabase/migrations/20261227000000_plans_catalog_and_subscriptions.sql`; rollback `supabase/rollback/20261227000000_rollback_plans_catalog_and_subscriptions.sql`; tes SQL `supabase/tests/plans-schema/{00_harness.sql,01_seed.sql,02_scenario.sql,run.sh}`; tes vitest `src/services/__tests__/plansSchema.test.js`; manifes `public/barventis-release.json` (ditambah setelah diterapkan).
-- **Antarmuka:** tabel `subscription_plans`, `tenant_subscriptions`, `subscription_payments`, `plan_settings`; fungsi `bv2_tenant_limits`, `bv2_tenant_effective_state`, `get_my_entitlements_v1`.
+- **Antarmuka:** tabel `subscription_plans`, `tenant_subscriptions`, `subscription_payments`, `plan_settings`; fungsi `bv2_tenant_limits`, `bv2_tenant_effective_state`, `bv2_plan_usage`, `bv2_plan_enforcement_enabled`, `bv2_subscription_payments_guard`, `get_my_entitlements_v1` (hanya yang terakhir dapat dipanggil `authenticated`).
 - **Kriteria penerimaan:**
   1. Seed tiga paket sama persis dengan PRD bagian 3 (tes membaca teks migrasi).
-  2. Setiap tenant yang ada punya tepat satu langganan CUSTOM ACTIVE tanpa batas; `legacy_plan_type` terisi; `tenants.plan_type = 'CUSTOM'`.
+  2. Setiap tenant yang ada punya tepat satu langganan CUSTOM ACTIVE tanpa batas; `legacy_plan_type` terisi; `tenants.plan_type` **tidak berubah** (lihat blueprint bagian 6, langkah 3).
   3. `bv2_tenant_effective_state` benar pada: akhir periode hari ini, hari tenggang terakhir, satu hari sesudahnya, trial habis, `tenants.status = 'suspended'`.
   4. `authenticated` tidak punya INSERT/UPDATE/DELETE pada empat tabel baru; `anon` tidak punya akses apa pun (tes membaca `has_table_privilege` pada harness dan teks migrasi).
   5. `plan_settings.enforcement_enabled = false` sesudah migrasi.
-  6. Rollback mengembalikan `plan_type` lama dan menghapus fungsi dan tabel.
-  7. Mutasi: seed `RESTO` diubah menjadi 4 cabang membuat kriteria 1 gagal; menghapus REVOKE membuat kriteria 4 gagal.
+  6. Rollback menghapus fungsi dan tabel, dan berhenti bila ada pembayaran atau langganan yang sudah berbeda dari hasil backfill.
+  8. Jalur hapus tenant tetap jalan: DELETE per `tenant_id` pada buku pembayaran dan langganan diterima pemilik fungsi, dan menghapus tenant ikut menghapus keduanya (PL-11).
+  7. Mutasi: seed `RESTO` diubah menjadi 4 cabang membuat kriteria 1 gagal; menghapus REVOKE membuat kriteria 4 gagal; trigger pembayaran yang ikut menahan DELETE membuat kriteria 8 gagal.
 - **Verifikasi:** `bash supabase/tests/plans-schema/run.sh`; `npx vitest run src/services/__tests__/plansSchema.test.js`; `npm test`; `npm run lint`; `npm run build`; sweep baca-saja enam role sebelum dan sesudah penerapan harus identik.
-
+- **Status (28 Des 2026): DIBANGUN, BELUM DITERAPKAN KE HOSTED.** Branch `feat/plans-catalog-schema`. OBSERVED lokal (PostgreSQL 16 sekali pakai, skema minimal, bukan Supabase): `run.sh` 99 asersi lulus, migrasi dijalankan dua kali (idempotent), dua pengaman rollback berfungsi, rollback bersih; 12 mutasi SQL masing-masing gagal pada asersi terkait. Vitest `plansSchema.test.js` 18 lulus dan 6 mutasi teks tertangkap. `npm test` 52 file / 637 tes lulus, lint 0 error / 244 warning, build sukses. `NOT RUN`: penerapan ke hosted, sweep enam role sesudah penerapan, `delete_tenant_permanently` asli terhadap tabel baru, e2e Playwright, perilaku RLS pada skema Supabase asli (harness meniru fungsi identitas dan default ACL).
+- **Deviasi dari rancangan awal:** (a) `tenants.plan_type` tidak diubah; (b) trigger buku pembayaran hanya `BEFORE UPDATE` (alasan di blueprint bagian 3); (c) definisi pemakaian dipusatkan di `bv2_plan_usage` agar TP-3 tidak menulis ulang predikat hitung.
+- **Setelah disetujui, urutan penerapan:** simpan hash isi fungsi dari file; `apply_migration` (satu kali); bandingkan md5 isi fungsi hosted dengan file; periksa 10 baris `tenant_subscriptions` berstatus CUSTOM ACTIVE; periksa ACL empat tabel dan lima fungsi internal (anon dan authenticated tanpa EXECUTE); jalankan `get_my_entitlements_v1` untuk Owner di transaksi yang dibatalkan; jalankan `delete_tenant_permanently` pada tenant fixture di transaksi yang dibatalkan; ulangi sweep enam role; baru tambahkan `20261227000000` ke manifes dan ubah tes `plansSchema` serta `tenantsGuard` (urutan terakhir menjadi urutan tercatat).
 ## TP-2: RPC Superadmin dan panel langganan
 
 - **Branch:** `feat/plans-superadmin-rpc`

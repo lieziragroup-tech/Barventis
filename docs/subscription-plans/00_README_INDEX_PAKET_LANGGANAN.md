@@ -7,7 +7,7 @@ Tanggal: 26 Des 2026. Branch: `feat/subscription-plans` (dari `feat/pos-v2-tenan
 | # | Berkas | Isi |
 |---|---|---|
 | 00 | `00_README_INDEX_PAKET_LANGGANAN.md` | Indeks ini |
-| 01 | `01_PRD_PAKET_LANGGANAN_20261226.md` | Temuan PL-01..PL-10, tujuan, matriks paket, FR-P1..P11, keputusan D-P1..D-P11, risiko, keterlacakan |
+| 01 | `01_PRD_PAKET_LANGGANAN_20261226.md` | Temuan PL-01..PL-11, tujuan, matriks paket, FR-P1..P11, keputusan D-P1..D-P11, risiko, keterlacakan |
 | 02 | `02_BLUEPRINT_ARSITEKTUR_PAKET_LANGGANAN.md` | Skema aditif, status efektif, hak akses, fungsi, penegakan, migrasi data, perubahan klien |
 | 03 | `03_ADR_PAKET_LANGGANAN.md` | ADR-P1..P8 dan daftar fitur yang ditolak |
 | 04 | `04_HARGA_DAN_MARGIN_PAKET_LANGGANAN.md` | Ekonomi per tenant, titik impas, risiko harga (semua biaya `[ASUMSI]`) |
@@ -49,8 +49,12 @@ D-P1 sampai D-P11 (PRD bagian 6), masing-masing dengan default. Yang paling berp
 | Pengaturan pendaftaran Supabase Auth | Tidak dapat dibaca dari sesi ini | UNKNOWN |
 | Biaya infrastruktur, dukungan, PPN, jumlah struk nyata | Belum ada data | `[DATA DIPERLUKAN]` |
 
+## Pembaruan 28 Des 2026
+
+Branch `feat/plans-catalog-schema` menambah TP-1 di atas dokumen ini: migrasi, rollback, tes SQL lokal, dan tes vitest. Migrasi **belum** diterapkan ke database hosted. Temuan baru PL-11 (jalur hapus tenant menemukan tabel ber-`tenant_id` secara otomatis) memengaruhi desain trigger buku pembayaran.
+
 ## Langkah berikutnya
 
 1. Owner menjawab D-P1 sampai D-P11 atau "pakai default".
-2. Mulai TP-1 (skema dan backfill netral) sebagai branch `feat/plans-catalog-schema`; penerapan ke hosted menunggu persetujuan.
+2. TP-1 (skema dan backfill netral) sudah dibangun dan diuji lokal di branch `feat/plans-catalog-schema` (rincian di berkas 05); **penerapan ke hosted menunggu persetujuan eksplisit**, termasuk 10 baris `tenant_subscriptions` yang akan ditulis.
 3. TP-5 (landing) dapat berjalan paralel setelah D-P1 dan D-P2 dijawab karena tidak menyentuh database.
