@@ -75,7 +75,7 @@ Setiap mutasi diterapkan pada salinan, dijalankan terhadap tes terkait, lalu dik
 |---|---|
 | G0 | D-P1 sampai D-P11 terjawab atau default disetujui |
 | G1 | TP-1: tes SQL, vitest, `npm test`, lint, build hijau; mutasi gagal sesuai harapan; persetujuan Owner untuk `apply_migration`; sweep enam role sebelum dan sesudah identik. **LULUS 28 Des 2026** (bukti di berkas 05, TP-1) |
-| G2 | TP-2: tes hijau (**LULUS lokal 28 Des 2026**, bukti di berkas 05); persetujuan Owner untuk `apply_migration`; sesudah diterapkan, Owner mengubah paket tenant uji dari panel dan mencatat pembayaran uji (daftar periksa pada bagian 7a) |
+| G2 | TP-2: tes hijau; persetujuan Owner untuk `apply_migration`; Owner mengubah paket tenant uji dari panel dan mencatat pembayaran uji (daftar periksa pada bagian 7a). **Sebagian lulus 28 Des 2026:** tes lokal hijau, migrasi diterapkan dan diverifikasi di hosted (bukti di berkas 05); **menunggu** daftar periksa 7a oleh Owner, yang baru bisa dijalankan sesudah panel baru tampil (branch digabung ke `main` atau lewat Preview) |
 | G3 | TP-3: tes SQL batas-tepat, 12 mutasi, pengukuran impor 1.500 bahan; penerapan pada jendela tenang dengan saklar `false`; uji asap pada fixture; baru `true` |
 | G4 | TP-4 dan TP-5: tes dan e2e hijau; tinjauan visual tiga viewport |
 | G5 | Persetujuan Owner untuk mendorong ke `main` (Production Vercel) |
@@ -105,6 +105,8 @@ Dilakukan Owner pada tenant uji disposable; sesi ini tidak masuk sebagai Superad
 ## 7a. Daftar periksa TP-2 (setelah migrasi diterapkan)
 
 Dilakukan Owner (pemegang akun Superadmin) pada tenant uji disposable yang dibuat khusus; jangan memakai tenant demo dan jangan memakai tenant produksi.
+
+Catatan: migrasi TP-2 sudah ada di database bersama, tetapi panel baru hanya terlihat di Production setelah merge ke `main` (butuh persetujuan). Preview Vercel dari branch `feat/plans-superadmin-rpc` memakai database yang sama, jadi semua langkah di bawah menulis ke data nyata: pakai hanya tenant uji.
 
 1. Panel Superadmin, tab Tenant: daftar menampilkan kolom Paket / Langganan; tenant lama tampil Custom, Aktif.
 2. Buat Tenant Baru: kolom paket awal berupa pilihan dari katalog (tidak ada kolom Limit POS atau Limit Resep). Pilih UMKM; tenant muncul dengan status Uji coba sekitar 14 hari.

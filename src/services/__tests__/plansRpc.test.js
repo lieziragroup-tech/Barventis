@@ -154,8 +154,10 @@ describe('TP-2: rollback dan manifes', () => {
     for (const text of [migration, rollback]) expect(text).not.toContain('\u2014');
   });
 
-  it('manifes rilis belum memuat migrasi ini: ditambahkan hanya setelah diterapkan ke hosted (gerbang G2)', () => {
+  it('manifes rilis memuat migrasi ini tepat sekali dan terurut (diterapkan ke hosted 28 Des 2026, versi hosted 20261228081219)', () => {
     const manifest = JSON.parse(read('public/barventis-release.json'));
-    expect(manifest.required_application_migrations).not.toContain(stamp);
+    const listed = manifest.required_application_migrations;
+    expect(listed.filter((v) => v === stamp)).toHaveLength(1);
+    expect([...listed].sort()).toEqual(listed);
   });
 });
