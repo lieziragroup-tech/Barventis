@@ -5544,6 +5544,14 @@ export const api = {
     return callPlanRpc('set_plan_setting_v1', { p_key: 'enforcement_enabled', p_value: !!enabled });
   },
 
+  // Hak paket tenant yang sedang login (TP-4). Angka batas dan pemakaian dihitung server (get_my_entitlements_v1);
+  // pemakaian, akhir periode, dan over_limit hanya ikut terkirim untuk Owner.
+  async getMyEntitlements() {
+    const { data, error } = await supabase.rpc('get_my_entitlements_v1');
+    if (error) throw new Error('Gagal memuat paket langganan: ' + String(error.message || '').replace('AUTH: ', ''));
+    return data;
+  },
+
   getInvoicesStats: async (branchIdArg = null, locationFilter = null) => {
     const tenantId = await getActiveTenantId();
     if (!tenantId) return { total: 0, pending: 0, received: 0, totalValue: 0 };

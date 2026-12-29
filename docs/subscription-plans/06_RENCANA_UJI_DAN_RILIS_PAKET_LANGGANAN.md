@@ -83,7 +83,7 @@ Pemetaan TP-3 (dijalankan 29 Des 2026 oleh `bash supabase/tests/plans-enforce/ru
 | G1 | TP-1: tes SQL, vitest, `npm test`, lint, build hijau; mutasi gagal sesuai harapan; persetujuan Owner untuk `apply_migration`; sweep enam role sebelum dan sesudah identik. **LULUS 28 Des 2026** (bukti di berkas 05, TP-1) |
 | G2 | TP-2: tes hijau; persetujuan Owner untuk `apply_migration`; Owner mengubah paket tenant uji dari panel dan mencatat pembayaran uji (daftar periksa pada bagian 7a). **Sebagian lulus 28 Des 2026:** tes lokal hijau, migrasi diterapkan dan diverifikasi di hosted (bukti di berkas 05); **menunggu** daftar periksa 7a oleh Owner, yang baru bisa dijalankan sesudah panel baru tampil (branch digabung ke `main` atau lewat Preview) |
 | G3 | TP-3: tes SQL batas-tepat, 12 mutasi, pengukuran impor 1.500 bahan; penerapan pada jendela tenang dengan saklar `false`; uji asap pada fixture; baru `true`. **Sebagian lulus 29 Des 2026:** tes SQL lokal (157 asersi, konkurensi dua sesi, rollback), 25 mutasi tertangkap, pengukuran impor selesai; migrasi diterapkan ke hosted dengan saklar `false` atas persetujuan Owner, data dan fungsi lama tidak berubah, 50 dari 50 asersi perilaku lulus pada fixture dalam transaksi yang dibatalkan (termasuk redeem undangan asli), sapuan 8 tenant aktif 0 penolakan, advisor 161 tidak berubah, sweep enam role identik (bukti di berkas 05); **menunggu** daftar periksa 7b oleh Owner dan keputusan menyalakan saklar |
-| G4 | TP-4 dan TP-5: tes dan e2e hijau; tinjauan visual tiga viewport |
+| G4 | TP-4 dan TP-5: tes dan e2e hijau; tinjauan visual tiga viewport. **TP-4 sebagian lulus 29 Des 2026:** `npm test` 821 tes, lint 0 galat, build, e2e Playwright (Desktop Chrome, Pixel 7, ditambah tablet 768) hijau, 30 dari 30 mutan tertangkap, tangkapan layar tiga viewport ditinjau; **menunggu** tinjauan visual Owner (daftar periksa 7c) dan keputusan celah PL-13 (dashboard); TP-5 belum dikerjakan |
 | G5 | Persetujuan Owner untuk mendorong ke `main` (Production Vercel) |
 
 NO-GO otomatis bila: sweep enam role menunjukkan respons >= 400 atau galat konsol baru; penolakan `PLAN_LIMIT` muncul pada tenant grandfathered; atau tes baseline turun.
@@ -134,6 +134,18 @@ Migrasi TP-3 sudah ada di database bersama (29 Des 2026) dan pesan galat baru di
 4. Kasir: pada tenant uji (UMKM) kirim transaksi POS; berhasil. (Uji batas 165 per hari tidak disarankan pada hosted; sudah diuji lokal.)
 5. Matikan saklar: penolakan hilang seketika. Periksa kartu "Riwayat saklar" memuat dua perubahan terakhir dengan arah nilai benar.
 6. Pastikan akhir pemeriksaan saklar **MATI**; hapus tenant uji (konfirmasi ketik nama).
+
+## 7c. Daftar periksa TP-4 (tinjauan Owner, tanpa menyalakan saklar)
+
+Berlaku setelah branch `feat/plans-owner-view` tampil di Preview Vercel atau digabung ke `main` (butuh persetujuan). Semua langkah hanya membaca; Preview memakai database yang sama dengan Production, tetapi kode TP-4 tidak menulis apa pun selain yang sudah dilakukan aplikasi (login).
+
+1. Masuk sebagai Owner (bukan Superadmin). Menu "Langganan" ada di bawah "Kelola Akun". Buka: paket tertulis **Custom**, status **Aktif**, "Tanpa akhir periode (sesuai kontrak)", lima meter berstatus "tanpa batas", fitur Transfer Central dan Alur PO **Termasuk**. Tidak ada banner.
+2. Bandingkan angka pemakaian (cabang aktif, akun aktif, resep, bahan, transaksi kasir hari ini) dengan yang Anda ketahui dari Dashboard dan Kelola Akun. Selisih besar dilaporkan sebagai temuan (acuan: CX-PLAN-17, "meter cocok dengan SQL").
+3. Masuk sebagai Head Bar dan Bar (akun demo): menu tidak berubah dibanding sebelumnya (saklar mati dan paket Custom), tidak ada menu "Langganan", dan membuka `/dashboard/langganan` langsung mengalihkan ke halaman "Akses Dibatasi".
+4. Di ponsel (atau lebar 412 px): halaman Langganan tidak bergeser ke samping, meter bertumpuk satu kolom, teks tidak terpotong.
+5. Kelola Akun: tombol "Undang Akun" aktif (paket tanpa batas akun). Tidak ada pesan batas.
+6. **Hanya bila Owner ingin melihat tampilan paket nyata:** pada tenant uji disposable, ubah paket ke UMKM lewat panel Superadmin dan nyalakan saklar sebentar sesuai 7b; ulangi langkah 1 sampai 3 (menu Mutasi Gudang dan Permintaan PO hilang bagi Head Bar, meter terisi, "Penuh" berwarna kuning, banner kuota muncul bila order hari ini >= 120). Matikan saklar lagi; hapus tenant uji.
+7. Catat celah PL-13: dashboard Head Bar masih memuat tombol "Minta Barang" dan kartu PO untuk tenant UMKM (terlihat pada langkah 6). Putuskan apakah dibereskan.
 
 ## 8. Hal yang tidak diuji pada tahap dokumen
 

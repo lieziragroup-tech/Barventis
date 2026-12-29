@@ -17,6 +17,8 @@ import RoleSpotlightGuide from './RoleSpotlightGuide';
 import UrgentRecapModal from './UrgentRecapModal';
 import { buildUrgentRecap } from '../services/modules/urgentRecapUtils';
 import WidgetErrorBoundary from './WidgetErrorBoundary';
+import PlanBanner from './PlanBanner';
+import { useEntitlements } from '../hooks/useEntitlements';
 import barventisIcon from '../assets/barventis-icon.png';
 
 function getNavTourSlug(toPath = '') {
@@ -288,14 +290,21 @@ export default function DashboardLayout() {
 
   const hasAccess = (allowedRoles) => allowedRoles.includes(role) || allowedRoles.includes(rawRole);
 
+  // Paket (TP-4): menu fitur yang tidak ada di paket disembunyikan. Gagal terbuka: tanpa data paket semua menu tampil.
+  const { hiddenFeatures: planHiddenFeatures } = useEntitlements({ enabled: isTenant });
+  const hiddenFeatureKey = planHiddenFeatures.join(',');
+  const hideTransferNav = planHiddenFeatures.includes('central_ibt');
+  const hidePoNav = planHiddenFeatures.includes('po_flow');
+
   const sidebarGroups = useMemo(() => getSidebarGroupsForRole({
     role,
     isHeadBarUser,
     isSuperAdmin,
     isTenant,
     basePath,
-    canAccessSettings: hasAccess(['Admin / Owner', 'Owner'])
-  }), [role, isHeadBarUser, isSuperAdmin, isTenant, basePath, rawRole]);
+    canAccessSettings: hasAccess(['Admin / Owner', 'Owner']),
+    hiddenFeatures: hiddenFeatureKey ? hiddenFeatureKey.split(',') : []
+  }), [role, isHeadBarUser, isSuperAdmin, isTenant, basePath, rawRole, hiddenFeatureKey]);
 
   const activePageTitle = (() => {
     const pathname = location.pathname;
@@ -1036,6 +1045,8 @@ export default function DashboardLayout() {
           )}
         </header>
 
+        {isTenant && <PlanBanner basePath={basePath} enabled={isTenant} />}
+
         <section data-tour="main-workspace" className="flex-1 overflow-y-auto pb-24 lg:pb-6 relative p-3 md:p-8 pb-32 md:pb-16">
           <AnimatePresence mode="wait">
             <motion.div
@@ -1062,7 +1073,7 @@ export default function DashboardLayout() {
           aria-label="Navigasi Cepat Mobile"
           className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[var(--bg-secondary)]/95 backdrop-blur-md border-t border-[var(--border)] px-2 pt-1.5 pb-[calc(6px+env(safe-area-inset-bottom))] shadow-[0_-4px_20px_rgba(45,42,38,0.06)]"
         >
-          <div className="grid grid-cols-5 gap-1 max-w-md mx-auto">
+          <div className="grid grid-flow-col auto-cols-fr gap-1 max-w-md mx-auto">
             <NavLink
               data-tour="mob-dashboard"
                   to={basePath}
@@ -1082,6 +1093,7 @@ export default function DashboardLayout() {
 
             {role === 'Central' ? (
               <>
+                {!hideTransferNav && (
                 <NavLink
                   data-tour="mob-transfer"
                   to={`${basePath}/transfer`}
@@ -1095,6 +1107,8 @@ export default function DashboardLayout() {
                   <ArrowRightLeft size={18} strokeWidth={2} />
                   <span className="text-[10px] mt-0.5 leading-tight truncate">Mutasi ke Cabang</span>
                 </NavLink>
+                )}
+                {!hidePoNav && (
                 <NavLink
                   data-tour="mob-invoicing"
                   to={`${basePath}/procurement?tab=invoicing`}
@@ -1108,6 +1122,7 @@ export default function DashboardLayout() {
                   <ShoppingCart size={18} strokeWidth={2} />
                   <span className="text-[10px] mt-0.5 leading-tight truncate">PO Central</span>
                 </NavLink>
+                )}
                 <NavLink
                   data-tour="mob-stock-ledger"
                   to={`${basePath}/sistem?tab=stock-ledger`}
@@ -1124,6 +1139,7 @@ export default function DashboardLayout() {
               </>
             ) : role === 'Purchasing' ? (
               <>
+                {!hidePoNav && (
                 <NavLink
                   to={`${basePath}/procurement?tab=invoicing`}
                   className={({ isActive }) =>
@@ -1138,6 +1154,7 @@ export default function DashboardLayout() {
                   <ShoppingCart size={18} strokeWidth={2} />
                   <span className="text-[10px] mt-0.5 leading-tight truncate">Pembuatan PO</span>
                 </NavLink>
+                )}
                 <NavLink
                   to={`${basePath}/procurement?tab=marketlist`}
                   className={({ isActive }) =>

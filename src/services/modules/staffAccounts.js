@@ -1,4 +1,5 @@
 import { supabase } from '../../lib/supabase';
+import { parsePlanError, planErrorMessage } from '../planErrors';
 
 export const OPERATIONAL_ROLES = ['Head Bar', 'Bar', 'Central', 'Purchasing'];
 
@@ -38,7 +39,11 @@ export const staffAccounts = {
       },
     });
     if (error || !data?.user) {
-      throw new Error('Pendaftaran gagal. Periksa email, kata sandi, dan apakah undangan masih berlaku.');
+      // Bila Auth meneruskan penolakan paket, tampilkan penjelasannya. Auth sering menyamarkan galat trigger sebagai
+      // "Database error saving new user"; karena itu pesan umum menyebut kemungkinan batas akun paket (UNKNOWN penyebab pastinya).
+      const plan = parsePlanError(error);
+      if (plan) throw new Error(planErrorMessage(plan));
+      throw new Error('Pendaftaran gagal. Periksa email, kata sandi, dan apakah undangan masih berlaku. Bila semuanya sudah benar, hubungi pemilik restoran: batas akun pada paket mungkin sudah tercapai.');
     }
     return Boolean(data.session);
   },

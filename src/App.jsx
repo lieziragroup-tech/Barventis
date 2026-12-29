@@ -41,6 +41,7 @@ const WasteLogs = lazyWithRetry(() => import('./pages/shared/WasteLogs'));
 const UsageRecap = lazyWithRetry(() => import('./pages/shared/UsageRecap'));
 const BeritaAcaraMonthly = lazyWithRetry(() => import('./pages/shared/BeritaAcaraMonthly'));
 const OwnerAccounts = lazyWithRetry(() => import('./pages/owner/OwnerAccounts'));
+const Subscription = lazyWithRetry(() => import('./pages/shared/Subscription'));
 const OwnerMonitorHub = lazyWithRetry(() => import('./pages/shared/OwnerMonitorHub'));
 const PosUpload = lazyWithRetry(() => import('./pages/shared/PosUpload'));
 const SoGlassAndTool = lazyWithRetry(() => import('./pages/shared/SoGlassAndTool'));
@@ -238,6 +239,7 @@ export default function App() {
           <Route path="excel-cost-control" element={<ProtectedRoute allowedRoles={COST_REPORT_ROLES}><RouteErrorBoundary><CostControl /></RouteErrorBoundary></ProtectedRoute>} />
           <Route path="excel-berita-acara" element={<ProtectedRoute allowedRoles={COST_REPORT_ROLES}><RouteErrorBoundary><BeritaAcaraMonthly /></RouteErrorBoundary></ProtectedRoute>} />
           <Route path="kelola-akun" element={<ProtectedRoute allowedRoles={ADMIN_ROLES}><RouteErrorBoundary><OwnerAccounts /></RouteErrorBoundary></ProtectedRoute>} />
+          <Route path="langganan" element={<ProtectedRoute allowedRoles={ADMIN_ROLES}><RouteErrorBoundary><Subscription /></RouteErrorBoundary></ProtectedRoute>} />
           <Route path="pantauan" element={<ProtectedRoute allowedRoles={['Admin / Owner', 'Admin  Owner', 'Owner', 'Super Admin', 'SuperAdmin']}><RouteErrorBoundary><OwnerMonitorHub /></RouteErrorBoundary></ProtectedRoute>} />
           <Route path="pos-upload" element={<ProtectedRoute allowedRoles={['Head Bar']}><RouteErrorBoundary><PosUpload /></RouteErrorBoundary></ProtectedRoute>} />
           <Route path="excel-split-bahan" element={<ProtectedRoute allowedRoles={DAILY_INVENTORY_ROLES}><RouteErrorBoundary><ZeroWasteSplitAndBarcode mode="SPLIT" /></RouteErrorBoundary></ProtectedRoute>} />
