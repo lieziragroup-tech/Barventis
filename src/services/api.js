@@ -17,6 +17,7 @@ import { buildLocationCostMap } from './stockLedgerView';
 import { packPoNotes, unpackPoNotes } from './modules/poNotes';
 import { storeLog } from './activityLogService';
 import { calculateUsageVariance } from './varianceCalculator';
+import { describeDbError, friendlyPlanError } from './planErrors';
 import { getJakartaDayBounds, hasComparableExpectedQuantity, summarizeExpectedUsage } from './expectedUsageCoverage';
 import { getLocalDateISO, calculateInferredFullFromBroken, getBrokenUnitLabel, isBrokenTrackingEnabled } from './dailyInventoryMath';
 
@@ -1068,7 +1069,7 @@ export const api = {
     });
     if (error) {
       if (error.code === 'PGRST202') throw new Error('Migrasi impor ESB belum terpasang. File belum disimpan.');
-      throw error;
+      throw friendlyPlanError(error);
     }
 
     return {
@@ -2119,7 +2120,7 @@ export const api = {
     const { data, error } = await supabase.rpc('dispatch_branch_shipment_v15', {
       p_from: branchId, p_to: null, p_items: [], p_notes: null, p_request: txId,
     });
-    if (error) throw new Error('Gagal mengirim permintaan barang: ' + error.message);
+    if (error) throw new Error(describeDbError(error, 'Gagal mengirim permintaan barang: '));
     return Array.isArray(data) ? data[0] : data;
   },
 
@@ -2444,7 +2445,7 @@ export const api = {
       .select('*')
       .single();
 
-    if (recipeErr) throw new Error("Gagal membuat resep: " + recipeErr.message);
+    if (recipeErr) throw new Error(describeDbError(recipeErr, 'Gagal membuat resep: '));
 
     // 3. Insert Ingredients
     const rowsToInsert = ingredientRows.map(row => ({
@@ -2874,7 +2875,7 @@ export const api = {
         material_id, qty: Number(qty), unit_price: Number(unit_price)
       }))
     });
-    if (error) throw new Error('Gagal membuat PO: ' + error.message);
+    if (error) throw new Error(describeDbError(error, 'Gagal membuat PO: '));
     const formattedTotal = new Intl.NumberFormat('id-ID').format(invoice.total);
     await logAudit('CREATE_PO', `Membuat PO ${invoice.invoice_no} senilai Rp${formattedTotal}. Lokasi: ${invoice.location}.`);
     return invoice;
@@ -3270,19 +3271,8 @@ export const api = {
     const userId = await getActiveUserId();
     const nowStr = todayWIB();
 
-    // Check transaction limit (Maks 50 transaksi / hari)
-    let countQ = supabase
-      .from('pos_orders')
-      .select('*', { count: 'exact', head: true })
-      .eq('tenant_id', tenantId)
-      .gte('created_at', `${nowStr}T00:00:00Z`)
-      .lte('created_at', `${nowStr}T23:59:59Z`);
-    if (branchId) countQ = countQ.eq('branch_id', branchId);
-    const { count, error: countErr } = await countQ;
-
-    if (!countErr && count >= 50) {
-      throw new Error('Batas transaksi POS harian (50) telah tercapai untuk paket Langkah Awal. Silakan upgrade paket atau beli Add-On untuk limit yang lebih besar.');
-    }
+    // Batas transaksi harian ditegakkan di server (trigger pos_orders, TP-3, saklar plan_settings.enforcement_enabled),
+    // dengan hari WIB dan buffer paket. Klien tidak lagi menghitung sendiri.
 
     const orderNo = `ORD-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 1000)}`;
 
@@ -3408,7 +3398,7 @@ export const api = {
 
     if (checkoutErr) {
       console.error("Checkout failed:", checkoutErr);
-      return { success: false, error: checkoutErr.message };
+      return { success: false, error: describeDbError(checkoutErr) };
     }
 
     if (customerName) {
@@ -6900,7 +6890,7 @@ export const api = {
       .select()
       .single();
 
-    if (error) throw new Error('Gagal membuat cabang: ' + error.message);
+    if (error) throw new Error(describeDbError(error, 'Gagal membuat cabang: '));
 
     let cloneSummary = null;
     if (clone_from_branch_id && (clone_options.materials || clone_options.suppliers || clone_options.recipes)) {
@@ -6935,7 +6925,7 @@ export const api = {
       .select()
       .single();
 
-    if (error) throw new Error('Gagal memperbarui cabang: ' + error.message);
+    if (error) throw new Error(describeDbError(error, 'Gagal memperbarui cabang: '));
     await logAudit('UPDATE_BRANCH', `Memperbarui cabang "${data.name}".`);
     return data;
   },
@@ -7191,7 +7181,7 @@ export const api = {
     const { data, error } = await supabase.rpc('dispatch_branch_shipment_v15', {
       p_from: fromBranchId, p_to: toBranchId, p_items: items, p_notes: notes,
     });
-    if (error) throw new Error('Gagal mengirim stok ke cabang: ' + error.message);
+    if (error) throw new Error(describeDbError(error, 'Gagal mengirim stok ke cabang: '));
     return data;
   },
 

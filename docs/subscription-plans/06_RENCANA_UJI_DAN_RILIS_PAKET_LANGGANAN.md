@@ -73,6 +73,8 @@ Setiap mutasi diterapkan pada salinan, dijalankan terhadap tes terkait, lalu dik
 | MUT-PL-15 | Beri klien hak tulis, buka kebijakan baca, atau matikan RLS pada `plan_setting_changes` | CX-PLAN-19, skenario J dan L |
 | MUT-PL-16 | Lewati panggilan tanpa perubahan nilai, tukar nilai lama dan baru, atau catat pelaku acak | CX-PLAN-19, skenario K |
 
+Pemetaan TP-3 (dijalankan 29 Des 2026 oleh `bash supabase/tests/plans-enforce/run.sh --mutations`, 25 dari 25 tertangkap, rincian di berkas 05): MUT-PL-1 = `ge_to_gt` (asersi B2); MUT-PL-2 = `rows_not_names` (D3) dan `case_sensitive_names` (E3); MUT-PL-3 = `reactivate_materials` (E10); MUT-PL-4 = `utc_day` (F1); MUT-PL-5 = `no_lock` (konkurensi dua sesi); MUT-PL-6 = `no_central_gate` (P1); MUT-PL-7 = `grace_blocks` (S2); MUT-PL-10 = `no_saklar_limit` (A1) dan `no_saklar_feature` (P10). Mutasi TP-3 tambahan yang tidak punya ID: gerbang PO, reaktivasi akun dan resep, hitungan nama pada baris tidak aktif atau terhapus lunak, penghitungan edit baris aktif, pengecualian `ON CONFLICT` redeem, batas NULL, buffer (diabaikan atau dibulatkan ke atas), pesan batas, SUSPENDED (dihapus atau dipindah sesudah batas NULL), fitur gagal terbuka, dan pencabutan EXECUTE.
+
 ## 5. Gerbang GO / NO-GO
 
 | Gerbang | Syarat |
@@ -80,7 +82,7 @@ Setiap mutasi diterapkan pada salinan, dijalankan terhadap tes terkait, lalu dik
 | G0 | D-P1 sampai D-P11 terjawab atau default disetujui |
 | G1 | TP-1: tes SQL, vitest, `npm test`, lint, build hijau; mutasi gagal sesuai harapan; persetujuan Owner untuk `apply_migration`; sweep enam role sebelum dan sesudah identik. **LULUS 28 Des 2026** (bukti di berkas 05, TP-1) |
 | G2 | TP-2: tes hijau; persetujuan Owner untuk `apply_migration`; Owner mengubah paket tenant uji dari panel dan mencatat pembayaran uji (daftar periksa pada bagian 7a). **Sebagian lulus 28 Des 2026:** tes lokal hijau, migrasi diterapkan dan diverifikasi di hosted (bukti di berkas 05); **menunggu** daftar periksa 7a oleh Owner, yang baru bisa dijalankan sesudah panel baru tampil (branch digabung ke `main` atau lewat Preview) |
-| G3 | TP-3: tes SQL batas-tepat, 12 mutasi, pengukuran impor 1.500 bahan; penerapan pada jendela tenang dengan saklar `false`; uji asap pada fixture; baru `true` |
+| G3 | TP-3: tes SQL batas-tepat, 12 mutasi, pengukuran impor 1.500 bahan; penerapan pada jendela tenang dengan saklar `false`; uji asap pada fixture; baru `true`. **Sebagian lulus 29 Des 2026:** tes SQL lokal (157 asersi, konkurensi dua sesi, rollback), 25 mutasi tertangkap, dan pengukuran impor selesai di branch `feat/plans-enforce-limits` (bukti di berkas 05); **menunggu** persetujuan Owner untuk `apply_migration`, uji asap hosted pada fixture dalam transaksi dibatalkan, dan daftar periksa 7b |
 | G4 | TP-4 dan TP-5: tes dan e2e hijau; tinjauan visual tiga viewport |
 | G5 | Persetujuan Owner untuk mendorong ke `main` (Production Vercel) |
 
@@ -121,6 +123,17 @@ Catatan: migrasi TP-2 sudah ada di database bersama, tetapi panel baru hanya ter
 7. Tab Audit: filter aksi `SET_TENANT_PLAN`, `RECORD_SUBSCRIPTION_PAYMENT`, `VOID_SUBSCRIPTION_PAYMENT`, `SET_LIMIT_OVERRIDES` masing-masing menampilkan baris sesuai langkah di atas.
 8. Saklar penegakan: nyalakan dan matikan kembali (konfirmasi muncul). Selama TP-3 belum terpasang saklar hanya menyimpan nilai; pastikan akhirnya **MATI**. Migrasi TP-2.1 sudah diterapkan di hosted (29 Des 2026): buka "Riwayat saklar (5 terakhir)" di kartu saklar; kedua perubahan tadi muncul dengan waktu WIB dan arah nilai yang benar, terbaru di atas. Bila kartu itu justru menampilkan "Riwayat belum dapat dimuat.", pembacaan tabel jejak lewat PostgREST gagal (belum diuji sesi ini): laporkan, jangan abaikan.
 9. Hapus tenant uji lewat Hapus (konfirmasi ketik nama): berhasil, dan langganan serta pembayarannya ikut terhapus (PL-11).
+
+## 7b. Daftar periksa TP-3 (setelah migrasi diterapkan, saklar masih MATI)
+
+Dilakukan Owner pada tenant uji disposable (bukan tenant demo atau produksi). Saklar penegakan bersifat global: **selama saklar menyala, seluruh tenant diperiksa**. Tenant yang ada semuanya CUSTOM tanpa batas dan hanya SUSPENDED yang dapat menolak mereka; tenant tanpa langganan tidak dibatasi. Nyalakan hanya sebentar dan matikan lagi bila ada kejutan.
+
+1. Tenant uji paket UMKM dengan satu cabang. Saklar MATI: tambah cabang ke-2 berhasil (uji bahwa penegakan belum aktif). Hapus cabang ke-2.
+2. Nyalakan saklar dari kartu saklar panel Superadmin (konfirmasi muncul). Tambah cabang ke-2 pada tenant uji: ditolak dengan pesan "Batas cabang aktif pada paket Anda (1) sudah tercapai" tanpa teks mentah `PLAN_LIMIT`.
+3. Ubah tenant uji ke RESTO: cabang ke-2 dan ke-3 berhasil, ke-4 ditolak. Buat transfer Central dan PO: berhasil. Kembalikan ke UMKM: transfer Central dan PO ditolak dengan pesan fitur; data lama tetap ada dan dapat dibaca.
+4. Kasir: pada tenant uji (UMKM) kirim transaksi POS; berhasil. (Uji batas 165 per hari tidak disarankan pada hosted; sudah diuji lokal.)
+5. Matikan saklar: penolakan hilang seketika. Periksa kartu "Riwayat saklar" memuat dua perubahan terakhir dengan arah nilai benar.
+6. Pastikan akhir pemeriksaan saklar **MATI**; hapus tenant uji (konfirmasi ketik nama).
 
 ## 8. Hal yang tidak diuji pada tahap dokumen
 

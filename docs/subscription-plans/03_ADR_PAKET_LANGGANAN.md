@@ -65,6 +65,13 @@ Tanggal: 26 Des 2026. Penulis: Ayling. Format: Konteks, Keputusan, Trade-off, Da
 **Trade-off.** Satu tabel dan satu trigger tambahan, dan jejak saklar tidak muncul di tab Audit (panel menampilkan lima perubahan terakhir di kartu saklar). Opsi A ditolak karena menyentuh tabel immutable yang dipakai semua modul, mengubah batasan yang diandalkan pembaca audit lain, dan sulit di-rollback.
 **Dampak.** Rollback tidak pernah menghapus riwayat: tabel hanya di-DROP bila kosong, sebaliknya dipertahankan bersama pelindungnya. Tabel tanpa `tenant_id` tidak ikut terhapus saat tenant dihapus permanen. Bila kelak ada pengaturan global kedua, tabel ini sudah memuat kolom `key`.
 
+## ADR-P10: Penegakan lewat trigger generik; hanya order kasir yang diserialkan; nama dicari malas
+
+- **Konteks.** TP-3 menegakkan lima batas dan dua fitur di server. Jalur tulis ke tabel berbatas banyak (klon cabang, impor ESB, redeem undangan, sinkron kasir), jadi menaruh pemeriksaan di tiap RPC mudah terlewat. Impor bahan massal menjalankan trigger per baris.
+- **Keputusan.** Dua fungsi trigger generik (`bv2_plan_limit_trg`, `bv2_plan_feature_trg`) memilih sumber dari `TG_ARGV`, tujuh trigger BEFORE ROW pada tabelnya (bukan pada RPC). Kunci advisory per tenant hanya untuk `pos_orders`. Untuk bahan dan resep, nama diteruskan ke `bv2_assert_plan_limit(p_tenant, p_resource, p_name)` dan pencarian "nama sudah aktif" baru berjalan setelah batas numerik diketahui ada. Status SUSPENDED diperiksa sebelum pengembalian batas NULL. Fitur yang kuncinya hilang ditolak.
+- **Trade-off jujur.** Trigger pada tabel menangkap semua jalur tulis termasuk fungsi definer, tetapi pesan galat lewat `auth.users` (redeem undangan) mungkin disamarkan Supabase Auth (`UNKNOWN`). Tidak menyerialkan cabang, akun, resep, dan bahan menghemat penguncian pada impor massal dan menerima kemungkinan melampaui batas satu atau dua baris pada tabrakan tepat di slot terakhir. Pencarian malas membuat 10 tenant CUSTOM tanpa batas tidak membayar biaya per baris, dengan harga satu tanda tangan fungsi yang lebih lebar daripada blueprint awal.
+- **Dampak.** Rollback adalah drop trigger lalu fungsi tanpa menyentuh data; saklar `false` menghentikan seluruh penegakan seketika. Setiap jalur baru yang menulis ke tabel berbatas otomatis tercakup; jalur baru yang menulis `invoices` selain PO memerlukan pembeda (lihat blueprint bagian 5).
+
 ## Fitur yang ditolak (barventis-architect, YAGNI)
 
 | Fitur | Alasan |

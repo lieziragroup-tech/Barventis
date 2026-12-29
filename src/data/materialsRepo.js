@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { friendlyPlanError } from '../services/planErrors';
 
 const SHELF_LIFE_STORAGE_PREFIX = 'barventis_mat_shelf_life_';
 const V9_META_STORAGE_PREFIX = 'barventis_mat_v9_meta_';
@@ -249,7 +250,7 @@ export const materialsRepo = {
           is_prep_output: basePayload.is_prep_output
         };
       }
-      throw insertErr;
+      throw friendlyPlanError(insertErr);
     }
   },
 
@@ -310,7 +311,7 @@ export const materialsRepo = {
           is_prep_output: updates.is_prep_output
         };
       }
-      throw updateErr;
+      throw friendlyPlanError(updateErr);
     }
   },
 
