@@ -1,109 +1,34 @@
-import { getSidebarGroupsForRole } from '../config/sidebarMenuConfig';
+import { findActiveNavItem, getNavTourSlug, getSidebarGroupsForRole } from '../config/sidebarMenuConfig';
 import { useState, useEffect, useRef, useMemo } from 'react';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { 
-  LogOut, Bell, X, RefreshCw, Menu,
-  LayoutDashboard, ClipboardList, UploadCloud,
-  Tag, ShoppingCart, Boxes, Package,
-  Calculator, Settings, Wrench, Building2, Layout, Edit, MonitorSmartphone, BookOpen, Clock, Box, Scissors, FileSpreadsheet, Warehouse, Trash2, ArrowRightLeft, Store, Pin, PinOff, Users
-} from 'lucide-react';
+import { LogOut, Bell, X, RefreshCw, Menu, Edit, BookOpen, Store, Pin, PinOff } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useData } from '../contexts/DataContext';
 import { api } from '../services/api';
 import { supabase } from '../lib/supabase';
-import ContextualFloatingNav from './ContextualFloatingNav';
+import MobileTabBar from './MobileTabBar';
 import RoleSpotlightGuide from './RoleSpotlightGuide';
 import UrgentRecapModal from './UrgentRecapModal';
 import { buildUrgentRecap } from '../services/modules/urgentRecapUtils';
 import WidgetErrorBoundary from './WidgetErrorBoundary';
 import barventisIcon from '../assets/barventis-icon.png';
 
-function getNavTourSlug(toPath = '') {
-  const s = String(toPath || '').toLowerCase();
-  if (s.includes('daily-inventory')) return 'daily-inventory';
-  if (s.includes('olah-bahan') || s.includes('simple-prep')) return 'olah-bahan';
-  if (s.includes('tab=marketlist')) return 'marketlist';
-  if (s.includes('tab=pembelian')) return 'pembelian';
-  if (s.includes('procurement') || s.includes('invoicing')) return 'invoicing';
-  if (s.includes('transfer')) return 'transfer';
-  if (s.includes('pricing-cogs')) return 'pricing-cogs';
-  if (s.includes('so-glass-tool')) return 'so-glass-tool';
-  if (s.includes('opname-assets')) return 'opname-assets';
-  if (s.includes('cost-control') || s.includes('cost-report')) return 'cost-control';
-  if (s.includes('berita-acara')) return 'berita-acara';
-  if (s.includes('tab=stock-ledger')) return 'stock-ledger';
-  if (s.includes('tab=admin') || s.includes('/sistem')) return 'admin';
-  return 'dashboard';
-}
-
-
-const DEFAULT_HUB_TABS = {
-  '/dashboard/procurement': 'invoicing',
-  '/dashboard/daily-inventory': 'bahan',
-  '/dashboard/pricing-cogs': 'cogs-all',
-  '/dashboard/sistem': 'stock-ledger',
-};
-
-const ROLE_SIDEBAR_CONFIG = {
-  Central: {
-    groupTitle: 'Divisi Central & Logistik',
-    items: (basePath) => [
-      { to: basePath, exact: true, label: 'Dashboard Central', subtitle: 'Arus barang masuk, keluar & tujuan mutasi', icon: LayoutDashboard },
-      { to: `${basePath}/transfer`, label: 'Mutasi ke Cabang', subtitle: 'Distribusi stok dari Central ke cabang tujuan', icon: ArrowRightLeft },
-      { to: `${basePath}/procurement?tab=invoicing`, label: 'PO Central', subtitle: 'Pantau PO Central & penerimaan barang', icon: ShoppingCart },
-      { to: `${basePath}/sistem?tab=stock-ledger`, label: 'Stok', subtitle: 'Pantau stok Central & seluruh cabang', icon: Boxes },
-    ],
-  },
-  Purchasing: {
-    groupTitle: 'Divisi Purchasing & PO',
-    items: (basePath) => [
-      { to: `${basePath}/procurement?tab=invoicing`, label: 'Pembuatan PO', subtitle: 'Proses PO, chat WA supplier & selesaikan PO', icon: ShoppingCart },
-      { to: basePath, exact: true, label: 'Total PO Bulanan', subtitle: 'Ringkasan total nilai & dokumen PO bulan ini', icon: LayoutDashboard },
-      { to: `${basePath}/procurement?tab=marketlist`, label: 'Komparasi Harga', subtitle: 'Analisis efisiensi harga & kualitas supplier', icon: Tag },
-      { to: `${basePath}/procurement?tab=pembelian`, label: 'Supplier', subtitle: 'Direktori master supplier & pencatatan belanja', icon: Building2 },
-    ],
-  },
-};
-
-const NavItem = ({ to, exact, label, subtitle, icon: Icon, isHovered, onClick , dataTour }) => {
-  const location = useLocation();
-  const tooltipText = subtitle ? `${label} — ${subtitle}` : label;
-
-  const [targetPathname, targetQuery = ''] = String(to || '').split('?');
-  const targetParams = new URLSearchParams(targetQuery);
-  const targetTab = targetParams.get('tab');
-
-  const isQueryMatch = () => {
-    if (!targetTab) {
-      // If link has no ?tab=, avoid matching when current URL explicitly has ?tab=waste or ?tab=berita-acara on daily-inventory
-      const currentTab = new URLSearchParams(location.search).get('tab');
-      if (targetPathname.endsWith('/daily-inventory') && (currentTab === 'waste' || currentTab === 'berita-acara')) {
-        return false;
-      }
-      if (targetPathname.endsWith('/sistem') && currentTab === 'stock-ledger') {
-        return false;
-      }
-      return true;
-    }
-    const currentTab = new URLSearchParams(location.search).get('tab') || DEFAULT_HUB_TABS[targetPathname] || '';
-    return currentTab === targetTab;
-  };
+const NavItem = ({ to, label, subtitle, icon: Icon, active, isHovered, onClick, dataTour }) => {
+  const tooltipText = subtitle ? `${label}: ${subtitle}` : label;
 
   return (
     <div className="block w-full mb-0.5">
-      <NavLink data-tour={dataTour}
+      <Link
+        data-tour={dataTour}
         to={to}
-        end={exact}
         onClick={onClick}
-        className={({ isActive }) => {
-          const active = isActive && isQueryMatch();
-          return `group flex items-center px-3 py-2 rounded-lg transition-colors duration-150 outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/40 ${
-            active
-              ? 'bg-[var(--accent-glow)] text-[var(--accent)] font-semibold'
-              : 'text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)] font-medium'
-          }`;
-        }}
+        aria-current={active ? 'page' : undefined}
+        className={`group flex items-center px-3 py-2 rounded-lg transition-colors duration-150 outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/40 ${
+          active
+            ? 'bg-[var(--accent-glow)] text-[var(--accent-text)] font-semibold'
+            : 'text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)] font-medium'
+        }`}
         style={{ textDecoration: 'none' }}
         title={tooltipText}
       >
@@ -121,7 +46,7 @@ const NavItem = ({ to, exact, label, subtitle, icon: Icon, isHovered, onClick , 
         >
           {label}
         </span>
-      </NavLink>
+      </Link>
     </div>
   );
 };
@@ -166,6 +91,23 @@ export default function DashboardLayout() {
   const navigate = useNavigate();
 
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  // Hanya untuk dibuka oleh pengguna: fokus pindah ke drawer. Panduan interaktif membuka drawer tanpa memindahkan fokus.
+  const menuOpenerRef = useRef(null);
+  const openMobileMenu = (event) => {
+    menuOpenerRef.current = event.currentTarget;
+    setIsSidebarOpen(true);
+    requestAnimationFrame(() => document.querySelector('#mobile-sidebar button[aria-label="Tutup Menu Sidebar"]')?.focus({ preventScroll: true }));
+  };
+  useEffect(() => {
+    if (!isSidebarOpen) return undefined;
+    const closeOnEscape = (event) => {
+      if (event.key !== 'Escape') return;
+      setIsSidebarOpen(false);
+      menuOpenerRef.current?.focus({ preventScroll: true });
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [isSidebarOpen]);
   const [spotlightMode, setSpotlightMode] = useState('idle');
   const [isHovered, setIsHovered] = useState(false);
   const [isSidebarLocked, setIsSidebarLocked] = useState(() => {
@@ -297,30 +239,19 @@ export default function DashboardLayout() {
     canAccessSettings: hasAccess(['Admin / Owner', 'Owner'])
   }), [role, isHeadBarUser, isSuperAdmin, isTenant, basePath, rawRole]);
 
+  // Satu penentu menu aktif untuk judul halaman, sidebar, dan drawer ponsel.
+  const flatItems = sidebarGroups.flatMap((g) => g.items || []);
+  const activeNavItem = findActiveNavItem(flatItems, location.pathname, location.search);
+
   const activePageTitle = (() => {
     const pathname = location.pathname;
-    const currentParams = new URLSearchParams(location.search);
-    const currentTab = currentParams.get('tab');
-    const effectiveTab = currentTab || DEFAULT_HUB_TABS[pathname] || null;
-    const flatItems = sidebarGroups.flatMap((g) => g.items || []);
+    if (activeNavItem) return activeNavItem.label;
 
-    // 1. Cocokkan persis pathname + query tab dari sidebar aktif agar 100% konsisten
-    for (const item of flatItems) {
-      const [itemPath, itemQuery] = String(item.to || '').split('?');
-      if (itemPath !== pathname) continue;
-      if (itemQuery) {
-        const itemTab = new URLSearchParams(itemQuery).get('tab');
-        if (itemTab && itemTab === effectiveTab) return item.label;
-      } else if (!currentTab || itemPath === basePath) {
-        return item.label;
-      }
-    }
-
-    // 2. Cocokkan berdasarkan pathname pada sidebar aktif (jika pengguna berpindah tab di dalam Hub)
+    // Tab di dalam hub yang tidak punya menu sendiri memakai nama menu dengan path yang sama.
     const pathMatch = flatItems.find((item) => String(item.to || '').split('?')[0] === pathname);
     if (pathMatch) return pathMatch.label;
 
-    // 3. Fallback konsisten untuk rute langsung atau rute standalone /excel-*
+    // Rute langsung atau rute standalone /excel-*
     if (isSuperAdmin) {
       if (pathname === '/superadmin/templates') return 'Template POS';
       if (pathname === '/superadmin/logs') return 'Log Audit Sistem';
@@ -328,8 +259,8 @@ export default function DashboardLayout() {
     }
 
     const fallbackTitles = {
-      [basePath]: 'Dashboard',
-      [`${basePath}/daily-inventory`]: 'Daily Inventory',
+      [basePath]: 'Beranda',
+      [`${basePath}/daily-inventory`]: 'Stok Harian',
       [`${basePath}/olah-bahan`]: 'Olah Bahan',
       [`${basePath}/procurement`]: 'Pengadaan & PO',
       [`${basePath}/transfer`]: 'Mutasi Gudang',
@@ -341,21 +272,21 @@ export default function DashboardLayout() {
       [`${basePath}/excel-so-glass-tool`]: 'Gelas & Alat Bar',
       [`${basePath}/excel-so-resto`]: 'Opname Resto',
       [`${basePath}/excel-so-central`]: 'Opname Central',
-      [`${basePath}/excel-daily-bahan`]: 'Daily Inventory',
-      [`${basePath}/excel-daily-beer`]: 'Daily Inventory Beer',
+      [`${basePath}/excel-daily-bahan`]: 'Stok Harian',
+      [`${basePath}/excel-daily-beer`]: 'Stok Harian Beer',
       [`${basePath}/excel-pemakaian-harian`]: 'Rekap Pemakaian',
-      [`${basePath}/excel-marketlist`]: 'Bandingkan Harga',
-      [`${basePath}/excel-pembelian-harian`]: 'Supplier & Rekap',
+      [`${basePath}/excel-marketlist`]: 'Supplier',
+      [`${basePath}/excel-pembelian-harian`]: 'Rekap',
       [`${basePath}/excel-proses-produksi`]: 'Olah Bahan',
       [`${basePath}/excel-menu-pricing`]: 'Menu & Resep',
       [`${basePath}/excel-cogs-beverage`]: 'Menu & Resep',
       [`${basePath}/excel-split-bahan`]: 'Olah Bahan',
-      [`${basePath}/excel-po-bar`]: 'Permintaan PO',
-      [`${basePath}/sistem`]: role === 'Central' ? 'Cek Stok Gudang' : 'Pengaturan',
+      [`${basePath}/excel-po-bar`]: 'PO Cabang',
+      [`${basePath}/sistem`]: role === 'Central' ? 'Stok Gudang' : 'Pengaturan',
       [`${basePath}/penjualan`]: 'Penjualan POS',
     };
 
-    return fallbackTitles[pathname] || 'Dashboard';
+    return fallbackTitles[pathname] || 'Beranda';
   })();
 
   useEffect(() => {
@@ -560,16 +491,15 @@ export default function DashboardLayout() {
               <div className="flex flex-col gap-0.5">
                 {sidebarGroups.map((group, gIdx) => (
                   <NavGroup key={group.id} title={group.title || undefined} isHovered={isSidebarExpanded} isFirst={gIdx === 0}>
-                    {group.items.map((item, idx) => (
+                    {group.items.map((item) => (
                       <NavItem
                         key={`${group.id}-${item.label}`}
                         to={item.to}
-                        exact={item.exact}
                         label={item.label}
                         subtitle={item.subtitle}
                         icon={item.icon}
+                        active={item === activeNavItem}
                         isHovered={isSidebarExpanded}
-                        index={idx}
                         dataTour={`nav-${getNavTourSlug(item.to)}`}
                       />
                     ))}
@@ -742,17 +672,16 @@ export default function DashboardLayout() {
           <div className="flex flex-col gap-0.5">
             {sidebarGroups.map((group, gIdx) => (
               <NavGroup key={`m-${group.id}`} title={group.title || undefined} isHovered={true} isFirst={gIdx === 0}>
-                {group.items.map((item, idx) => (
+                {group.items.map((item) => (
                   <NavItem
                     key={`m-${group.id}-${item.label}`}
                     onClick={() => setIsSidebarOpen(false)}
                     to={item.to}
-                    exact={item.exact}
                     label={item.label}
                     subtitle={item.subtitle}
                     icon={item.icon}
+                    active={item === activeNavItem}
                     isHovered={true}
-                    index={idx}
                     dataTour={`mob-${getNavTourSlug(item.to)}`}
                   />
                 ))}
@@ -781,13 +710,13 @@ export default function DashboardLayout() {
       {/* Main Content Area */}
       <main className="flex-1 flex flex-col h-screen overflow-hidden bg-[var(--bg-primary)]">
         <header data-tour="header-bar" className="flex flex-col border-b border-[var(--border)] bg-[var(--bg-primary)]/90 backdrop-blur-md z-30 shrink-0 px-3.5 py-2.5 sm:px-6 sm:py-3 md:px-7 md:py-3.5">
-          {/* BARIS 1: Hamburger + Judul Halaman Minimalis Satu Baris (Kiri) & Aksi Primer (Kanan) */}
+          {/* BARIS 1: Judul halaman (kiri) & aksi primer (kanan). Di ponsel menu dibuka dari footer. */}
           <div className="flex flex-row items-center justify-between gap-2.5 w-full min-h-[38px]">
             <div className="header-title-sec flex items-center gap-2.5 sm:gap-3 flex-1 min-w-0">
               <button
-                className="btn btn-secondary mobile-menu-btn flex lg:hidden items-center justify-center shrink-0"
+                className={`btn btn-secondary mobile-menu-btn flex lg:hidden items-center justify-center shrink-0 ${isTenant ? 'max-md:!hidden' : ''}`}
                 style={{ width: '36px', height: '36px', minHeight: '36px', padding: 0, borderRadius: '10px' }}
-                onClick={() => setIsSidebarOpen(true)}
+                onClick={openMobileMenu}
                 aria-label="Buka Menu Sidebar"
                 aria-expanded={isSidebarOpen}
                 aria-controls="mobile-sidebar"
@@ -1054,310 +983,9 @@ export default function DashboardLayout() {
         </section>
       </main>
 
-      <ContextualFloatingNav isSidebarOpen={isSidebarOpen} />
-
-      {/* Comforting Mobile Bottom Navigation Bar (< 1024px) */}
       {isTenant && (
-        <nav
-          aria-label="Navigasi Cepat Mobile"
-          className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[var(--bg-secondary)]/95 backdrop-blur-md border-t border-[var(--border)] px-2 pt-1.5 pb-[calc(6px+env(safe-area-inset-bottom))] shadow-[0_-4px_20px_rgba(45,42,38,0.06)]"
-        >
-          <div className="grid grid-cols-5 gap-1 max-w-md mx-auto">
-            <NavLink
-              data-tour="mob-dashboard"
-                  to={basePath}
-              end
-              className={({ isActive }) =>
-                `flex flex-col items-center justify-center py-1 rounded-xl transition-colors ${
-                  isActive ? 'text-[var(--accent)] font-bold bg-[var(--accent-glow)]' : 'text-[var(--text-secondary)] font-medium'
-                }`
-              }
-              style={{ textDecoration: 'none' }}
-            >
-              <LayoutDashboard size={18} strokeWidth={2} />
-              <span className="text-[10px] mt-0.5 leading-tight truncate">
-                {role === 'Central' ? 'Dashboard Central' : role === 'Purchasing' ? 'Total PO Bulanan' : 'Beranda'}
-              </span>
-            </NavLink>
-
-            {role === 'Central' ? (
-              <>
-                <NavLink
-                  data-tour="mob-transfer"
-                  to={`${basePath}/transfer`}
-                  className={({ isActive }) =>
-                    `flex flex-col items-center justify-center py-1 rounded-xl transition-colors ${
-                      isActive ? 'text-[var(--accent)] font-bold bg-[var(--accent-glow)]' : 'text-[var(--text-secondary)] font-medium'
-                    }`
-                  }
-                  style={{ textDecoration: 'none' }}
-                >
-                  <ArrowRightLeft size={18} strokeWidth={2} />
-                  <span className="text-[10px] mt-0.5 leading-tight truncate">Mutasi ke Cabang</span>
-                </NavLink>
-                <NavLink
-                  data-tour="mob-invoicing"
-                  to={`${basePath}/procurement?tab=invoicing`}
-                  className={({ isActive }) =>
-                    `flex flex-col items-center justify-center py-1 rounded-xl transition-colors ${
-                      isActive ? 'text-[var(--accent)] font-bold bg-[var(--accent-glow)]' : 'text-[var(--text-secondary)] font-medium'
-                    }`
-                  }
-                  style={{ textDecoration: 'none' }}
-                >
-                  <ShoppingCart size={18} strokeWidth={2} />
-                  <span className="text-[10px] mt-0.5 leading-tight truncate">PO Central</span>
-                </NavLink>
-                <NavLink
-                  data-tour="mob-stock-ledger"
-                  to={`${basePath}/sistem?tab=stock-ledger`}
-                  className={({ isActive }) =>
-                    `flex flex-col items-center justify-center py-1 rounded-xl transition-colors ${
-                      isActive ? 'text-[var(--accent)] font-bold bg-[var(--accent-glow)]' : 'text-[var(--text-secondary)] font-medium'
-                    }`
-                  }
-                  style={{ textDecoration: 'none' }}
-                >
-                  <Boxes size={18} strokeWidth={2} />
-                  <span className="text-[10px] mt-0.5 leading-tight truncate">Stok</span>
-                </NavLink>
-              </>
-            ) : role === 'Purchasing' ? (
-              <>
-                <NavLink
-                  to={`${basePath}/procurement?tab=invoicing`}
-                  className={({ isActive }) =>
-                    `flex flex-col items-center justify-center py-1 rounded-xl transition-colors ${
-                      isActive && (new URLSearchParams(location.search).get('tab') || 'invoicing') === 'invoicing'
-                        ? 'text-[var(--accent)] font-bold bg-[var(--accent-glow)]'
-                        : 'text-[var(--text-secondary)] font-medium'
-                    }`
-                  }
-                  style={{ textDecoration: 'none' }}
-                >
-                  <ShoppingCart size={18} strokeWidth={2} />
-                  <span className="text-[10px] mt-0.5 leading-tight truncate">Pembuatan PO</span>
-                </NavLink>
-                <NavLink
-                  to={`${basePath}/procurement?tab=marketlist`}
-                  className={({ isActive }) =>
-                    `flex flex-col items-center justify-center py-1 rounded-xl transition-colors ${
-                      isActive && new URLSearchParams(location.search).get('tab') === 'marketlist'
-                        ? 'text-[var(--accent)] font-bold bg-[var(--accent-glow)]'
-                        : 'text-[var(--text-secondary)] font-medium'
-                    }`
-                  }
-                  style={{ textDecoration: 'none' }}
-                >
-                  <Tag size={18} strokeWidth={2} />
-                  <span className="text-[10px] mt-0.5 leading-tight truncate">Komparasi Harga</span>
-                </NavLink>
-                <NavLink
-                  to={`${basePath}/procurement?tab=pembelian`}
-                  className={({ isActive }) =>
-                    `flex flex-col items-center justify-center py-1 rounded-xl transition-colors ${
-                      isActive && new URLSearchParams(location.search).get('tab') === 'pembelian'
-                        ? 'text-[var(--accent)] font-bold bg-[var(--accent-glow)]'
-                        : 'text-[var(--text-secondary)] font-medium'
-                    }`
-                  }
-                  style={{ textDecoration: 'none' }}
-                >
-                  <Building2 size={18} strokeWidth={2} />
-                  <span className="text-[10px] mt-0.5 leading-tight truncate">Supplier</span>
-                </NavLink>
-              </>
-            ) : (role === 'Service' || role === 'Kasir') ? (
-              <>
-                <NavLink
-                  data-tour="mob-daily-inventory"
-                  to={`${basePath}/daily-inventory`}
-                  className={({ isActive }) =>
-                    `flex flex-col items-center justify-center py-1 rounded-xl transition-colors ${
-                      isActive ? 'text-[var(--accent)] font-bold bg-[var(--accent-glow)]' : 'text-[var(--text-secondary)] font-medium'
-                    }`
-                  }
-                  style={{ textDecoration: 'none' }}
-                >
-                  <ClipboardList size={18} strokeWidth={2} />
-                  <span className="text-[10px] mt-0.5 leading-tight truncate">Stok Harian</span>
-                </NavLink>
-                <NavLink
-                  data-tour="mob-opname-assets"
-                  to={`${basePath}/opname-assets`}
-                  className={({ isActive }) =>
-                    `flex flex-col items-center justify-center py-1 rounded-xl transition-colors ${
-                      isActive ? 'text-[var(--accent)] font-bold bg-[var(--accent-glow)]' : 'text-[var(--text-secondary)] font-medium'
-                    }`
-                  }
-                  style={{ textDecoration: 'none' }}
-                >
-                  <Boxes size={18} strokeWidth={2} />
-                  <span className="text-[10px] mt-0.5 leading-tight truncate">Opname</span>
-                </NavLink>
-                <NavLink
-                  to={`${basePath}/daily-inventory?tab=waste`}
-                  className={({ isActive }) =>
-                    `flex flex-col items-center justify-center py-1 rounded-xl transition-colors ${
-                      isActive ? 'text-[var(--accent)] font-bold bg-[var(--accent-glow)]' : 'text-[var(--text-secondary)] font-medium'
-                    }`
-                  }
-                  style={{ textDecoration: 'none' }}
-                >
-                  <Trash2 size={18} strokeWidth={2} />
-                  <span className="text-[10px] mt-0.5 leading-tight truncate">Limbah</span>
-                </NavLink>
-              </>
-            ) : (
-              <>
-                <NavLink
-                  to={`${basePath}/daily-inventory`}
-                  className={({ isActive }) =>
-                    `flex flex-col items-center justify-center py-1 rounded-xl transition-colors ${
-                      isActive ? 'text-[var(--accent)] font-bold bg-[var(--accent-glow)]' : 'text-[var(--text-secondary)] font-medium'
-                    }`
-                  }
-                  style={{ textDecoration: 'none' }}
-                >
-                  <ClipboardList size={18} strokeWidth={2} />
-                  <span className="text-[10px] mt-0.5 leading-tight truncate">Stok Harian</span>
-                </NavLink>
-                <NavLink
-                  data-tour="mob-olah-bahan"
-                  to={`${basePath}/olah-bahan`}
-                  className={({ isActive }) =>
-                    `flex flex-col items-center justify-center py-1 rounded-xl transition-colors ${
-                      isActive ? 'text-[var(--accent)] font-bold bg-[var(--accent-glow)]' : 'text-[var(--text-secondary)] font-medium'
-                    }`
-                  }
-                  style={{ textDecoration: 'none' }}
-                >
-                  <Scissors size={18} strokeWidth={2} />
-                  <span className="text-[10px] mt-0.5 leading-tight truncate">Olah Bahan</span>
-                </NavLink>
-                {role === 'Bar' ? (
-                  <NavLink
-                    to={`${basePath}/opname-assets`}
-                    className={({ isActive }) =>
-                      `flex flex-col items-center justify-center py-1 rounded-xl transition-colors ${
-                        isActive ? 'text-[var(--accent)] font-bold bg-[var(--accent-glow)]' : 'text-[var(--text-secondary)] font-medium'
-                      }`
-                    }
-                    style={{ textDecoration: 'none' }}
-                  >
-                    <Boxes size={18} strokeWidth={2} />
-                    <span className="text-[10px] mt-0.5 leading-tight truncate">Opname</span>
-                  </NavLink>
-                ) : (
-                  <NavLink
-                    to={`${basePath}/procurement`}
-                    className={({ isActive }) =>
-                      `flex flex-col items-center justify-center py-1 rounded-xl transition-colors ${
-                        isActive ? 'text-[var(--accent)] font-bold bg-[var(--accent-glow)]' : 'text-[var(--text-secondary)] font-medium'
-                      }`
-                    }
-                    style={{ textDecoration: 'none' }}
-                  >
-                    <ShoppingCart size={18} strokeWidth={2} />
-                    <span className="text-[10px] mt-0.5 leading-tight truncate">Belanja</span>
-                  </NavLink>
-                )}
-              </>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setIsSidebarOpen(true)}
-              className="flex flex-col items-center justify-center py-1 rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-medium transition-colors"
-            >
-              <Menu size={18} strokeWidth={2} />
-              <span className="text-[10px] mt-0.5 leading-tight truncate">Menu Lain</span>
-            </button>
-          </div>
-        </nav>
+        <MobileTabBar groups={sidebarGroups} onOpenMenu={openMobileMenu} isMenuOpen={isSidebarOpen} />
       )}
-
-      {/* Mobile More Menu (Hidden by default, toggled by BottomNav) */}
-      <div id="mobile-more-menu" className="hidden lg:hidden fixed inset-0 z-[60] bg-[var(--bg-secondary)] flex-col pt-12 pb-24 px-4 overflow-y-auto" style={{ display: 'none' }}>
-        <style>{`
-          #mobile-more-menu:not(.hidden) { display: flex !important; }
-        `}</style>
-        
-        <style>{`
-  /* Bottom Navigation Styles (Mobile) */
-  .bottom-nav {
-    position: fixed;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    height: 65px;
-    background: rgba(255, 255, 255, 0.95);
-    backdrop-filter: blur(10px);
-    border-top: 1px solid var(--border);
-    display: flex;
-    justify-content: space-around;
-    align-items: center;
-    z-index: 9999;
-    padding-bottom: env(safe-area-inset-bottom); /* iPhone X+ support */
-  }
-
-  .bottom-nav-item {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    width: 100%;
-    height: 100%;
-    color: var(--text-secondary);
-    text-decoration: none;
-    font-size: 0.65rem;
-    font-weight: 600;
-    gap: 4px;
-    transition: all 0.2s ease;
-  }
-
-  .bottom-nav-item.active {
-    color: var(--primary);
-  }
-
-  .bottom-nav-item.active .icon-wrap {
-    background: var(--primary-light);
-    color: var(--primary);
-  }
-
-  .bottom-nav-item .icon-wrap {
-    padding: 6px 16px;
-    border-radius: 16px;
-    transition: all 0.2s ease;
-  }
-      `}</style>
-        <button onClick={() => document.getElementById('mobile-more-menu').classList.add('hidden')} className="absolute top-4 right-4 p-2">
-          <X size={24} />
-        </button>
-        <h2 className="text-xl font-bold mb-6">Menu Lainnya</h2>
-        <div className="flex flex-col gap-2">
-          {isTenant && hasAccess(['Owner', 'Bar', 'Kitchen', 'Staff']) && (
-            <NavLink onClick={() => document.getElementById('mobile-more-menu').classList.add('hidden')} to={`${basePath}/pricing-cogs`} className="p-4 rounded-xl bg-[var(--bg-primary)] flex items-center gap-3"><Tag size={20} /> Menu Pricing & COGS</NavLink>
-          )}
-          {isTenant && hasAccess(['Owner', 'Bar', 'Kitchen', 'Staff']) && (
-            <NavLink onClick={() => document.getElementById('mobile-more-menu').classList.add('hidden')} to={`${basePath}/opname-assets`} className="p-4 rounded-xl bg-[var(--bg-primary)] flex items-center gap-3"><Boxes size={20} /> Stock Opname & Aset</NavLink>
-          )}
-          
-          {isTenant && hasAccess(['Owner', 'Bar', 'Staff']) && (
-            <NavLink onClick={() => document.getElementById('mobile-more-menu').classList.add('hidden')} to={`${basePath}/cost-report`} className="p-4 rounded-xl bg-[var(--bg-primary)] flex items-center gap-3"><Calculator size={20} /> Cost Control</NavLink>
-          )}
-          {isTenant && role === 'Admin / Owner' && (
-            <NavLink onClick={() => document.getElementById('mobile-more-menu').classList.add('hidden')}
-              to={`${basePath}/kelola-akun`} className="p-4 rounded-xl bg-[var(--bg-primary)] flex items-center gap-3">
-              <Users size={20} /> Kelola Akun
-            </NavLink>
-          )}
-          {isTenant && hasAccess(['Owner']) && (
-            <NavLink onClick={() => document.getElementById('mobile-more-menu').classList.add('hidden')} to={`${basePath}/sistem`} className="p-4 rounded-xl bg-[var(--bg-primary)] flex items-center gap-3"><Settings size={20} /> Pengaturan & Sistem</NavLink>
-          )}
-          <button onClick={() => { document.getElementById('mobile-more-menu').classList.add('hidden'); logout(); }} className="p-4 rounded-xl bg-red-500/10 text-red-500 mt-4 flex items-center gap-3 text-left"><LogOut size={20} /> Keluar</button>
-        </div>
-      </div>
 
       {loadingData && (
         <div style={{

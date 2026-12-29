@@ -624,7 +624,7 @@ export default function Dashboard() {
               {
                 label: 'Komparasi Harga',
                 icon: <Tag size={14} />,
-                onClick: () => navigate('/dashboard/procurement?tab=marketlist'),
+                onClick: () => navigate('/dashboard/procurement?tab=supplier'),
               },
             ]}
           />
@@ -659,7 +659,7 @@ export default function Dashboard() {
             </button>
             <button
               type="button"
-              onClick={() => navigate('/dashboard/procurement?tab=marketlist')}
+              onClick={() => navigate('/dashboard/procurement?tab=supplier')}
               className="btn btn-secondary flex items-center gap-1.5 text-xs font-semibold px-3 py-2 whitespace-nowrap shrink-0"
             >
               <Tag size={15} />
@@ -667,11 +667,11 @@ export default function Dashboard() {
             </button>
             <button
               type="button"
-              onClick={() => navigate('/dashboard/procurement?tab=pembelian')}
+              onClick={() => navigate('/dashboard/procurement?tab=rekap')}
               className="btn btn-secondary flex items-center gap-1.5 text-xs font-semibold px-3 py-2 whitespace-nowrap shrink-0"
             >
               <Building2 size={15} />
-              <span>Master Supplier & Belanja</span>
+              <span>Rekap Belanja</span>
             </button>
           </div>
         </div>
@@ -723,7 +723,7 @@ export default function Dashboard() {
             </div>
           </div>
 
-          <div className="glass-card kpi-card" onClick={() => navigate('/dashboard/procurement?tab=pembelian')} style={{ cursor: 'pointer' }}>
+          <div className="glass-card kpi-card" onClick={() => navigate('/dashboard/procurement?tab=supplier')} style={{ cursor: 'pointer' }}>
             <div className="kpi-header">
               <span className="kpi-title">Supplier & Bahan Perlu Restock</span>
               <div className="kpi-icon-wrap" style={{ background: lowStockItems.length > 0 ? 'var(--danger-glow)' : 'var(--success-glow)', color: lowStockItems.length > 0 ? 'var(--danger)' : 'var(--success)' }}>
@@ -755,7 +755,7 @@ export default function Dashboard() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => navigate('/dashboard/procurement?tab=marketlist')}
+                  onClick={() => navigate('/dashboard/procurement?tab=supplier')}
                   className="btn btn-secondary text-xs font-semibold px-2.5 py-1.5 whitespace-nowrap shrink-0"
                 >
                   Komparasi Harga

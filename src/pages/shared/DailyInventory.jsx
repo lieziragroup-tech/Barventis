@@ -2482,7 +2482,7 @@ export default function DailyInventory({ category: _category, initialTab, standa
         {/* Slim Docked Action Bar (1-Row, flush above Mobile Bottom Nav, zero overlap) */}
         {activeTab === 'EOD' && !isLocked && (
           <div
-            className="no-print fixed bottom-[60px] left-0 right-0 lg:sticky lg:bottom-3 z-30 px-3 py-2 lg:px-4 lg:py-2.5 lg:rounded-2xl border-t lg:border shadow-sm lg:shadow-lg flex items-center justify-between gap-2"
+            className="no-print fixed bottom-[57px] left-0 right-0 lg:sticky lg:bottom-3 z-30 px-3 py-2 lg:px-4 lg:py-2.5 lg:rounded-2xl border-t lg:border shadow-sm lg:shadow-lg flex items-center justify-between gap-2"
             style={{ background: 'rgba(255, 255, 255, 0.97)', backdropFilter: 'blur(8px)', borderColor: 'var(--border)' }}
           >
             <div className="flex items-center gap-1.5 text-[11px] sm:text-xs min-w-0 truncate">

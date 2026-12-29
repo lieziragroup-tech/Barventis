@@ -15,7 +15,7 @@ const tenant = { id: tenantId, name: 'barventis_qa', company_name: 'Barventis QA
 const test = base.extend<{ actor: typeof profile }>({ actor: [profile, { option: true }] });
 
 const headBarMenus = [
-  'Dashboard', 'Daily Inventory', 'Olah Bahan', 'Permintaan PO', 'Mutasi Gudang',
+  'Beranda', 'Stok Harian', 'Olah Bahan', 'PO Cabang', 'Mutasi Gudang',
   'Stock Ledger', 'Stock Opname', 'Gelas & Alat Bar', 'COGS & Menu Pricing',
   'Upload Penjualan ESB', 'Cost Control', 'Berita Acara',
 ];
@@ -94,7 +94,16 @@ test('Head Bar melihat menu operasional yang ditetapkan', async ({ page, isMobil
   const sidebar = isMobile ? page.getByRole('navigation', { name: 'Menu Sidebar Mobile' }) : page;
   if (isMobile) {
     await expect(sidebar).toHaveCount(0);
-    await page.getByRole('button', { name: 'Buka Menu Sidebar' }).click();
+    const menuButton = page.getByRole('button', { name: 'Buka Menu Sidebar' });
+    await menuButton.click();
+    await expect(sidebar).toBeInViewport();
+    // Fokus masuk ke drawer; Escape menutupnya dan fokus kembali ke tombol Menu.
+    await expect(page.getByRole('button', { name: 'Tutup Menu Sidebar' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    // Playwright tetap menghitung elemen inert, jadi yang diperiksa adalah drawer keluar dari layar.
+    await expect(sidebar).not.toBeInViewport();
+    await expect(menuButton).toBeFocused();
+    await menuButton.click();
     await expect(sidebar).toBeInViewport();
   }
   for (const label of headBarMenus) {
