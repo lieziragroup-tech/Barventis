@@ -65,6 +65,10 @@ Branch `feat/plans-enforce-limits` menambah TP-3: migrasi `20261227000200` (inde
 
 Branch `feat/plans-owner-view` menambah TP-4: halaman **Langganan** untuk Owner (paket, status, masa berlaku, meter pemakaian terhadap batas, daftar fitur), banner (masa tenggang, uji coba tujuh hari terakhir, kuota kasir 80 persen dan 100 persen, batas keras kasir, SUSPENDED), penyembunyian menu Mutasi Gudang, Kirim ke Cabang, dan PO bagi paket tanpa fiturnya, pra-cek ramah di Kelola Akun (tombol Undang Akun mati di batas akun aktif), dan pesan pendaftaran yang menyebut kemungkinan batas akun. **Tidak ada migrasi dan tidak ada tulis ke hosted.** Semua penyembunyian menu, banner, dan pra-cek hanya aktif bila saklar `enforcement_enabled` menyala; saat saklar mati (keadaan hosted sekarang) tampilan hanya bertambah menu dan halaman Langganan bagi Owner. Aplikasi gagal terbuka bila data paket tidak dapat dimuat. Hasil uji lokal: 821 tes vitest, 59 e2e Playwright pada dua proyek, 30 dari 30 mutan tertangkap; tinjauan visual Desktop, tablet 768, dan Pixel 7. Satu **celah terbuka (PL-13)**: kartu dan tombol dashboard Head Bar dan role lain masih menampilkan Mutasi dan PO bagi tenant tanpa fiturnya (aksi tulis tetap ditolak server); keputusan ada di berkas 05. Bukti dan daftar `NOT RUN` di berkas 05; daftar periksa Owner 7c di berkas 06.
 
+## Pembaruan 30 Des 2026 (TP-5)
+
+Branch `feat/plans-landing-pricing` menambah TP-5: tiga kartu harga dari `src/config/planCatalog.js` (dijaga paritas dengan seed TP-1), klaim landing yang tidak didukung sistem diperbaiki, dan berkas harga mati dihapus. **Temuan PL-14:** landing page saat ini tidak terpasang di rute mana pun sejak 11 Des 2026, jadi perubahan ini belum terlihat sampai Owner memutuskan memasangnya lagi. Rincian di berkas 05.
+
 ## Langkah berikutnya
 
 1. Owner menjawab D-P1 sampai D-P11 atau "pakai default".
