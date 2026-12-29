@@ -107,6 +107,58 @@ test('Head Bar melihat menu operasional yang ditetapkan', async ({ page, isMobil
   await expect(page.getByRole('heading', { name: 'Olah Bahan', exact: true, level: 2 })).toBeVisible();
 });
 
+const poDashboardRoles = [
+  { name: 'Head Bar', role: 'Bar', subRole: 'HEAD_BAR', location: 'RESTO', endpoint: 'invoices' },
+  { name: 'Central', role: 'Central', subRole: '', location: 'CENTRAL', endpoint: 'rpc/list_central_purchase_orders_v16' },
+  { name: 'Purchasing', role: 'Purchasing', subRole: '', location: 'RESTO', endpoint: 'invoices' },
+];
+
+for (const actorCase of poDashboardRoles) {
+  test.describe(`CX-REG-15 ${actorCase.name}`, () => {
+    test.use({ actor: { ...profile, name: `${actorCase.name} QA`, role: actorCase.role, sub_role: actorCase.subRole } });
+
+    test('status PO dan antrean tetap benar setelah dua reload', async ({ page, context }) => {
+      const invoices = [
+        { invoice_no: 'QA-PO-REQUESTED', status: 'DRAFT', workflow_status: 'REQUESTED' },
+        { invoice_no: 'QA-PO-CHECKED', status: 'SENT', workflow_status: 'ON_CHECKED' },
+        { invoice_no: 'QA-PO-ACCEPTED', status: 'RECEIVED', workflow_status: 'ACCEPTED' },
+        { invoice_no: 'QA-PO-REJECTED-CLOSED', status: 'SENT', workflow_status: 'CLOSED_REJECTED' },
+      ].map((invoice, index) => ({
+        ...invoice,
+        id: index + 1,
+        date: '2026-12-16',
+        branch_id: branchId,
+        tenant_id: tenantId,
+        location: actorCase.location,
+        supplier: 'Supplier QA',
+        total: 16000,
+        invoice_items: [],
+      }));
+
+      await context.route(`${fixtureOrigin}/rest/v1/${actorCase.endpoint}**`, (route) => route.fulfill({ json: invoices }));
+      await page.goto('/dashboard');
+
+      for (const visit of ['muat pertama', 'reload 1', 'reload 2']) {
+        await test.step(visit, async () => {
+          if (visit !== 'muat pertama') await page.reload();
+          await expect(page.getByRole('row', { name: /QA-PO-REJECTED-CLOSED.*Selesai \(Rejected\)/ })).toBeVisible();
+          await expect(page.getByRole('row', { name: /QA-PO-ACCEPTED.*Accepted/ })).toBeVisible();
+          await expect(page.getByRole('row', { name: /QA-PO-CHECKED.*On Checked/ })).toBeVisible();
+          await expect(page.getByRole('row', { name: /QA-PO-REQUESTED.*Requested/ })).toBeVisible();
+
+          if (actorCase.name === 'Head Bar') {
+            await expect(page.getByRole('button', { name: 'PO aktif 2 4 PO tercatat', exact: true })).toBeVisible();
+          } else if (actorCase.name === 'Central') {
+            await expect(page.getByRole('heading', { name: '2 PO khusus Central sedang berjalan', exact: true })).toBeVisible();
+          } else {
+            await expect(page.getByRole('heading', { name: '1 permintaan PO menunggu proses Purchasing', exact: true })).toBeVisible();
+          }
+        });
+      }
+    });
+  });
+}
+
 test('Berita Acara menampilkan bagian waste, gelas pecah, dan mode cetak', async ({ page }) => {
   await page.goto('/dashboard/excel-berita-acara');
   await expect(page.getByRole('heading', { name: 'BERITA ACARA BARANG KADALUARSA/WASTE' })).toBeVisible();
