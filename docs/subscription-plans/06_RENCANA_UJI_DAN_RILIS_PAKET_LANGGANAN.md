@@ -119,7 +119,7 @@ Catatan: migrasi TP-2 sudah ada di database bersama, tetapi panel baru hanya ter
 5. Batalkan pembayaran terakhir dengan alasan: akhir periode kembali; tombol Batalkan tanpa alasan tidak dapat dikonfirmasi.
 6. Ubah tenant uji ke CUSTOM: bagian Override batas muncul (hanya kolom angka dan dua kotak centang); simpan batas cabang 1; kosongkan lagi. Pada paket selain CUSTOM bagian itu tidak ada.
 7. Tab Audit: filter aksi `SET_TENANT_PLAN`, `RECORD_SUBSCRIPTION_PAYMENT`, `VOID_SUBSCRIPTION_PAYMENT`, `SET_LIMIT_OVERRIDES` masing-masing menampilkan baris sesuai langkah di atas.
-8. Saklar penegakan: nyalakan dan matikan kembali (konfirmasi muncul). Selama TP-3 belum terpasang saklar hanya menyimpan nilai; pastikan akhirnya **MATI**. Sesudah migrasi TP-2.1 diterapkan: buka "Riwayat saklar (5 terakhir)" di kartu saklar; kedua perubahan tadi muncul dengan waktu WIB dan arah nilai yang benar, terbaru di atas. Sebelum TP-2.1 diterapkan, kartu itu menampilkan "Riwayat belum dapat dimuat." (bukan galat).
+8. Saklar penegakan: nyalakan dan matikan kembali (konfirmasi muncul). Selama TP-3 belum terpasang saklar hanya menyimpan nilai; pastikan akhirnya **MATI**. Migrasi TP-2.1 sudah diterapkan di hosted (29 Des 2026): buka "Riwayat saklar (5 terakhir)" di kartu saklar; kedua perubahan tadi muncul dengan waktu WIB dan arah nilai yang benar, terbaru di atas. Bila kartu itu justru menampilkan "Riwayat belum dapat dimuat.", pembacaan tabel jejak lewat PostgREST gagal (belum diuji sesi ini): laporkan, jangan abaikan.
 9. Hapus tenant uji lewat Hapus (konfirmasi ketik nama): berhasil, dan langganan serta pembayarannya ikut terhapus (PL-11).
 
 ## 8. Hal yang tidak diuji pada tahap dokumen

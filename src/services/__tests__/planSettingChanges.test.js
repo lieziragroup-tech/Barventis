@@ -120,8 +120,10 @@ describe('PL-12 opsi D: kecocokan dengan klien dan siklus rilis', () => {
     for (const text of [migration, rollback, read('supabase/tests/plans-rpc/04_setting_trail.sql')]) expect(text).not.toContain('\u2014');
   });
 
-  it('manifes rilis belum memuat migrasi ini: ditambahkan hanya setelah diterapkan ke hosted (gerbang G2)', () => {
+  it('manifes rilis memuat migrasi ini tepat sekali dan terurut (diterapkan ke hosted 29 Des 2026, versi hosted 20261229160741)', () => {
     const manifest = JSON.parse(read('public/barventis-release.json'));
-    expect(manifest.required_application_migrations).not.toContain(stamp);
+    const listed = manifest.required_application_migrations;
+    expect(listed.filter((v) => v === stamp)).toHaveLength(1);
+    expect([...listed].sort()).toEqual(listed);
   });
 });
