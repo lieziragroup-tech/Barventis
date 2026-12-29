@@ -149,10 +149,11 @@ describe('TP-3: sisi klien', () => {
     expect(repoSource).toContain('throw friendlyPlanError(updateErr);');
   });
 
-  it('manifes rilis BELUM memuat migrasi ini sampai diterapkan ke hosted', () => {
+  it('manifes rilis memuat migrasi ini (diterapkan ke hosted 29 Des 2026) dan tetap terurut', () => {
     const manifest = JSON.parse(read('public/barventis-release.json'));
-    expect(manifest.required_application_migrations).not.toContain(stamp);
+    expect(manifest.required_application_migrations).toContain(stamp);
     expect([...manifest.required_application_migrations].sort()).toEqual(manifest.required_application_migrations);
+    expect(manifest.required_application_migrations).not.toContain('20261227000300');
   });
 });
 
