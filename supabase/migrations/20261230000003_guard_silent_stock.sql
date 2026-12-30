@@ -2,6 +2,8 @@
 -- Fungsi server resmi (SECURITY DEFINER) dan server tanpa login tidak terpengaruh.
 -- Rilis kode aplikasi pasangannya LEBIH DULU: versi lama menulis stok awal dan impor secara langsung.
 -- Rollback: supabase/rollback/20261230000003_rollback_guard_silent_stock.sql
+--
+-- Diterapkan ke database live 30 Des 2026 sebagai 20261230055539 guard_silent_stock.
 
 -- 1) Tulisan langsung: stok tidak boleh naik, kartu stok tidak boleh diubah atau dihapus.
 -- Sengaja SECURITY INVOKER: current_user = 'authenticated' hanya untuk tulisan langsung dari aplikasi atau API

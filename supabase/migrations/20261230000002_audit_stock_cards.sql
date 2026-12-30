@@ -3,6 +3,8 @@
 --    fn_audit_trigger yang sudah dipakai tabel materials. Staf tidak bisa mengubah atau menghapus audit_logs.
 -- 2) Kartu baru tanpa created_by diisi pengguna yang login (adjust_material_stock, misalnya, tidak mengisinya).
 -- Rollback: supabase/rollback/20261230000002_rollback_audit_stock_cards.sql
+--
+-- Diterapkan ke database live 30 Des 2026 sebagai 20261230055515 audit_stock_cards.
 
 CREATE OR REPLACE FUNCTION public.bv2_fill_card_actor()
 RETURNS trigger
