@@ -14,6 +14,7 @@
 -- Tidak menghapus fungsi dan tidak mengubah data. service_role tetap bisa memanggil.
 -- Rollback: supabase/rollback/20261230000000_rollback_revoke_unused_definer_rpc.sql
 -- Uji: supabase/tests/revoke-unused-definer-rpc/run.sh
+-- Diterapkan ke database live 2026-12-30, tercatat sebagai 20261230034056 revoke_unused_definer_rpc.
 
 BEGIN;
 
