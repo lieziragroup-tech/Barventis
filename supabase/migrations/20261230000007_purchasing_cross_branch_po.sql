@@ -4,6 +4,7 @@
 -- Stok, bahan, dan supplier tetap hanya bisa diubah di cabang sendiri. Akun tanpa cabang aktif tidak ikut.
 -- Policy ini menambah (permissive); policy cabang yang lama tidak diubah.
 -- Rollback: supabase/rollback/20261230000007_rollback_purchasing_cross_branch_po.sql
+-- Diterapkan ke database live 30 Des 2026 sebagai 20261230073017 purchasing_cross_branch_po.
 
 DROP POLICY IF EXISTS purchasing_tenant_read ON public.invoice_items;
 CREATE POLICY purchasing_tenant_read ON public.invoice_items FOR SELECT TO authenticated
