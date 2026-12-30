@@ -35,27 +35,33 @@ function fakeDb(errors = {}) {
 const save = () => api.updatePoWorkflowAndSupplier(10, { workflow_status: 'ON_REVIEW', supplier: 'sup baru', items });
 const rls = { message: 'new row violates row-level security policy for table "invoice_items"' };
 
-describe('Menyimpan tinjauan PO berhenti bila baris PO gagal ditulis', () => {
+describe('Menyimpan tinjauan atau checklist PO: baris diganti utuh atau tidak sama sekali', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    rpc.mockResolvedValue({ data: null, error: null });
     api.setSessionData('tenant-a', 'user-a', null, null, null, false, 'branch-b', 'Purchasing');
   });
 
-  it('gagal menghapus baris lama: error dilaporkan, baris baru dan kepala PO tidak ditulis', async () => {
-    const writes = fakeDb({ 'delete invoice_items': { message: 'ditolak' } });
-    await expect(save()).rejects.toThrow('Gagal memperbarui barang PO: ditolak');
-    expect(writes).toEqual(['delete invoice_items']);
-  });
-
-  it('gagal menulis baris baru: error dilaporkan, kepala PO tidak diubah', async () => {
-    const writes = fakeDb({ 'insert invoice_items': rls });
-    await expect(save()).rejects.toThrow('Gagal memperbarui barang PO: ' + rls.message);
-    expect(writes).toEqual(['delete invoice_items', 'insert invoice_items']);
-  });
-
-  it('berhasil: total kepala PO mengikuti baris yang tersimpan', async () => {
+  it('baris diganti lewat satu fungsi database, bukan hapus lalu tulis terpisah', async () => {
     const writes = fakeDb();
     await expect(save()).resolves.toMatchObject({ total: 1500, supplier: 'sup baru' });
-    expect(writes.slice(0, 3)).toEqual(['delete invoice_items', 'insert invoice_items', 'update invoices']);
+    expect(rpc).toHaveBeenCalledWith('replace_po_items_v1', { p_invoice_id: 10, p_items: items });
+    expect(writes.filter((w) => w.includes('invoice'))).toEqual(['update invoices']);
+  });
+
+  it('penggantian baris gagal: error dilaporkan, kepala PO tidak diubah', async () => {
+    const writes = fakeDb();
+    rpc.mockResolvedValue({ data: null, error: rls });
+    await expect(save()).rejects.toThrow('Gagal memperbarui barang PO: ' + rls.message);
+    expect(writes).toEqual([]);
+  });
+
+  it.each([['Resto', false], ['Central', true]])('jumlah 0 pada PO %s: ditolak sebelum ada tulisan apa pun', async (_, centralReceipt) => {
+    const writes = fakeDb();
+    const withZero = [...items, { material_id: 3, qty: 0, unit_price: 1, item_name: 'Gula Aren' }];
+    await expect(api.updatePoWorkflowAndSupplier(10, { workflow_status: 'ON_CHECKED', items: withZero, centralReceipt }))
+      .rejects.toThrow('Jumlah barang PO harus lebih dari 0: Gula Aren.');
+    expect(writes).toEqual([]);
+    expect(rpc).not.toHaveBeenCalled();
   });
 });

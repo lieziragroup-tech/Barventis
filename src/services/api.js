@@ -5,7 +5,7 @@ import { fetchAllRows, SERVER_PAGE_SIZE } from './fetchAllRows';
 import { materialsRepo } from '../data/materialsRepo';
 import { resolveInternalRole } from './modules/internalRoles';
 import { buildESBProjections, esbDatasetHash, esbMenuKey, normalizeESBSales } from './modules/esbImport';
-import { parsePackSize, calculateIngredientCost, calculateIngredientCostResult, getRecipeCost, getUnitPrice, getPackUnitInfo, computeRecipeCosts, convertQtyToStockUnit, DEFAULT_ROUNDING_DIRECTION, DEFAULT_ROUNDING_INCREMENT, DEFAULT_PRICE_ADJUSTMENT } from './costUtils';
+import { parsePackSize, calculateIngredientCost, calculateIngredientCostResult, getRecipeCost, getUnitPrice, getPackUnitInfo, computeRecipeCosts, convertQtyToStockUnit, poItemQtyError, DEFAULT_ROUNDING_DIRECTION, DEFAULT_ROUNDING_INCREMENT, DEFAULT_PRICE_ADJUSTMENT } from './costUtils';
 import { indexUnitConversions } from './unitConversionMap';
 import { normalizeQuantityUnit } from './quantityUnits';
 // NOTE: DEFAULT_FIX_COST_PCT intentionally NOT imported here — per PRD §4.2
@@ -308,24 +308,19 @@ function mapPoWorkflowToDbStatus(wfUpper) {
   return 'DRAFT';
 }
 
-async function replacePoInvoiceItems(id, tenantId, branchId, items, fallbackTotal) {
+async function replacePoInvoiceItems(id, items, fallbackTotal) {
   if (!Array.isArray(items) || items.length === 0) {
     return parseFloat(fallbackTotal || 0);
   }
-  const newTotal = items.reduce((acc, it) => acc + ((parseFloat(it.qty) || 0) * (parseFloat(it.unit_price) || 0)), 0);
-  const { error: delErr } = await supabase.from('invoice_items').delete().eq('invoice_id', id).eq('tenant_id', tenantId);
-  if (delErr) throw new Error('Gagal memperbarui barang PO: ' + delErr.message);
-  const itemsPayload = items.map(it => ({
-    invoice_id: id,
-    tenant_id: tenantId,
-    ...(branchId ? { branch_id: branchId } : {}),
+  const rows = items.map(it => ({
     material_id: it.material_id,
     qty: parseFloat(it.qty) || 0,
     unit_price: parseFloat(it.unit_price) || 0
   }));
-  const { error: insErr } = await supabase.from('invoice_items').insert(itemsPayload);
-  if (insErr) throw new Error('Gagal memperbarui barang PO: ' + insErr.message);
-  return newTotal;
+  // Satu transaksi di database: bila satu baris ditolak, baris PO lama tetap utuh.
+  const { error } = await supabase.rpc('replace_po_items_v1', { p_invoice_id: id, p_items: rows });
+  if (error) throw new Error('Gagal memperbarui barang PO: ' + error.message);
+  return rows.reduce((acc, it) => acc + it.qty * it.unit_price, 0);
 }
 
 function resolvePoUpdateFields(oldInv, prevMeta, opts) {
@@ -2918,6 +2913,8 @@ export const api = {
   },
 
   updatePoWorkflowAndSupplier: async (id, opts = {}) => {
+    const qtyError = poItemQtyError(opts.items);
+    if (qtyError) throw new Error(qtyError);
     if (opts.centralReceipt) return updateCentralPoReceipt(id, opts);
     if (['COMPLETED', 'CLOSED_REJECTED'].includes(opts.workflow_status)) {
       const { data, error } = await supabase.rpc('finish_purchase_order_v15', { p_invoice_id: id });
@@ -2933,7 +2930,7 @@ export const api = {
 
     const prevMeta = parsePoMeta(oldInv);
     const { wfUpper, nextSupplier, origSup } = resolvePoUpdateFields(oldInv, prevMeta, opts);
-    const newTotal = await replacePoInvoiceItems(id, tenantId, branchId, opts.items, oldInv.total);
+    const newTotal = await replacePoInvoiceItems(id, opts.items, oldInv.total);
     const packedNotes = buildUpdatedPoMetaNotes(prevMeta, { ...opts, nextWorkflow: wfUpper }, origSup);
 
     let updQ = supabase.from('invoices').update({

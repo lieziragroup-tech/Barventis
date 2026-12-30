@@ -250,3 +250,9 @@ export function computeRecipeCosts({
     actualFoodCostPct,
   };
 }
+
+/** Pesan bila ada barang PO berjumlah 0 atau kurang (database menolaknya), atau null bila semuanya sah. */
+export function poItemQtyError(items) {
+  const names = (items || []).flatMap((it, idx) => (parseFloat(it.qty) > 0 ? [] : [it.item_name || `Item ${idx + 1}`]));
+  return names.length ? `Jumlah barang PO harus lebih dari 0: ${names.join(', ')}.` : null;
+}

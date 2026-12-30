@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { X, CheckCircle2, AlertTriangle, ClipboardCheck, Camera, FileText } from 'lucide-react';
-import { formatIDR } from '../../services/costUtils';
+import { formatIDR, poItemQtyError } from '../../services/costUtils';
 import PoReceiptPhoto from './PoReceiptPhoto';
 import UnsavedChangesModal, { useBeforeUnloadGuard } from '../shared/UnsavedChangesModal';
 
@@ -85,6 +85,7 @@ export default function PoReceiptCheckModal({
   };
 
   const summary = useMemo(() => summarizeCheckResult(rows), [rows]);
+  const qtyError = poItemQtyError(rows.map(r => ({ item_name: r.item_name, qty: r.received_qty })));
 
   const updateRow = (idx, patch) => {
     setHasCheckEdits(true);
@@ -293,6 +294,12 @@ export default function PoReceiptCheckModal({
           </div>
         )}
 
+        {qtyError && (
+          <div role="alert" style={{ padding: '10px 12px', borderRadius: '8px', background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', fontSize: '0.78rem', fontWeight: 600, marginBottom: '16px' }}>
+            {qtyError} Barang yang tidak datang sama sekali belum bisa dicatat; bila PO tidak bisa diterima, tutup checklist lalu pilih Reject.
+          </div>
+        )}
+
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--border)', paddingTop: '14px', flexWrap: 'wrap', gap: '10px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', color: '#0f766e', fontWeight: 600 }}>
             <CheckCircle2 size={16} />
@@ -302,7 +309,7 @@ export default function PoReceiptCheckModal({
             <button type="button" className="btn btn-secondary" onClick={handleRequestClose} disabled={saving}>
               Tutup
             </button>
-            <button type="button" className="btn btn-primary" onClick={handleSave} disabled={saving} style={{ fontWeight: 700 }}>
+            <button type="button" className="btn btn-primary" onClick={handleSave} disabled={saving || Boolean(qtyError)} style={{ fontWeight: 700 }}>
               {saving ? 'Menyimpan...' : 'Simpan Checklist & Keluar'}
             </button>
           </div>

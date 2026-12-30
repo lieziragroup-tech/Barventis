@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { X, MessageCircle, Check, AlertTriangle, Package, Clock, Ban, Scale } from 'lucide-react';
-import { formatIDR } from '../../services/costUtils';
+import { formatIDR, poItemQtyError } from '../../services/costUtils';
 import { poStockView } from '../../services/stockLedgerView';
 import UnsavedChangesModal, { useBeforeUnloadGuard } from '../shared/UnsavedChangesModal';
 import {
@@ -169,6 +169,7 @@ export default function PoPurchasingProcessModal({
     String(reviewPoModal.supplier || '').trim().toLowerCase() !==
     String(reviewPoModal.original_supplier || '').trim().toLowerCase();
   const lastWaTime = formatShortTimeWib(reviewPoModal.last_wa_contacted_at);
+  const qtyError = poItemQtyError(reviewPoModal.items);
 
   const handleUpdateItemField = (idx, field, val) => {
     setHasEdits(true);
@@ -461,6 +462,12 @@ export default function PoPurchasingProcessModal({
           </div>
         </div>
 
+        {qtyError && (
+          <div role="alert" style={{ padding: '10px 12px', borderRadius: '8px', background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', fontSize: '0.78rem', fontWeight: 600, marginBottom: '12px' }}>
+            {qtyError}
+          </div>
+        )}
+
         {/* ZONA 3: Footer Aksi yang Tenang & Tegas */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--border)', paddingTop: '14px', flexWrap: 'wrap', gap: '12px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
@@ -483,10 +490,10 @@ export default function PoPurchasingProcessModal({
             )}
           </div>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-secondary" onClick={e => onSaveReview(e, false)} disabled={savingReviewPo}>
+            <button type="button" className="btn btn-secondary" onClick={e => onSaveReview(e, false)} disabled={savingReviewPo || Boolean(qtyError)}>
               Simpan Draft
             </button>
-            <button type="button" className="btn btn-primary" style={{ fontWeight: 700 }} onClick={e => onSaveReview(e, true)} disabled={savingReviewPo}>
+            <button type="button" className="btn btn-primary" style={{ fontWeight: 700 }} onClick={e => onSaveReview(e, true)} disabled={savingReviewPo || Boolean(qtyError)}>
               {savingReviewPo ? 'Memproses...' : 'Proses PO (In Order)'}
             </button>
           </div>
