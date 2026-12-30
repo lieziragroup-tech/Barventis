@@ -156,3 +156,20 @@ describe('perubahan yang ditolak tidak boleh setengah jalan', () => {
       .rejects.toThrow(/Periode sudah dikunci/);
   });
 });
+
+describe('reset data mandiri', () => {
+  const options = { resetPos: true, resetStockHistory: true, resetPurchasing: true };
+  const deletedTables = () => state.ops.filter((o) => o.op === 'delete').map((o) => o.table);
+
+  it('tidak menghapus apa pun bila kartu stok ditolak', async () => {
+    state.writeErrors['transactions.delete'] = 'AUTH: Kartu stok tidak boleh diubah atau dihapus langsung.';
+
+    await expect(api.executeTenantResetImmediate('tenant-1', options)).rejects.toThrow(/Reset dibatalkan.*Kartu stok/);
+    expect(deletedTables()).toEqual(['transactions']);
+  });
+
+  it('tetap menghapus kartu stok dan data lain bila diizinkan', async () => {
+    await api.executeTenantResetImmediate('tenant-1', options);
+    expect(deletedTables()).toEqual(expect.arrayContaining(['transactions', 'purchase_entries', 'invoices', 'daily_inventories', 'pos_orders']));
+  });
+});

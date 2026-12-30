@@ -5406,6 +5406,12 @@ export const api = {
     // We do client-side deletion to bypass SuperAdmin.
     // Order of deletion matters due to FK constraints.
     try {
+      // Kartu stok dihapus paling dulu: database hanya mengizinkannya untuk Owner dan Super Admin,
+      // jadi bila ditolak belum ada data lain yang ikut terhapus.
+      if (resetPurchasing) {
+        const { error: cardErr } = await supabase.from('transactions').delete().eq('tenant_id', tenantId);
+        if (cardErr) throw new Error('Reset dibatalkan, belum ada data yang dihapus: ' + cardErr.message);
+      }
       if (resetPos) {
         await supabase.from('pos_transaction_items').delete().eq('tenant_id', tenantId);
         await supabase.from('pos_transactions').delete().eq('tenant_id', tenantId);
@@ -5432,7 +5438,6 @@ export const api = {
           await supabase.from('invoice_items').delete().in('invoice_id', invoices.map(d => d.id));
         }
         await supabase.from('invoices').delete().eq('tenant_id', tenantId);
-        await supabase.from('transactions').delete().eq('tenant_id', tenantId);
       }
       if (resetRecipes) {
         await supabase.from('recipe_ingredients').delete().eq('tenant_id', tenantId);
@@ -5448,7 +5453,7 @@ export const api = {
       }
       
       // Notify superadmin via audit_logs
-      await this.logAudit('TENANT_RESET', 'Tenant telah menghapus data mereka secara mandiri.', { options });
+      await logAudit('TENANT_RESET', 'Tenant telah menghapus data mereka secara mandiri.');
       
       return true;
     } catch (err) {
