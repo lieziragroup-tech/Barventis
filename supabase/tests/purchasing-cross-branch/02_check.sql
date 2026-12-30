@@ -61,6 +61,8 @@ BEGIN
     ('Purchasing tambah baris PO cabang lain',      beli, format(line_b, 2, 4), 'ditolak', '1'),
     ('Purchasing tulis ulang baris PO cabang lain', beli, 'DELETE FROM public.invoice_items WHERE invoice_id = 2; ' || format(line_b, 2, 2), 'ditolak', '1'),
     ('Purchasing ubah baris PO saat validasi supplier', beli, 'DELETE FROM public.invoice_items WHERE invoice_id = 8', '0', '1'),
+    -- Urutan asli aplikasi: status jadi SENT dulu, baru baris ditulis ulang
+    ('Purchasing tulis ulang baris setelah status SENT', beli, 'DELETE FROM public.invoice_items WHERE invoice_id = 10; ' || format(line_b, 10, 2), 'ditolak', '1'),
     -- Batas tulis
     ('PO sudah diterima: hapus',                    beli, 'DELETE FROM public.invoice_items WHERE invoice_id = 3', '0', '0'),
     ('PO sudah diterima: tambah',                   beli, format(line_b, 3, 4), 'ditolak', 'ditolak'),

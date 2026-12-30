@@ -26,7 +26,8 @@ SELECT v.id, v.t::uuid, v.b::uuid, v.loc, v.st, v.wf FROM (VALUES
   (6, '11111111-1111-1111-1111-111111111111', 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'RESTO', 'SENT', 'CLOSED_REJECTED'),
   (7, '22222222-2222-2222-2222-222222222222', 'cccccccc-cccc-cccc-cccc-cccccccccccc', 'RESTO', 'DRAFT', 'REQUESTED'),
   (8, '11111111-1111-1111-1111-111111111111', 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'RESTO', 'SENT', 'VALIDATION_SUPPLIER'),
-  (9, '11111111-1111-1111-1111-111111111111', 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'CENTRAL', 'DRAFT', 'REQUESTED')
+  (9, '11111111-1111-1111-1111-111111111111', 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'CENTRAL', 'DRAFT', 'REQUESTED'),
+  (10, '11111111-1111-1111-1111-111111111111', 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'RESTO', 'SENT', 'REQUESTED')
 ) AS v(id, t, b, loc, st, wf);
 INSERT INTO public.invoice_items (invoice_id, tenant_id, branch_id, material_id, qty, unit_price)
 SELECT h.id, h.tenant_id, h.branch_id, CASE h.branch_id::text WHEN 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' THEN 1 WHEN 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb' THEN 2 ELSE 3 END, 1, 100 FROM public.invoices h;
