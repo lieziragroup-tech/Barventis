@@ -4,6 +4,8 @@
 --    sync_pos_batch_atomic bisa menaikkan stok dengan potongan negatif; dua lainnya saat ini selalu gagal.
 -- 2) Stok materials tidak boleh NaN, dari jalur mana pun (atomic_deduct_fefo meneruskan angka NaN dari klien).
 -- Rollback: supabase/rollback/20261230000004_rollback_close_legacy_stock_paths.sql
+--
+-- Diterapkan ke database live 30 Des 2026 sebagai 20261230060949 close_legacy_stock_paths.
 
 -- Keempat fungsi dibuat di luar folder migrasi, jadi dilewati bila tidak ada.
 DO $$
