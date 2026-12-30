@@ -3,6 +3,7 @@
 -- ber-hak penuh bisa mengubah data cabang mana pun. Admin/Owner, Superadmin, dan proses tanpa identitas tidak berubah.
 -- Akun operasional yang belum punya cabang perlu diberi cabang lewat Kelola Akun sebelum bisa menulis lagi.
 -- Rollback: supabase/rollback/20261230000006_rollback_guard_branchless_accounts.sql
+-- Diterapkan ke database live 30 Des 2026 sebagai 20261230064129 guard_branchless_accounts.
 
 CREATE OR REPLACE FUNCTION public.bv2_enforce_branch_integrity()
  RETURNS trigger
