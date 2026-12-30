@@ -71,6 +71,27 @@ BEGIN
   DELETE FROM public.transactions WHERE id = p_id;
 END $$;
 
+-- Empat fungsi sinkronisasi POS lama (ada di live, tidak dipanggil aplikasi). Tanda tangan dan hak akses sama dengan live.
+-- Dua yang pertama ditiru bagian pengubah stoknya; dua sisanya di live selalu gagal, jadi cukup kerangka.
+CREATE FUNCTION public.bulk_pos_sync(p_tenant_id uuid, p_user_id uuid, p_transactions jsonb, p_material_updates jsonb, p_period_start date, p_period_end date)
+  RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path TO 'public', 'pg_temp'
+  AS $$ UPDATE public.materials m SET qty_resto = (x->>'qty_resto')::numeric FROM jsonb_array_elements(p_material_updates) x WHERE m.id = (x->>'id')::bigint AND m.tenant_id = p_tenant_id $$;
+CREATE FUNCTION public.sync_pos_batch_atomic(p_tenant_id uuid, p_user_id uuid, p_deductions jsonb, p_transactions jsonb, p_log jsonb)
+  RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path TO 'public', 'pg_temp'
+  AS $$ UPDATE public.materials m SET qty_resto = m.qty_resto - (x->>'deduct_qty')::numeric FROM jsonb_array_elements(p_deductions) x WHERE m.id = (x->>'material_id')::bigint AND m.tenant_id = p_tenant_id $$;
+CREATE FUNCTION public.process_pos_sync_atomic(p_tenant_id uuid, p_pos_data jsonb, p_user_id uuid, p_order_no character varying)
+  RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$ SELECT $$;
+CREATE FUNCTION public.batch_deduct_stock_atomic(p_deductions jsonb)
+  RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$ SELECT $$;
+REVOKE ALL ON FUNCTION public.bulk_pos_sync(uuid, uuid, jsonb, jsonb, date, date), public.sync_pos_batch_atomic(uuid, uuid, jsonb, jsonb, jsonb),
+  public.process_pos_sync_atomic(uuid, jsonb, uuid, character varying), public.batch_deduct_stock_atomic(jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.bulk_pos_sync(uuid, uuid, jsonb, jsonb, date, date), public.sync_pos_batch_atomic(uuid, uuid, jsonb, jsonb, jsonb),
+  public.process_pos_sync_atomic(uuid, jsonb, uuid, character varying), public.batch_deduct_stock_atomic(jsonb) TO authenticated;
+
+-- Tiruan bagian akhir atomic_deduct_fefo: fungsi server yang mengurangi stok dengan angka kiriman klien.
+CREATE FUNCTION public.uji_potong(p_id bigint, p_qty numeric) RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path TO 'public', 'pg_temp'
+  AS $$ UPDATE public.materials SET qty_resto = qty_resto - p_qty WHERE id = p_id $$;
+
 GRANT USAGE ON SCHEMA public, auth TO authenticated;
 GRANT SELECT ON public.users TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.materials, public.transactions TO authenticated;

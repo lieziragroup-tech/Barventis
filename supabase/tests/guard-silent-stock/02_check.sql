@@ -1,4 +1,4 @@
--- Pakai: psql -v expect=awal|jejak|tertutup. Gagal (exit bukan nol) bila kenyataan tidak sesuai.
+-- Pakai: psql -v expect=awal|jejak|tertutup|lama. Gagal (exit bukan nol) bila kenyataan tidak sesuai.
 \set ON_ERROR_STOP on
 SELECT set_config('bv.expect', :'expect', false) \g /dev/null
 
@@ -27,8 +27,9 @@ END $$;
 DO $check$
 DECLARE
   expect text := current_setting('bv.expect');
-  trail boolean := current_setting('bv.expect') IN ('jejak', 'tertutup');
-  closed boolean := current_setting('bv.expect') = 'tertutup';
+  trail boolean := current_setting('bv.expect') IN ('jejak', 'tertutup', 'lama');
+  closed boolean := current_setting('bv.expect') IN ('tertutup', 'lama');
+  legacy_closed boolean := current_setting('bv.expect') = 'lama';
   owner_a constant text := 'a0000000-0000-0000-0000-000000000001';
   bar_a   constant text := 'a0000000-0000-0000-0000-000000000002';
   root    constant text := 'c0000000-0000-0000-0000-000000000001';
@@ -61,7 +62,20 @@ BEGIN
   got := has_function_privilege('authenticated', 'public.bv_upsert_material_v13(uuid,uuid,character varying,character varying,character varying,bigint,character varying,character varying,bigint,numeric,numeric,numeric,numeric,numeric,boolean,boolean,boolean,boolean,character varying,character varying)', 'EXECUTE')::text;
   IF got <> (NOT closed)::text THEN failures := failures || format('bv_upsert_material_v13 bisa dipanggil login: %s', got); END IF;
 
-  -- Kontrol: alur sah harus jalan di ketiga keadaan.
+  -- Susulan D5: fungsi POS lama dan angka NaN. Terbuka sampai migrasi susulan diterapkan.
+  FOR c IN SELECT * FROM (VALUES
+    ('staf menyetel stok lewat bulk_pos_sync',          bar_a,   true,  'SELECT public.bulk_pos_sync(''aaaaaaaa-0000-0000-0000-000000000000'', NULL, ''[]'', ''[{"id":1,"qty_resto":999}]'', NULL, NULL)'),
+    ('staf menaikkan stok lewat sync_pos_batch_atomic', bar_a,   true,  'SELECT public.sync_pos_batch_atomic(''aaaaaaaa-0000-0000-0000-000000000000'', NULL, ''[{"material_id":1,"deduct_qty":-5}]'', ''[]'', ''{}'')'),
+    ('staf memanggil process_pos_sync_atomic',          bar_a,   true,  'SELECT public.process_pos_sync_atomic(''aaaaaaaa-0000-0000-0000-000000000000'', ''[]'', NULL, NULL)'),
+    ('staf memanggil batch_deduct_stock_atomic',        bar_a,   true,  'SELECT public.batch_deduct_stock_atomic(''[]'')'),
+    ('stok jadi NaN lewat fungsi server',               bar_a,   true,  'SELECT public.uji_potong(1, ''NaN'')'),
+    ('stok jadi NaN ditulis Owner',                     owner_a, true,  'UPDATE public.materials SET qty_central = ''NaN'' WHERE id = 1')
+  ) AS t(label, uid, via_login, sql) LOOP
+    got := pg_temp.coba(c.uid, c.via_login, c.sql);
+    IF got <> (CASE WHEN legacy_closed THEN 'ditolak' ELSE 'jalan' END) THEN failures := failures || format('%s: %s', c.label, got); END IF;
+  END LOOP;
+
+  -- Kontrol: alur sah harus jalan di semua keadaan.
   FOR c IN SELECT * FROM (VALUES
     ('staf menurunkan stok langsung',            bar_a,   true,  'UPDATE public.materials SET qty_resto = 90 WHERE id = 1'),
     ('staf mengubah nama bahan',                 bar_a,   true,  'UPDATE public.materials SET name = ''Susu UHT'', qty_resto = 100 WHERE id = 1'),
@@ -80,7 +94,8 @@ BEGIN
     ('server tanpa login menaikkan stok',        '',      false, 'UPDATE public.materials SET qty_resto = 150 WHERE id = 1'),
     ('server tanpa login menghapus kartu',       '',      false, 'DELETE FROM public.transactions WHERE id = 10'),
     ('akun tanpa profil tetap bisa menulis kartu lewat server', tanpa_profil, false, new_card),
-    ('pecah bahan dengan sumber positif',        owner_a, false, 'INSERT INTO public.zero_waste_splits (source_qty) VALUES (1)')
+    ('pecah bahan dengan sumber positif',        owner_a, false, 'INSERT INTO public.zero_waste_splits (source_qty) VALUES (1)'),
+    ('staf memotong stok lewat fungsi server',   bar_a,   true,  'SELECT public.uji_potong(1, 5)')
   ) AS t(label, uid, via_login, sql) LOOP
     got := pg_temp.coba(c.uid, c.via_login, c.sql);
     IF got <> 'jalan' THEN failures := failures || format('%s: %s', c.label, got); END IF;

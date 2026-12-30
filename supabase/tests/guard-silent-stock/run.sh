@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Menguji migrasi 20261230000002 (jejak kartu stok) dan 20261230000003 (tutup jalur stok diam-diam), D5,
+# Menguji migrasi 20261230000002 (jejak kartu stok), 20261230000003 (tutup jalur stok diam-diam), dan
+# 20261230000004 (fungsi POS lama dan angka NaN), D5,
 # pada PostgreSQL lokal sekali pakai.
 # Pakai: PGHOST=<host/socket> PGPORT=5432 PGUSER=postgres bash supabase/tests/guard-silent-stock/run.sh
 # Atau sebagai root pada server lokal: PSQL="runuser -u postgres -- psql" bash .../run.sh
@@ -8,8 +9,11 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 trail=20261230000002; trail_name=audit_stock_cards
 guard=20261230000003; guard_name=guard_silent_stock
+legacy=20261230000004; legacy_name=close_legacy_stock_paths
 mig1="$here/../../migrations/${trail}_${trail_name}.sql"
 mig2="$here/../../migrations/${guard}_${guard_name}.sql"
+mig3="$here/../../migrations/${legacy}_${legacy_name}.sql"
+back3="$here/../../rollback/${legacy}_rollback_${legacy_name}.sql"
 back1="$here/../../rollback/${trail}_rollback_${trail_name}.sql"
 back2="$here/../../rollback/${guard}_rollback_${guard_name}.sql"
 ps="${PSQL:-psql} -v ON_ERROR_STOP=1 -q"
@@ -25,5 +29,8 @@ echo "3. tahap 2: jalur ditutup"; load "$mig2"; check tertutup
 echo "4. tahap 2 dibatalkan"; load "$back2"; check jejak
 echo "5. tahap 1 dibatalkan"; load "$back1"; check awal
 echo "6. keduanya dua kali"; load "$mig1"; load "$mig2"; load "$mig1"; load "$mig2"; check tertutup
+echo "7. susulan: fungsi lama dan NaN"; load "$mig3"; check lama
+echo "8. susulan dibatalkan"; load "$back3"; check tertutup
+echo "9. susulan dua kali"; load "$mig3"; load "$mig3"; check lama
 $ps -d postgres -c "DROP DATABASE bvsilent"
 echo "SEMUA LULUS"
