@@ -1,4 +1,4 @@
--- Pakai: psql -v expect=awal|jejak|tertutup|lama. Gagal (exit bukan nol) bila kenyataan tidak sesuai.
+-- Pakai: psql -v expect=awal|jejak|tertutup|lama|mati. Gagal (exit bukan nol) bila kenyataan tidak sesuai.
 \set ON_ERROR_STOP on
 SELECT set_config('bv.expect', :'expect', false) \g /dev/null
 
@@ -27,9 +27,10 @@ END $$;
 DO $check$
 DECLARE
   expect text := current_setting('bv.expect');
-  trail boolean := current_setting('bv.expect') IN ('jejak', 'tertutup', 'lama');
-  closed boolean := current_setting('bv.expect') IN ('tertutup', 'lama');
-  legacy_closed boolean := current_setting('bv.expect') = 'lama';
+  trail boolean := current_setting('bv.expect') IN ('jejak', 'tertutup', 'lama', 'mati');
+  closed boolean := current_setting('bv.expect') IN ('tertutup', 'lama', 'mati');
+  legacy_closed boolean := current_setting('bv.expect') IN ('lama', 'mati');
+  unused_closed boolean := current_setting('bv.expect') = 'mati';
   owner_a constant text := 'a0000000-0000-0000-0000-000000000001';
   bar_a   constant text := 'a0000000-0000-0000-0000-000000000002';
   root    constant text := 'c0000000-0000-0000-0000-000000000001';
@@ -73,6 +74,16 @@ BEGIN
   ) AS t(label, uid, via_login, sql) LOOP
     got := pg_temp.coba(c.uid, c.via_login, c.sql);
     IF got <> (CASE WHEN legacy_closed THEN 'ditolak' ELSE 'jalan' END) THEN failures := failures || format('%s: %s', c.label, got); END IF;
+  END LOOP;
+
+  -- D21: pecah bahan lama dan potong FEFO, tidak dipanggil aplikasi. Terbuka sampai migrasinya diterapkan.
+  FOR c IN SELECT * FROM (VALUES
+    ('staf menambah stok lewat pecah bahan lama', bar_a,   true, 'SELECT public.atomic_split_material_zero_waste_v18(''aaaaaaaa-0000-0000-0000-000000000000'', ''aaaaaaaa-1111-0000-0000-000000000000'', 1, 1, ''[{"material_id":1,"qty":1000000}]'', NULL, NULL)'),
+    ('staf memotong lewat atomic_deduct_fefo',    bar_a,   true, 'SELECT public.atomic_deduct_fefo(''aaaaaaaa-0000-0000-0000-000000000000'', 1, 1, ''RESTO'')'),
+    ('Owner memanggil pecah bahan lama',          owner_a, true, 'SELECT public.atomic_split_material_zero_waste_v18(''aaaaaaaa-0000-0000-0000-000000000000'', NULL, 1, 1, ''[]'', NULL, NULL)')
+  ) AS t(label, uid, via_login, sql) LOOP
+    got := pg_temp.coba(c.uid, c.via_login, c.sql);
+    IF got <> (CASE WHEN unused_closed THEN 'ditolak' ELSE 'jalan' END) THEN failures := failures || format('%s: %s', c.label, got); END IF;
   END LOOP;
 
   -- Kontrol: alur sah harus jalan di semua keadaan.

@@ -224,22 +224,6 @@ export const zeroWasteSplitService = {
     }));
   },
 
-  async executeAtomicSplit({ sourceMaterialId, sourceQty, outputs, notes, actorName, branchId = null }) {
-    const ctx = await resolveSessionContext(branchId);
-    if (!ctx.tenantId || !sourceMaterialId) return null;
-    const { data, error } = await supabase.rpc('atomic_split_material_zero_waste_v18', {
-      p_tenant_id: ctx.tenantId,
-      p_branch_id: ctx.branchId,
-      p_source_material_id: Number(sourceMaterialId),
-      p_source_qty: Number(sourceQty),
-      p_outputs: outputs,
-      p_notes: notes || 'Split Bahan Zero-Waste (Cutting Portion 0%)',
-      p_actor_name: actorName || ctx.actorName
-    });
-    if (error) throw error;
-    return data;
-  },
-
   async markLotBarcodePrinted(materialId, barcodeCode, branchIdArg = null) {
     const ctx = await resolveSessionContext(branchIdArg);
     if (!ctx.tenantId || !materialId) return false;

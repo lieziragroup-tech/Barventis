@@ -92,6 +92,16 @@ GRANT EXECUTE ON FUNCTION public.bulk_pos_sync(uuid, uuid, jsonb, jsonb, date, d
 CREATE FUNCTION public.uji_potong(p_id bigint, p_qty numeric) RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path TO 'public', 'pg_temp'
   AS $$ UPDATE public.materials SET qty_resto = qty_resto - p_qty WHERE id = p_id $$;
 
+-- Dua fungsi stok lain yang tidak dipanggil aplikasi: pecah bahan lama (menambah stok hasil tanpa kartu) dan potong FEFO.
+CREATE FUNCTION public.atomic_split_material_zero_waste_v18(p_tenant_id uuid, p_branch_id uuid, p_source_material_id bigint, p_source_qty numeric, p_outputs jsonb, p_notes text, p_actor_name text)
+  RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path TO 'public', 'pg_temp'
+  AS $$ UPDATE public.materials m SET qty_resto = m.qty_resto + (x->>'qty')::numeric FROM jsonb_array_elements(p_outputs) x WHERE m.id = (x->>'material_id')::bigint AND m.tenant_id = p_tenant_id $$;
+CREATE FUNCTION public.atomic_deduct_fefo(p_tenant_id uuid, p_material_id bigint, p_qty_to_deduct numeric, p_location text)
+  RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path TO 'public', 'pg_temp'
+  AS $$ UPDATE public.materials SET qty_resto = qty_resto - p_qty_to_deduct WHERE id = p_material_id AND tenant_id = p_tenant_id $$;
+REVOKE ALL ON FUNCTION public.atomic_split_material_zero_waste_v18(uuid, uuid, bigint, numeric, jsonb, text, text), public.atomic_deduct_fefo(uuid, bigint, numeric, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.atomic_split_material_zero_waste_v18(uuid, uuid, bigint, numeric, jsonb, text, text), public.atomic_deduct_fefo(uuid, bigint, numeric, text) TO authenticated;
+
 GRANT USAGE ON SCHEMA public, auth TO authenticated;
 GRANT SELECT ON public.users TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.materials, public.transactions TO authenticated;

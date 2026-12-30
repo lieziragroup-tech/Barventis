@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Menguji migrasi 20261230000002 (jejak kartu stok), 20261230000003 (tutup jalur stok diam-diam), dan
-# 20261230000004 (fungsi POS lama dan angka NaN), D5,
+# 20261230000004 (fungsi POS lama dan angka NaN), dan 20261230000005 (pecah bahan lama dan potong FEFO), D5 dan D21,
 # pada PostgreSQL lokal sekali pakai.
 # Pakai: PGHOST=<host/socket> PGPORT=5432 PGUSER=postgres bash supabase/tests/guard-silent-stock/run.sh
 # Atau sebagai root pada server lokal: PSQL="runuser -u postgres -- psql" bash .../run.sh
@@ -10,8 +10,11 @@ here="$(cd "$(dirname "$0")" && pwd)"
 trail=20261230000002; trail_name=audit_stock_cards
 guard=20261230000003; guard_name=guard_silent_stock
 legacy=20261230000004; legacy_name=close_legacy_stock_paths
+unused=20261230000005; unused_name=close_unused_stock_rpcs
 mig1="$here/../../migrations/${trail}_${trail_name}.sql"
 mig2="$here/../../migrations/${guard}_${guard_name}.sql"
+mig4="$here/../../migrations/${unused}_${unused_name}.sql"
+back4="$here/../../rollback/${unused}_rollback_${unused_name}.sql"
 mig3="$here/../../migrations/${legacy}_${legacy_name}.sql"
 back3="$here/../../rollback/${legacy}_rollback_${legacy_name}.sql"
 back1="$here/../../rollback/${trail}_rollback_${trail_name}.sql"
@@ -32,5 +35,8 @@ echo "6. keduanya dua kali"; load "$mig1"; load "$mig2"; load "$mig1"; load "$mi
 echo "7. susulan: fungsi lama dan NaN"; load "$mig3"; check lama
 echo "8. susulan dibatalkan"; load "$back3"; check tertutup
 echo "9. susulan dua kali"; load "$mig3"; load "$mig3"; check lama
+echo "10. fungsi tak terpakai ditutup"; load "$mig4"; check mati
+echo "11. dibatalkan"; load "$back4"; check lama
+echo "12. dua kali"; load "$mig4"; load "$mig4"; check mati
 $ps -d postgres -c "DROP DATABASE bvsilent"
 echo "SEMUA LULUS"

@@ -292,28 +292,6 @@ const recordStockMutation = async ({ tenantId, materialId, type, location, qty, 
 
 const STOCK_FIELDS = [['RESTO', 'qty_resto'], ['CENTRAL', 'qty_central']];
 
-// FEFO-aware stock deduction: tries atomic_deduct_fefo first (batch-level FEFO),
-// falls back to deduct_stock_atomic (legacy flat deduction) if RPC not available.
-const deductStockSmart = async (materialId, deductQty, location = 'RESTO') => {
-  const tenantId = await getActiveTenantId();
-  if (tenantId) {
-    const { data, error } = await supabase.rpc('atomic_deduct_fefo', {
-      p_tenant_id: tenantId,
-      p_material_id: materialId,
-      p_qty_to_deduct: deductQty,
-      p_location: location
-    });
-    if (!error) return data;
-    // ponytail: fallback if RPC missing (tenant belum migrate), bukan crash
-    console.warn('[deductStockSmart] atomic_deduct_fefo unavailable, fallback to legacy:', error.message);
-  }
-  const { error: legacyErr } = await supabase.rpc('deduct_stock_atomic', {
-    p_material_id: materialId,
-    p_deduct_qty: deductQty
-  });
-  if (legacyErr) throw legacyErr;
-};
-
 // Helper for encoding/decoding extended PO workflow metadata safely inside notes if DB columns are not yet migrated
 const PO_SENT_WF = new Set(['SENT', 'IN_ORDER', 'APPROVED', 'ON_CHECKED', 'ACCEPTED', 'REJECTED']);
 const PO_RECV_WF = new Set(['RECEIVED', 'COMPLETED']);
