@@ -3,6 +3,7 @@
 -- Layar Split Bahan memakai record_olah_bahan_atomic_v18, yang menulis kartu keluar dan masuk.
 -- atomic_deduct_fefo memotong stok tanpa kartu stok; pembantunya di api.js tidak dipanggil siapa pun.
 -- Rollback: supabase/rollback/20261230000005_rollback_close_unused_stock_rpcs.sql
+-- Diterapkan ke database live 30 Des 2026 sebagai 20261230062456 close_unused_stock_rpcs.
 
 DO $$
 DECLARE sig text;
