@@ -1,6 +1,6 @@
 # Rancangan: barang PO yang tidak datang
 
-Tanggal: 30 Des 2026. Status: **menunggu persetujuan**. Belum ada kode yang diubah.
+Tanggal: 30 Des 2026. Status: **pendekatan A disetujui dan sudah dikerjakan di branch kerja**. Migrasi belum diterapkan ke database live dan aplikasi belum dirilis.
 Ukuran: perubahan kecil (satu fitur, satu migrasi, beberapa layar).
 
 ## Tujuan dan alasan
@@ -34,12 +34,21 @@ Nama barang   Qty PO   Qty datang
 Susu UHT        10       [10]
 Gula Aren        2       [ 0]   [x] Tidak datang
 
-Detail PO dan cetakan (setelah diperiksa)
-Nama barang   Dipesan   Datang         Subtotal
-Susu UHT        10        10           Rp ...
-Sirup            5         3 (kurang 2) Rp ...
-Gula Aren        2         Tidak datang  Rp 0
+Detail PO (setelah diperiksa): satu kolom, angka pesanan hanya bila berbeda
+Nama barang   Datang          Subtotal
+Susu UHT      10              Rp ...
+Sirup         3               Rp ...
+              dipesan 5
+Gula Aren     Tidak datang    Rp 0
+              dipesan 2
+
+Cetakan PO (setelah diperiksa)
+Nama barang   Dipesan   Datang
+Sirup           5 btl    3 (kurang 2)
+Gula Aren       2 kg     Tidak datang
 ```
+
+Kolom "Dipesan" terpisah di detail PO membuat tabel 639 px di panel 601 px dan memotong Subtotal, karena itu angkanya dipindah ke bawah "Datang".
 
 ## Aturan
 
@@ -73,7 +82,8 @@ A disarankan karena pesanan adalah catatan yang sebaiknya tidak dihapus, dan bar
 
 - Checklist (`PoReceiptCheckModal.jsx`): kotak "Tidak datang" mengunci jumlah di 0 dan mematikan tanda "Sesuai". "Qty PO" memakai `ordered_qty` bila ada.
 - Pemeriksaan jumlah (`poItemQtyError` di `costUtils.js`): meloloskan 0 hanya bila barang ditandai, dan menolak bila semua ditandai.
-- Daftar, detail, dan cetakan PO (`api.js`, `Invoicing.jsx`): bawa `ordered_qty`, tampilkan kolom Dipesan dan Datang bila PO sudah diperiksa.
+- Daftar, detail, cetakan, dan ekspor PO (`api.js`, `Invoicing.jsx`, `PoItemsTable.jsx`): bawa `ordered_qty`; detail menampilkan kolom Datang dengan angka pesanan di bawahnya, cetakan menampilkan kolom Dipesan dan Datang.
+- Tabel checklist diberi `flex-shrink: 0`. Cacat lama: di layar HP tabel itu menyusut menjadi 71 px, lalu 0 px begitu ada satu barang tidak sesuai, sehingga centang "Tidak datang" tidak bisa dipakai.
 - Riwayat harga (`getLatestInvoiceMaterialPrices`, `syncMarketListPricesFromInvoice`): abaikan baris 0.
 
 ## Urutan rilis dan rollback
@@ -97,3 +107,16 @@ Rollback: kembalikan aplikasi dulu. Berkas rollback database berhenti dengan pes
 
 - Fungsi lama `receive_invoice_atomic` masih bisa dipanggil pengguna login tetapi tidak dipakai aplikasi. Tidak diubah di sini. Bila dipanggil langsung pada PO dengan baris 0, stok tidak bertambah, tetapi bisa tercatat riwayat pembelian berjumlah 0 (menurut kode).
 - Modal Goods Receipt lama di `Invoicing.jsx` tidak pernah dibuka. Tidak diubah.
+
+## Hasil pengerjaan (30 Des)
+
+| Pemeriksaan | Hasil |
+|---|---|
+| Harness SQL lokal `po-not-arrived` (termasuk rollback dan migrasi dua kali) | 25 kasus sesuai |
+| Harness lama `replace-po-items` dan `purchasing-cross-branch` | lulus |
+| 9 mutasi pada migrasi | semua tertangkap tes |
+| Cek layar lokal (desktop 1280 px dan HP 412 px) dengan database tiruan | centang, simpan, buka lagi, dan detail PO berjalan |
+| Cek di database live dan situs live | NOT RUN |
+| Isi PDF dan berkas Excel hasil unduhan | NOT RUN (hanya fungsi penyusunnya yang diuji) |
+
+Sebelum migrasi diterapkan: cocokkan md5 ketiga fungsi live yang menjadi sumber (`atomic_receive_invoice_wac_v3`, `check_central_purchase_order_v16`, `receive_purchase_order_v15`).

@@ -7,15 +7,19 @@ import UnsavedChangesModal, { useBeforeUnloadGuard } from '../shared/UnsavedChan
 function mapSingleCheckItem(it, idx, prev) {
   const poQty = Number(it.qty || 0);
   const poPrice = Number(it.unit_price || 0);
+  // Database sumber kebenaran: jumlah 0 dengan angka pesanan berarti sudah dicatat tidak datang.
+  const notArrived = it.ordered_qty != null && poQty === 0;
+  const savedQty = prev.received_qty !== undefined && !prev.not_arrived ? Number(prev.received_qty) : poQty;
   return {
     material_id: it.material_id,
     item_name: it.item_name || `Item ${idx + 1}`,
     unit: it.unit || 'pck',
-    po_qty: Number(prev.po_qty ?? poQty),
-    received_qty: prev.received_qty !== undefined ? Number(prev.received_qty) : poQty,
+    po_qty: Number(it.ordered_qty ?? prev.po_qty ?? poQty),
+    received_qty: notArrived ? 0 : savedQty,
+    not_arrived: notArrived,
     po_price: Number(prev.po_price ?? poPrice),
     actual_price: prev.actual_price !== undefined ? Number(prev.actual_price) : poPrice,
-    matched: prev.matched !== undefined ? Boolean(prev.matched) : true,
+    matched: !notArrived && (prev.matched !== undefined ? Boolean(prev.matched) : true),
     waste_qty: Number(prev.waste_qty || 0),
     waste_note: prev.waste_note || ''
   };
@@ -85,12 +89,17 @@ export default function PoReceiptCheckModal({
   };
 
   const summary = useMemo(() => summarizeCheckResult(rows), [rows]);
-  const qtyError = poItemQtyError(rows.map(r => ({ item_name: r.item_name, qty: r.received_qty })));
+  const qtyError = poItemQtyError(rows.map(r => ({ item_name: r.item_name, qty: r.received_qty, not_arrived: r.not_arrived })));
+  const allNotArrived = rows.length > 0 && rows.every(r => r.not_arrived);
 
   const updateRow = (idx, patch) => {
     setHasCheckEdits(true);
     setRows(prev => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
   };
+
+  const toggleNotArrived = (idx, checked) => updateRow(idx, checked
+    ? { not_arrived: true, received_qty: 0, matched: false, waste_qty: 0 }
+    : { not_arrived: false, received_qty: rows[idx].po_qty, matched: true });
 
   const handlePickGoodsPhoto = (file) => {
     if (file) setHasCheckEdits(true);
@@ -108,6 +117,7 @@ export default function PoReceiptCheckModal({
     const updatedItems = (invoice?.items || []).map((it, idx) => ({
       ...it,
       qty: Number(rows[idx]?.received_qty ?? it.qty ?? 0),
+      not_arrived: Boolean(rows[idx]?.not_arrived),
       unit_price: canSeePoPrices ? Number(rows[idx]?.actual_price ?? it.unit_price ?? 0) : Number(it.unit_price || 0)
     }));
     onSaveAndClose({
@@ -158,14 +168,15 @@ export default function PoReceiptCheckModal({
           Periksa kesesuaian barang dan harga terhadap PO, lampirkan foto fisik barang dan nota supplier, serta catat jika ada barang busuk/rusak (waste). Setelah keluar dari modal ini, pilih <strong>Terima Barang (Accept)</strong> atau <strong>Reject</strong> di baris PO.
         </div>
 
-        <div className="table-container" style={{ marginBottom: '16px', overflowX: 'auto' }}>
+        {/* flexShrink 0: tanpa ini tabel menyusut sampai 0 px di layar HP karena isi modal lebih tinggi dari layar. */}
+        <div className="table-container" style={{ marginBottom: '16px', overflowX: 'auto', flexShrink: 0 }}>
           <table className="custom-table" style={{ fontSize: '0.8rem' }}>
             <thead>
               <tr>
                 <th style={{ width: '58px', textAlign: 'center' }}>Sesuai</th>
                 <th>Nama Barang</th>
                 <th style={{ width: '78px', textAlign: 'center' }}>Qty PO</th>
-                <th style={{ width: '92px', textAlign: 'center' }}>Qty Datang</th>
+                <th style={{ width: '116px', textAlign: 'center' }}>Qty Datang</th>
                 {canSeePoPrices && <th style={{ width: '110px', textAlign: 'right' }}>Harga PO</th>}
                 {canSeePoPrices && <th style={{ width: '125px', textAlign: 'right' }}>Harga Nota</th>}
                 <th style={{ width: '82px', textAlign: 'center' }}>Qty Waste</th>
@@ -179,6 +190,7 @@ export default function PoReceiptCheckModal({
                     <input
                       type="checkbox"
                       checked={r.matched}
+                      disabled={r.not_arrived}
                       onChange={e => updateRow(idx, { matched: e.target.checked })}
                       style={{ width: '17px', height: '17px', cursor: 'pointer', accentColor: '#0f766e' }}
                       title="Centang jika barang dan harga sesuai PO"
@@ -197,8 +209,19 @@ export default function PoReceiptCheckModal({
                       className="form-control tabular-nums"
                       style={{ padding: '4px 6px', fontSize: '0.8rem', textAlign: 'center' }}
                       value={r.received_qty}
+                      disabled={r.not_arrived}
                       onChange={e => updateRow(idx, { received_qty: parseFloat(e.target.value) || 0 })}
                     />
+                    <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', minHeight: '32px', fontSize: '0.74rem', fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                      <input
+                        type="checkbox"
+                        aria-label={`${r.item_name} tidak datang`}
+                        checked={r.not_arrived}
+                        onChange={e => toggleNotArrived(idx, e.target.checked)}
+                        style={{ width: '17px', height: '17px', cursor: 'pointer', accentColor: '#b45309' }}
+                      />
+                      Tidak datang
+                    </label>
                   </td>
                   {canSeePoPrices && (
                     <td style={{ textAlign: 'right', color: 'var(--text-secondary)', fontFamily: 'monospace' }}>
@@ -226,6 +249,7 @@ export default function PoReceiptCheckModal({
                       className="form-control tabular-nums"
                       style={{ padding: '4px 6px', fontSize: '0.8rem', textAlign: 'center' }}
                       value={r.waste_qty}
+                      disabled={r.not_arrived}
                       onChange={e => updateRow(idx, { waste_qty: parseFloat(e.target.value) || 0 })}
                     />
                   </td>
@@ -296,7 +320,7 @@ export default function PoReceiptCheckModal({
 
         {qtyError && (
           <div role="alert" style={{ padding: '10px 12px', borderRadius: '8px', background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', fontSize: '0.78rem', fontWeight: 600, marginBottom: '16px' }}>
-            {qtyError} Barang yang tidak datang sama sekali belum bisa dicatat; bila PO tidak bisa diterima, tutup checklist lalu pilih Reject.
+            {qtyError}{!allNotArrived && ' Bila barang tidak datang, centang "Tidak datang".'}
           </div>
         )}
 

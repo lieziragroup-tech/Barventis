@@ -315,7 +315,8 @@ async function replacePoInvoiceItems(id, items, fallbackTotal) {
   const rows = items.map(it => ({
     material_id: it.material_id,
     qty: parseFloat(it.qty) || 0,
-    unit_price: parseFloat(it.unit_price) || 0
+    unit_price: parseFloat(it.unit_price) || 0,
+    ...(it.not_arrived ? { not_arrived: true } : {})
   }));
   // Satu transaksi di database: bila satu baris ditolak, baris PO lama tetap utuh.
   const { error } = await supabase.rpc('replace_po_items_v1', { p_invoice_id: id, p_items: rows });
@@ -375,7 +376,7 @@ async function updateCentralPoReceipt(id, opts) {
     p_proof: opts.receipt_photo_url || null,
     p_delivery_note_photo: isPrivatePoReceiptReference(opts.delivery_note_photo_url) ? opts.delivery_note_photo_url : null,
     p_delivery_note_no: opts.delivery_note_no ?? null,
-    p_items: opts.items?.map(({ id, qty, unit_price }) => ({ id, qty, unit_price })) ?? null,
+    p_items: opts.items?.map(({ id, qty, unit_price, not_arrived }) => ({ id, qty, unit_price, ...(not_arrived ? { not_arrived: true } : {}) })) ?? null,
     p_rejection_reason: opts.rejection_reason || null,
   });
   if (error) throw new Error('Gagal menyimpan pemeriksaan PO Central: ' + error.message);
@@ -2764,6 +2765,7 @@ export const api = {
           material_id: item.material_id,
           item_name: item.materials ? item.materials.name : 'Bahan Terhapus',
           qty: parseFloat(item.qty) || 0,
+          ordered_qty: item.ordered_qty == null ? null : Number(item.ordered_qty),
           unit_price: parseFloat(item.unit_price) || 0,
           unit: item.materials ? item.materials.unit : 'pck'
         }))
@@ -2838,6 +2840,7 @@ export const api = {
             material_id: item.material_id,
             item_name: item.materials ? item.materials.name : 'Bahan Terhapus',
             qty: parseFloat(item.qty),
+            ordered_qty: item.ordered_qty == null ? null : Number(item.ordered_qty),
             unit_price: parseFloat(item.unit_price),
             unit: item.materials ? item.materials.unit : 'pck'
           }))
@@ -5888,7 +5891,7 @@ export const api = {
     for (const inv of invoices) {
       const invItems = inv.invoice_items || [];
       for (const item of invItems) {
-        if (!item.material_id) continue;
+        if (!item.material_id || Number(item.qty) === 0) continue;
         if (materialIds && !materialIds.includes(item.material_id)) continue;
 
         if (!pricesMap[item.material_id]) {
@@ -5942,7 +5945,7 @@ export const api = {
     if (invoiceId) {
       let invQ = supabase
         .from('invoices')
-        .select('id, invoice_no, supplier, date, received_date, total, status, invoice_items(material_id, unit_price, materials(name))')
+        .select('id, invoice_no, supplier, date, received_date, total, status, invoice_items(material_id, qty, unit_price, materials(name))')
         .eq('id', invoiceId)
         .eq('tenant_id', tenantId);
       if (branchId) invQ = invQ.eq('branch_id', branchId);
@@ -5958,7 +5961,7 @@ export const api = {
           total: Number(inv.total) || 0
         };
         (inv.invoice_items || []).forEach(it => {
-          if (it.material_id) {
+          if (it.material_id && Number(it.qty) !== 0) {
             targetPricesMap[it.material_id] = {
               material_id: it.material_id,
               unit_price: Number(it.unit_price) || 0,

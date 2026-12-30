@@ -89,7 +89,7 @@
 
 - [ ] **Step 1:** Tes: daftar PO membawa `ordered_qty`; riwayat harga melewati baris qty 0 (kedua fungsi).
 - [ ] **Step 2:** Gagal, implementasi, lulus.
-- [ ] **Step 3:** Detail PO dan cetakan menampilkan kolom Dipesan dan Datang hanya bila ada `ordered_qty`; ekspor memakai label yang sama.
+- [ ] **Step 3:** Cetakan PO menampilkan kolom Dipesan dan Datang hanya bila ada `ordered_qty`; detail PO memakai satu kolom Datang dengan "dipesan N" di bawahnya bila berbeda (diubah saat cek layar: kolom terpisah memotong Subtotal); ekspor menyebut angka pesanan.
 - [ ] **Step 4:** Commit.
 
 ### Task 5: Gerbang

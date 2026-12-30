@@ -1,3 +1,5 @@
+import { poReceivedLabel } from '../../services/costUtils';
+
 const TERMINAL_WF_SET = new Set(['COMPLETED', 'RECEIVED', 'CLOSED_REJECTED', 'CANCELLED', 'CANCELED']);
 const TERMINAL_DB_SET = new Set(['RECEIVED', 'CANCELLED', 'CANCELED']);
 const PROCESSABLE_WF_SET = new Set(['REQUESTED', 'DRAFT', 'ON_REVIEW', 'VALIDATION_SUPPLIER', 'PENDING_HEADBAR']);
@@ -183,4 +185,38 @@ export function formatShortTimeWib(isoStr) {
   } catch {
     return '';
   }
+}
+
+const rupiah = (value) => `Rp ${Number(value || 0).toLocaleString('id-ID')}`;
+
+/** Kolom dan baris cetakan PO. Sesudah PO diperiksa, jumlah dipisah menjadi Dipesan dan Datang. */
+export function buildPoPrintTable(items, canSeePoPrices, total) {
+  const list = items || [];
+  const checked = list.some((item) => item.ordered_qty != null);
+  const columns = [
+    { key: 'no', label: '#' },
+    { key: 'item', label: 'Nama Item' },
+    ...(checked ? [{ key: 'ordered', label: 'Dipesan' }, { key: 'qty', label: 'Datang' }] : [{ key: 'qty', label: 'Kuantiti' }]),
+    ...(canSeePoPrices ? [{ key: 'price', label: 'Harga Satuan' }, { key: 'subtotal', label: 'Subtotal' }] : []),
+  ];
+  const rows = list.map((item, i) => ({
+    no: i + 1,
+    item: item.item_name || '-',
+    ...(checked
+      ? { ordered: `${item.ordered_qty ?? item.qty} ${item.unit || ''}`, qty: poReceivedLabel(item) }
+      : { qty: `${item.qty} ${item.unit || ''}` }),
+    ...(canSeePoPrices ? { price: rupiah(item.unit_price), subtotal: rupiah((item.qty || 0) * (item.unit_price || 0)) } : {}),
+  }));
+  if (canSeePoPrices) {
+    rows.push({ no: '', item: 'TOTAL PEMBELIAN', ...(checked ? { ordered: '' } : {}), qty: '', price: '', subtotal: rupiah(total) });
+  }
+  return { columns, rows };
+}
+
+/** Satu barang untuk kolom rincian di ekspor Excel. */
+export function poItemSummaryText(item) {
+  const unit = item.unit || 'unit';
+  const differs = item.ordered_qty != null && Number(item.ordered_qty) !== Number(item.qty);
+  if (differs && Number(item.qty) === 0) return `${item.item_name} (tidak datang, dipesan ${item.ordered_qty} ${unit})`;
+  return `${item.item_name} (${item.qty} ${unit} @ ${rupiah(item.unit_price)}${differs ? `, dipesan ${item.ordered_qty}` : ''})`;
 }

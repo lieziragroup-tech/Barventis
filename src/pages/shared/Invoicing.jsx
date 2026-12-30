@@ -16,8 +16,11 @@ import PoPurchasingProcessModal from '../../components/procurement/PoPurchasingP
 import {
   resolvePoRowActions,
   PO_STATUS_BADGE_META,
-  formatShortTimeWib
+  formatShortTimeWib,
+  buildPoPrintTable,
+  poItemSummaryText
 } from '../../components/procurement/poWorkflowHelpers';
+import PoItemsTable from '../../components/procurement/PoItemsTable';
 import { useAuth } from '../../contexts/AuthContext';
 import { supabase } from '../../lib/supabase';
 import BulkImport from '../../components/BulkImport';
@@ -1039,37 +1042,7 @@ export default function Invoicing() {
   // Print PO / Invoice
   const handlePrintInvoice = async (inv) => {
     try {
-      const columns = canSeePoPrices
-        ? [
-            { key: 'no', label: '#' },
-            { key: 'item', label: 'Nama Item' },
-            { key: 'qty', label: 'Kuantiti' },
-            { key: 'price', label: 'Harga Satuan' },
-            { key: 'subtotal', label: 'Subtotal' }
-          ]
-        : [
-            { key: 'no', label: '#' },
-            { key: 'item', label: 'Nama Item' },
-            { key: 'qty', label: 'Kuantiti' }
-          ];
-      const rows = (inv.items || []).map((item, i) => ({
-        no: i + 1,
-        item: item.item_name || '-',
-        qty: `${item.qty} ${item.unit || ''}`,
-        ...(canSeePoPrices ? {
-          price: `Rp ${(item.unit_price || 0).toLocaleString('id-ID')}`,
-          subtotal: `Rp ${((item.qty || 0) * (item.unit_price || 0)).toLocaleString('id-ID')}`
-        } : {})
-      }));
-      if (canSeePoPrices) {
-        rows.push({
-          no: '',
-          item: 'TOTAL PEMBELIAN',
-          qty: '',
-          price: '',
-          subtotal: `Rp ${(inv.total || 0).toLocaleString('id-ID')}`
-        });
-      }
+      const { columns, rows } = buildPoPrintTable(inv.items, canSeePoPrices, inv.total);
 
       await exportToPDF({
         filename: `PO_${inv.invoice_no}`,
@@ -1115,7 +1088,7 @@ Catatan: ${inv.notes || '-'}`,
 
       const rows = allInvoices.map((inv, idx) => {
         const itemsSummary = (inv.items || [])
-          .map(i => `${i.item_name} (${i.qty} ${i.unit || 'unit'} @ Rp ${(i.unit_price || 0).toLocaleString('id-ID')})`)
+          .map(poItemSummaryText)
           .join('; ');
 
         return {
@@ -1707,30 +1680,7 @@ Catatan: ${inv.notes || '-'}`,
             {/* Line Items Table */}
             <div style={{ marginBottom: '20px' }}>
               <h4 style={{ fontSize: '0.9rem', fontWeight: 700, marginBottom: '10px' }}>Daftar Bahan / Barang</h4>
-              <table className="custom-table" style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', overflow: 'hidden' }}>
-                <thead>
-                  <tr>
-                    <th style={{ padding: '10px 12px' }}>#</th>
-                    <th>Nama Bahan</th>
-                    <th style={{ textAlign: 'right' }}>Qty</th>
-                    <th>Unit</th>
-                    {canSeePoPrices && <th style={{ textAlign: 'right' }}>Harga Satuan</th>}
-                    {canSeePoPrices && <th style={{ textAlign: 'right', paddingRight: '12px' }}>Subtotal</th>}
-                  </tr>
-                </thead>
-                <tbody>
-                  {(viewInvoice.items || []).map((item, i) => (
-                    <tr key={i}>
-                      <td style={{ padding: '10px 12px', color: 'var(--text-muted)' }}>{i + 1}</td>
-                      <td style={{ fontWeight: 600 }}>{item.item_name}</td>
-                      <td style={{ textAlign: 'right', fontWeight: 600 }}>{item.qty}</td>
-                      <td style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>{item.unit || 'pck'}</td>
-                      {canSeePoPrices && <td style={{ textAlign: 'right', fontSize: '0.85rem' }}>{formatIDR(item.unit_price)}</td>}
-                      {canSeePoPrices && <td style={{ textAlign: 'right', fontWeight: 700, paddingRight: '12px' }}>{formatIDR(item.qty * item.unit_price)}</td>}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <PoItemsTable items={viewInvoice.items} canSeePoPrices={canSeePoPrices} />
               {canSeePoPrices && (
                 <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '16px', fontSize: '1.15rem', fontWeight: 800 }}>
                   Total Order: <span style={{ color: 'var(--accent)', marginLeft: '12px' }}>{formatIDR(viewInvoice.total)}</span>

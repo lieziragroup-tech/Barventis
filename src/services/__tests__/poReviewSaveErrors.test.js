@@ -56,6 +56,25 @@ describe('Menyimpan tinjauan atau checklist PO: baris diganti utuh atau tidak sa
     expect(writes).toEqual([]);
   });
 
+  const absent = { material_id: 3, qty: 0, unit_price: 100, not_arrived: true };
+
+  it('tanda tidak datang diteruskan ke replace_po_items_v1', async () => {
+    fakeDb();
+    await expect(api.updatePoWorkflowAndSupplier(10, { workflow_status: 'ON_CHECKED', items: [...items, absent] }))
+      .resolves.toMatchObject({ total: 1500 });
+    expect(rpc).toHaveBeenCalledWith('replace_po_items_v1', { p_invoice_id: 10, p_items: [...items, absent] });
+  });
+
+  it('tanda tidak datang diteruskan ke pemeriksaan PO Central', async () => {
+    const found = { eq: () => found, single: () => Promise.resolve({ data: { ...oldPo, location: 'CENTRAL' }, error: null }) };
+    rpc.mockImplementation((name) => (name === 'list_central_purchase_orders_v16' ? found : Promise.resolve({ data: null, error: null })));
+    const lines = [{ id: 1, qty: 3, unit_price: 500, not_arrived: false, material_id: 2 }, { id: 2, ...absent }];
+    await api.updatePoWorkflowAndSupplier(10, { workflow_status: 'ON_CHECKED', items: lines, centralReceipt: true });
+    expect(rpc).toHaveBeenCalledWith('check_central_purchase_order_v17', expect.objectContaining({
+      p_items: [{ id: 1, qty: 3, unit_price: 500 }, { id: 2, qty: 0, unit_price: 100, not_arrived: true }],
+    }));
+  });
+
   it.each([['Resto', false], ['Central', true]])('jumlah 0 pada PO %s: ditolak sebelum ada tulisan apa pun', async (_, centralReceipt) => {
     const writes = fakeDb();
     const withZero = [...items, { material_id: 3, qty: 0, unit_price: 1, item_name: 'Gula Aren' }];

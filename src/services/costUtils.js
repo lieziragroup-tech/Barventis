@@ -251,8 +251,22 @@ export function computeRecipeCosts({
   };
 }
 
-/** Pesan bila ada barang PO berjumlah 0 atau kurang (database menolaknya), atau null bila semuanya sah. */
+/**
+ * Pesan bila jumlah barang PO tidak sah, atau null bila semuanya sah.
+ * Angka 0 hanya sah bagi barang yang ditandai tidak datang (`not_arrived`), dan minimal satu barang harus datang.
+ */
 export function poItemQtyError(items) {
-  const names = (items || []).flatMap((it, idx) => (parseFloat(it.qty) > 0 ? [] : [it.item_name || `Item ${idx + 1}`]));
-  return names.length ? `Jumlah barang PO harus lebih dari 0: ${names.join(', ')}.` : null;
+  const list = items || [];
+  const names = list.flatMap((it, idx) => (parseFloat(it.qty) > 0 || (it.not_arrived && parseFloat(it.qty) === 0) ? [] : [it.item_name || `Item ${idx + 1}`]));
+  if (names.length) return `Jumlah barang PO harus lebih dari 0: ${names.join(', ')}.`;
+  if (list.length && list.every((it) => it.not_arrived)) return 'Minimal satu barang harus datang. Bila tidak ada, tutup checklist lalu pilih Reject.';
+  return null;
+}
+
+/** Tulisan kolom "Datang" untuk satu baris PO; tanpa angka pesanan (belum diperiksa) hanya jumlahnya. */
+export function poReceivedLabel({ qty, ordered_qty } = {}) {
+  if (ordered_qty === null || ordered_qty === undefined) return String(qty);
+  if (Number(qty) === 0) return 'Tidak datang';
+  const short = Number((Number(ordered_qty) - Number(qty)).toFixed(3));
+  return short > 0 ? `${qty} (kurang ${short})` : String(qty);
 }
