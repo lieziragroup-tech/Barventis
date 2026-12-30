@@ -3,6 +3,7 @@ import { costControlAdjustmentService } from '../../services/modules/stakeholder
 import { Scale, Plus, Trash2, Info, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { formatIDR } from '../../services/costUtils';
 import { useToast } from '../../contexts/ToastContext';
+import EstimateTag from './EstimateTag';
 
 const DEFAULT_CC_ADJUSTMENTS = [];
 
@@ -16,6 +17,8 @@ export default function CostControlDualComparison({
   actualDailyUsageCost = 0,
   theoreticalCogsCost = 0,
   totalSalesBeverage = 0,
+  isEstimate = false,
+  openingBackcalculated = false,
   canEdit = false
 }) {
   const toast = useToast();
@@ -159,7 +162,7 @@ export default function CostControlDualComparison({
 
         <div style={{ padding: '16px', borderRadius: '12px', background: 'var(--bg-secondary)', border: '1px solid var(--border)' }}>
           <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-            2. Pemakaian By Data Stokan (Rumus SO)
+            2. Pemakaian By Data Stokan (Rumus SO){isEstimate && <EstimateTag />}
           </div>
           <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#d97706', marginTop: '6px' }}>
             {formatIDR(effectiveStokanUsage)}
@@ -174,13 +177,15 @@ export default function CostControlDualComparison({
 
         <div style={{ padding: '16px', borderRadius: '12px', background: 'rgba(16,185,129,0.06)', border: '1px solid rgba(16,185,129,0.3)' }}>
           <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--success)', textTransform: 'uppercase' }}>
-            3. Stokan Bersih Reguler (Setelah Kurangi Buffet/Event/Comp)
+            3. Stokan Bersih Reguler (Setelah Kurangi Buffet/Event/Comp){isEstimate && <EstimateTag />}
           </div>
           <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--success)', marginTop: '6px' }}>
             {formatIDR(netStokanForRegularPos)}
           </div>
           <div style={{ fontSize: '0.78rem', color: 'var(--success)', fontWeight: 700, marginTop: '4px' }}>
-            Rasio Cost Control Bersih: {stokanAdjustedCostPct.toFixed(2)}% (Selisih dgn Input Harian: {formatIDR(reconciledGap)})
+            Rasio Cost Control Bersih: {stokanAdjustedCostPct.toFixed(2)}% {openingBackcalculated
+              ? '(diturunkan dari input harian, tidak bisa dibandingkan)'
+              : `(Selisih dgn Input Harian: ${formatIDR(reconciledGap)})`}
           </div>
           <div style={{ fontSize: '0.73rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
             Total Penyesuaian Non-POS (Buffet/Event/Compliment): <strong>{formatIDR(totalAdjustmentsNominal)}</strong>.

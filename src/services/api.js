@@ -3973,6 +3973,8 @@ export const api = {
       metrics: {
         opening_stock: parseFloat(openingValuation.toFixed(2)),
         opening_stock_estimated: openingStockEstimated,
+        // true: tidak ada opname/EOD sebelumnya, angkanya diturunkan dari pemakaian periode ini.
+        opening_stock_backcalculated: !openingSnapshotFound,
         closing_stock_estimated: closingStockEstimated,
         purchases: parseFloat(purchasesValuation.toFixed(2)),
         closing_stock: parseFloat(closingValuation.toFixed(2)),

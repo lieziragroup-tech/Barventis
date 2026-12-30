@@ -12,6 +12,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useData } from '../../contexts/DataContext';
 import CostControlDualComparison from '../../components/shared/CostControlDualComparison';
 import VarianceNotesPanel from '../../components/shared/VarianceNotesPanel';
+import EstimateTag from '../../components/shared/EstimateTag';
 import { resolveDashboardRole, canWriteVarianceNotes } from '../../services/modules/roleBoundaryUtils';
 import { hppDeficit } from '../../services/hppFormula';
 
@@ -71,8 +72,8 @@ export default function CostControl() {
   }, [canSwitchBranch, branchScope, period]);
 
   // Re-calculate all metrics dynamically on the frontend to support Tab Filtering
-  const { openingStock, totalPembelian, closingStock, pemakaianBulan, totalSalesBeverage, beverageCostPct, wasteValuation, statusLabel, filteredOpnameItems, actualDailyUsageCost, theoreticalCogsCost, theoreticalUsageItems, reconciliationDifference, closedEodSessions, openingStockEstimated, closingStockEstimated, hppFormulaDeficit } = useMemo(() => {
-    if (!reportData) return { openingStock: 0, totalPembelian: 0, closingStock: 0, pemakaianBulan: 0, totalSalesBeverage: 0, beverageCostPct: 0, wasteValuation: 0, statusLabel: 'SAFE', filteredOpnameItems: [], actualDailyUsageCost: 0, theoreticalCogsCost: 0, theoreticalUsageItems: 0, reconciliationDifference: 0, closedEodSessions: 0, openingStockEstimated: false, closingStockEstimated: false, hppFormulaDeficit: 0 };
+  const { openingStock, totalPembelian, closingStock, pemakaianBulan, totalSalesBeverage, beverageCostPct, wasteValuation, statusLabel, filteredOpnameItems, actualDailyUsageCost, theoreticalCogsCost, theoreticalUsageItems, reconciliationDifference, closedEodSessions, openingStockEstimated, openingStockBackcalculated, closingStockEstimated, hppFormulaDeficit } = useMemo(() => {
+    if (!reportData) return { openingStock: 0, totalPembelian: 0, closingStock: 0, pemakaianBulan: 0, totalSalesBeverage: 0, beverageCostPct: 0, wasteValuation: 0, statusLabel: 'SAFE', filteredOpnameItems: [], actualDailyUsageCost: 0, theoreticalCogsCost: 0, theoreticalUsageItems: 0, reconciliationDifference: 0, closedEodSessions: 0, openingStockEstimated: false, openingStockBackcalculated: false, closingStockEstimated: false, hppFormulaDeficit: 0 };
 
     let purchases = 0;
     let cogsIngredients = 0;
@@ -144,11 +145,15 @@ export default function CostControl() {
       reconciliationDifference: Number(reportData.metrics?.reconciliation_difference_after_usage_and_waste) || 0,
       closedEodSessions: Number(reportData.metrics?.closed_eod_sessions) || 0,
       openingStockEstimated: Boolean(reportData.metrics?.opening_stock_estimated),
+      openingStockBackcalculated: Boolean(reportData.metrics?.opening_stock_backcalculated),
       closingStockEstimated: Boolean(reportData.metrics?.closing_stock_estimated),
       hppFormulaDeficit: hppDeficit(opening, purchases, closing)
     };
   }, [reportData, period]);
   const hasUnallocatedTheory = Number(reportData?.metrics?.theoretical_rows_unallocated) > 0;
+  const hppIsEstimate = openingStockEstimated || closingStockEstimated;
+  // Stok Awal hasil hitung mundur membuat HPP mengikuti input harian, jadi tidak layak dinilai aman atau boros.
+  const ratioColor = openingStockBackcalculated ? 'var(--warning-text)' : beverageCostPct <= 27 ? 'var(--success)' : 'var(--danger)';
 
   // The daily breakdown must also count OUT transactions with POS Sync notes as COGS, and respect Tabs.
   const dailyColumns = useMemo(() => {
@@ -221,19 +226,19 @@ export default function CostControl() {
 
   
   const prepareSummaryRows = () => [
-    { item: 'Total Stock Awal (Opening)', value: openingStock },
+    { item: openingStockBackcalculated ? 'Total Stock Awal (Opening, perkiraan: dihitung mundur)' : openingStockEstimated ? 'Total Stock Awal (Opening, perkiraan harga)' : 'Total Stock Awal (Opening)', value: openingStock },
     { item: 'Total Pembelian (PO)', value: totalPembelian },
-    { item: 'Total Stock Akhir (Closing)', value: closingStock },
+    { item: closingStockEstimated ? 'Total Stock Akhir (Closing, perkiraan)' : 'Total Stock Akhir (Closing)', value: closingStock },
     { item: 'Total Waste / Kerugian (Spoilage, Broken)', value: wasteValuation },
-    { item: 'Total Pemakaian (COGS Aktual + Overhead)', value: pemakaianBulan },
+    { item: hppIsEstimate ? 'Total Pemakaian (COGS Aktual + Overhead, perkiraan)' : 'Total Pemakaian (COGS Aktual + Overhead)', value: pemakaianBulan },
     { item: 'Pemakaian Harian Aktual (OUT manual / konsumsi akhir)', value: actualDailyUsageCost },
     { item: 'Theoretical COGS (ESB × Resep)', value: theoreticalCogsCost },
     { item: 'Catatan depletion harian berbasis ledger', value: 'Estimasi buku — bukan rekonsiliasi fisik independen karena FULL diinferensikan' },
-    { item: 'Sisa Selisih Setelah Pemakaian Harian dan Waste', value: reconciliationDifference },
+    { item: 'Sisa Selisih Setelah Pemakaian Harian dan Waste', value: openingStockBackcalculated ? 'Belum bisa dinilai' : reconciliationDifference },
     { item: 'Sesi EOD Final', value: closedEodSessions },
     { item: 'Total F&B Sales', value: totalSalesBeverage },
-    { item: 'Total F&B Cost %', value: `${beverageCostPct.toFixed(2)}%` },
-    { item: 'Status', value: statusLabel }
+    { item: hppIsEstimate ? 'Total F&B Cost % (perkiraan)' : 'Total F&B Cost %', value: `${beverageCostPct.toFixed(2)}%` },
+    { item: 'Status', value: openingStockBackcalculated ? 'BELUM BISA DINILAI' : statusLabel }
   ];
 
   const prepareOpnameRows = () => filteredOpnameItems.map((item, idx) => ({
@@ -417,6 +422,22 @@ export default function CostControl() {
         </div>
       </div>
 
+      {openingStockEstimated && (
+        <div
+          role="note"
+          data-testid="opening-estimate-note"
+          className="glass-card"
+          style={{ marginBottom: '16px', padding: '14px 18px', display: 'flex', gap: '10px', alignItems: 'flex-start', background: 'var(--warning-glow)', border: '1px solid var(--warning)', fontSize: '0.8rem', lineHeight: 1.55, color: 'var(--text-primary)' }}
+        >
+          <AlertTriangle size={18} aria-hidden="true" style={{ color: 'var(--warning-text)', flexShrink: 0, marginTop: '2px' }} />
+          <div>
+            {openingStockBackcalculated
+              ? 'Stok Awal periode ini perkiraan: belum ada stok opname atau EOD final sebelumnya, jadi angkanya dihitung mundur dari pemakaian harian. HPP, rasio biaya, dan selisih rekonsiliasi belum bisa dipakai untuk menilai kebocoran. Angka ini baru bisa dinilai setelah stok opname bulan sebelumnya disahkan.'
+              : 'Nilai Stok Awal sebagian perkiraan: jumlahnya dari hitungan stok, tetapi harga sebagian bahan diperkirakan.'}
+          </div>
+        </div>
+      )}
+
       <div data-tour="cost-dual-comparison">
         <CostControlDualComparison
         canEdit={canWriteNotes} branchId={activeBranch?.id}
@@ -428,6 +449,8 @@ export default function CostControl() {
           actualDailyUsageCost={actualDailyUsageCost}
           theoreticalCogsCost={theoreticalCogsCost}
           totalSalesBeverage={totalSalesBeverage}
+          isEstimate={hppIsEstimate}
+          openingBackcalculated={openingStockBackcalculated}
         />
       </div>
 
@@ -553,7 +576,7 @@ export default function CostControl() {
 
             <div className="glass-card p-4 flex flex-col justify-between" style={{ borderLeft: '3px solid var(--accent)' }}>
               <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700, marginBottom: '6px' }}>
-                HPP Aktual
+                HPP Aktual{hppIsEstimate && <EstimateTag />}
               </div>
               <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--accent)' }}>
                 {formatIDR(pemakaianBulan)}
@@ -567,18 +590,18 @@ export default function CostControl() {
             <div
               className="glass-card p-4 flex flex-col justify-between"
               style={{
-                background: beverageCostPct <= 27 ? 'rgba(81,207,102,0.04)' : 'rgba(255,107,107,0.04)',
-                border: `1px solid ${beverageCostPct <= 27 ? 'rgba(81,207,102,0.25)' : 'rgba(255,107,107,0.25)'}`
+                background: openingStockBackcalculated ? 'var(--warning-glow)' : beverageCostPct <= 27 ? 'rgba(81,207,102,0.04)' : 'rgba(255,107,107,0.04)',
+                border: `1px solid ${openingStockBackcalculated ? 'var(--warning)' : beverageCostPct <= 27 ? 'rgba(81,207,102,0.25)' : 'rgba(255,107,107,0.25)'}`
               }}
             >
               <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700, marginBottom: '6px' }}>
-                Rasio Biaya %
+                Rasio Biaya %{hppIsEstimate && <EstimateTag />}
               </div>
-              <div style={{ fontSize: '1.45rem', fontWeight: 800, color: beverageCostPct <= 27 ? 'var(--success)' : 'var(--danger)' }}>
+              <div style={{ fontSize: '1.45rem', fontWeight: 800, color: ratioColor }}>
                 {beverageCostPct.toFixed(2)}%
               </div>
               <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '4px', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                {beverageCostPct <= 27 ? <CheckCircle size={13} color="var(--success)" /> : <AlertTriangle size={13} color="var(--danger)" />}
+                {!openingStockBackcalculated && beverageCostPct <= 27 ? <CheckCircle size={13} color="var(--success)" /> : <AlertTriangle size={13} color={ratioColor} />}
                 <span>Selisih vs 27%: {(beverageCostPct - 27).toFixed(2)}%</span>
               </div>
             </div>
@@ -591,7 +614,9 @@ export default function CostControl() {
                 {formatIDR(actualDailyUsageCost)}
               </div>
               <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
-                Selisih rekonsiliasi stok: <strong style={{ color: Math.abs(reconciliationDifference) > 0.01 ? 'var(--warning)' : 'var(--success)' }}>{formatIDR(reconciliationDifference)}</strong> • EOD: <strong>{closedEodSessions}</strong>
+                Selisih rekonsiliasi stok: {openingStockBackcalculated
+                  ? <strong style={{ color: 'var(--warning-text)' }}>belum bisa dinilai</strong>
+                  : <strong style={{ color: Math.abs(reconciliationDifference) > 0.01 ? 'var(--warning)' : 'var(--success)' }}>{formatIDR(reconciliationDifference)}</strong>} • EOD: <strong>{closedEodSessions}</strong>
               </div>
             </div>
           </div>
@@ -599,11 +624,11 @@ export default function CostControl() {
           {/* Pita Rumus Baku HPP + Tombol Info Metodologi */}
           <div className="glass-card p-3.5 mb-5" style={{ background: 'var(--bg-secondary)' }}>
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 text-xs">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <div data-testid="hpp-formula" className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span className="font-bold text-[var(--text-secondary)] uppercase">Rumus HPP:</span>
-                <span>Stok Awal <strong>{formatIDR(openingStock)}</strong></span>
+                <span>Stok Awal <strong>{formatIDR(openingStock)}</strong>{openingStockEstimated && <span className="text-[var(--warning-text)]"> (perkiraan)</span>}</span>
                 <span>+ Belanja <strong>{formatIDR(totalPembelian)}</strong></span>
-                <span>- Stok Akhir <strong>{formatIDR(closingStock)}</strong></span>
+                <span>- Stok Akhir <strong>{formatIDR(closingStock)}</strong>{closingStockEstimated && <span className="text-[var(--warning-text)]"> (perkiraan)</span>}</span>
                 <span>= HPP <strong style={{ color: 'var(--accent)' }}>{formatIDR(pemakaianBulan)}</strong></span>
                 <span className="text-rose-500">• Limbah: <strong>{formatIDR(wasteValuation)}</strong></span>
               </div>
