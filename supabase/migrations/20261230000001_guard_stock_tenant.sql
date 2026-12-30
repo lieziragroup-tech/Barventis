@@ -11,6 +11,8 @@
 -- Tidak mengubah data atau isi fungsi yang ada.
 -- Rollback: supabase/rollback/20261230000001_rollback_guard_stock_tenant.sql
 -- Uji: supabase/tests/guard-stock-tenant/run.sh
+--
+-- Diterapkan ke database live 30 Des 2026 sebagai 20261230050543 guard_stock_tenant.
 
 BEGIN;
 
