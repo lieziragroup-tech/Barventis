@@ -276,6 +276,22 @@ const logAudit = async (action, description) => {
 // Re-export from costUtils for backward compatibility
 export { parsePackSize, calculateIngredientCost };
 
+// Menambah atau menyetel stok dari aplikasi lewat RPC yang sekaligus menulis kartu stok.
+// Database menolak staf yang menaikkan stok dengan tulisan langsung (migrasi 20261230000003).
+const recordStockMutation = async ({ tenantId, materialId, type, location, qty, notes }) => {
+  const { error } = await supabase.rpc('adjust_material_stock', {
+    p_material_id: materialId,
+    p_tenant_id: tenantId,
+    p_type: type,
+    p_location: location,
+    p_qty: qty,
+    p_notes: notes
+  });
+  if (error) throw new Error(error.message);
+};
+
+const STOCK_FIELDS = [['RESTO', 'qty_resto'], ['CENTRAL', 'qty_central']];
+
 // FEFO-aware stock deduction: tries atomic_deduct_fefo first (batch-level FEFO),
 // falls back to deduct_stock_atomic (legacy flat deduction) if RPC not available.
 const deductStockSmart = async (materialId, deductQty, location = 'RESTO') => {
@@ -1731,8 +1747,19 @@ export const api = {
   createMaterial: async (materialData) => {
     const tenantId = await requireTenantId();
     const branchId = await requireBranchId(materialData?.branch_id || null);
-    const data = await materialsRepo.create(tenantId, materialData, branchId);
+    const data = await materialsRepo.create(tenantId, { ...materialData, qty_resto: 0, qty_central: 0 }, branchId);
     await logAudit('CREATE_MATERIAL', `Menambahkan bahan baku baru: "${data.name}" ke kategori "${data.category}".`);
+
+    for (const [location, field] of STOCK_FIELDS) {
+      const qty = Number(materialData?.[field]) || 0;
+      if (qty <= 0) continue;
+      try {
+        await recordStockMutation({ tenantId, materialId: data.id, type: 'IN', location, qty, notes: 'Stok awal saat penambahan bahan' });
+      } catch (err) {
+        throw new Error(`Bahan "${data.name}" tersimpan, tetapi stok awal belum tercatat: ${err.message}. Tambahkan lewat mutasi masuk.`, { cause: err });
+      }
+      data[field] = qty;
+    }
     return data;
   },
 
@@ -1880,6 +1907,7 @@ export const api = {
 
     let updatedMaterial = null;
     let rpcSuccess = false;
+    let rpcMessage = '';
 
     // 2. Attempt RPC adjust_material_stock if available in Supabase
     try {
@@ -1896,6 +1924,7 @@ export const api = {
         updatedMaterial = rpcData;
         rpcSuccess = true;
       } else if (rpcErr) {
+        rpcMessage = rpcErr.message;
         console.warn('adjust_material_stock RPC notice, proceeding with resilient fallback:', rpcErr.message);
       }
     } catch (rpcEx) {
@@ -1949,7 +1978,8 @@ export const api = {
         .single();
 
       if (updateErr) {
-        throw new Error('Gagal memperbarui stok bahan: ' + updateErr.message);
+        const cause = rpcMessage ? `${rpcMessage} (jalur cadangan: ${updateErr.message})` : updateErr.message;
+        throw new Error('Gagal memperbarui stok bahan: ' + cause);
       }
       updatedMaterial = updatedMat || { ...mat, [locField]: newStock };
 
@@ -4660,7 +4690,7 @@ export const api = {
 
     let matImpQ = supabase
       .from('materials')
-      .select('id, name, sku')
+      .select('id, name, sku, qty_resto, qty_central')
       .eq('tenant_id', tenantId);
     if (branchId) matImpQ = matImpQ.eq('branch_id', branchId);
     const { data: allMaterialsForImport } = await matImpQ;
@@ -4714,13 +4744,6 @@ export const api = {
           insertData.sku = rowSku;
         }
 
-        if (row.qty_resto !== undefined && row.qty_resto !== '') {
-          insertData.qty_resto = parseFloat(row.qty_resto || 0);
-        }
-        if (row.qty_central !== undefined && row.qty_central !== '') {
-          insertData.qty_central = parseFloat(row.qty_central || 0);
-        }
-
         let existingMaterial = null;
         if (rowSku) existingMaterial = materialsBySkuForImport.get(rowSku.toLowerCase());
         if (!existingMaterial && row.name) {
@@ -4729,6 +4752,7 @@ export const api = {
 
         let error;
         let targetMatId = existingMaterial?.id || null;
+        let stockEntry = existingMaterial;
         if (existingMaterial) {
           let updMatQ = supabase.from('materials').update(insertData).eq('id', existingMaterial.id).eq('tenant_id', tenantId);
           if (branchId) updMatQ = updMatQ.eq('branch_id', branchId);
@@ -4742,6 +4766,7 @@ export const api = {
           error = insErr;
           if (!insErr && insertedMaterial) {
             targetMatId = insertedMaterial.id;
+            stockEntry = insertedMaterial;
             materialsByNameForImport.set(insertedMaterial.name.toLowerCase().trim(), insertedMaterial);
             if (insertedMaterial.sku) {
               materialsBySkuForImport.set(String(insertedMaterial.sku).toLowerCase().trim(), insertedMaterial);
@@ -4753,6 +4778,26 @@ export const api = {
           failed++;
           errors.push({ row: row.name, error: error.message });
         } else {
+          // Stok tidak ikut ditulis di atas: dicatat terpisah agar ada kartu stoknya.
+          for (const [location, field] of STOCK_FIELDS) {
+            const parsed = parseFloat(row[field]);
+            if (!Number.isFinite(parsed) || !stockEntry) continue;
+            const qty = Math.max(0, parsed);
+            if (qty === (Number(stockEntry[field]) || 0)) continue;
+            try {
+              await recordStockMutation({
+                tenantId,
+                materialId: targetMatId,
+                type: existingMaterial ? 'OPNAME_ADJ' : 'IN',
+                location,
+                qty,
+                notes: 'Impor Excel bahan baku'
+              });
+            } catch (err) {
+              throw new Error(`Data bahan tersimpan, stok tidak diubah: ${err.message}`, { cause: err });
+            }
+            stockEntry[field] = qty;
+          }
           success++;
           // Jika file Excel menyertakan kolom histori mutasi Agustus 2026, catat ke tabel transactions
           const histOpen = parseFloat(row.history_opening_qty || 0);
@@ -5629,14 +5674,6 @@ export const api = {
     const newQty = parseFloat(payload.qty);
     const qtyDiff = oldQty - newQty;
 
-    if (tx.material_id && qtyDiff !== 0) {
-      const { error: rpcErr } = await supabase.rpc('deduct_stock_atomic', {
-        p_material_id: tx.material_id,
-        p_deduct_qty: qtyDiff
-      });
-      if (rpcErr) throw new Error('Gagal adjust stok: ' + rpcErr.message);
-    }
-
     const newAmount = tx.type === 'PURCHASE_IN'
       ? newQty * (payload.unit_price || 0)
       : (oldQty !== 0 ? (tx.amount / oldQty) * newQty : 0);
@@ -5655,6 +5692,15 @@ export const api = {
     const { error: updateErr } = await updTxQ;
 
     if (updateErr) throw new Error('Gagal update transaksi: ' + updateErr.message);
+
+    // Stok baru disentuh setelah kartu diterima, supaya penolakan tidak meninggalkan stok yang berubah sendirian.
+    if (tx.material_id && qtyDiff !== 0) {
+      const { error: rpcErr } = await supabase.rpc('deduct_stock_atomic', {
+        p_material_id: tx.material_id,
+        p_deduct_qty: qtyDiff
+      });
+      if (rpcErr) throw new Error('Gagal adjust stok: ' + rpcErr.message);
+    }
 
     if (tx.type === 'PURCHASE_IN') {
       let peQ = supabase.from('purchase_entries').select('id, qty, unit_price')
