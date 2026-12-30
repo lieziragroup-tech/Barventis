@@ -9,6 +9,7 @@ import { useData } from '../../contexts/DataContext';
 import { useToast } from '../../contexts/ToastContext';
 import { api } from '../../services/api';
 import { supabase } from '../../lib/supabase';
+import { fetchAllRows } from '../../services/fetchAllRows';
 import { formatIDR } from '../../services/costUtils';
 import { beritaAcaraService } from '../../services/modules/stakeholderV4Service';
 import { mergeBreakageRowsById, mergeWasteRowsById, productionResidueRows, wasteLogDayKey } from '../../services/modules/beritaAcaraWasteRows';
@@ -153,7 +154,7 @@ export default function BeritaAcaraMonthly() {
           .lte('daily_inventories.date', endDate);
         if (activeBranchId) diQ = diQ.eq('branch_id', activeBranchId);
 
-        const { data: diRows } = await diQ;
+        const { data: diRows } = await fetchAllRows(diQ);
         const groupedWaste = new Map();
         (diRows || []).forEach((r) => {
           const key = String(r.material_id);

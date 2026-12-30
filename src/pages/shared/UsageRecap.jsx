@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { supabase } from '../../lib/supabase';
+import { fetchAllRows } from '../../services/fetchAllRows';
 import { api, todayWIB } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { useData } from '../../contexts/DataContext';
@@ -68,8 +69,8 @@ export default function UsageRecap() {
       const dateMap = Object.fromEntries(headers.map(h => [h.id, h.date]));
 
       const [{ data: items, error: iErr }, materialsList, expectedUsageRows] = await Promise.all([
-        supabase.from('daily_inventory_items').select('*')
-          .eq('tenant_id', tenantId).eq('branch_id', activeBranchId).in('inventory_id', headerIds),
+        fetchAllRows(supabase.from('daily_inventory_items').select('*')
+          .eq('tenant_id', tenantId).eq('branch_id', activeBranchId).in('inventory_id', headerIds)),
         api.getMaterials(activeBranchId),
         api.getExpectedUsageForRange(startDate, endDate, activeBranchId),
       ]);

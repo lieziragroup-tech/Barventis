@@ -3,6 +3,7 @@ import { describeResetOutcome } from './resetOutcome';
 /* eslint-disable react-hooks/set-state-in-effect */
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { supabase } from '../../lib/supabase';
+import { fetchAllRows } from '../../services/fetchAllRows';
 import {
   Play, Pause, Edit3, Plus,
   Trash2, Search, FileSpreadsheet, CheckCircle,
@@ -159,8 +160,8 @@ export default function SuperAdminPanel({ tab }) {
       if (tab === 'tenants') {
         const [tenantsRes, materialsRes, recipesRes] = await Promise.all([
           supabase.from('tenants').select('*').order('created_at', { ascending: false }),
-          supabase.from('materials').select('tenant_id'),
-          supabase.from('recipes').select('tenant_id')
+          fetchAllRows(supabase.from('materials').select('tenant_id')),
+          fetchAllRows(supabase.from('recipes').select('tenant_id'))
         ]);
 
         if (tenantsRes.error) throw tenantsRes.error;

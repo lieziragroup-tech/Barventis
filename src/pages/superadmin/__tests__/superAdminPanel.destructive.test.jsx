@@ -27,7 +27,7 @@ const SYSTEM_TENANT = { id: 't-system', name: 'superadmin', company_name: 'Barve
 // Query builder yang bisa di-await di titik mana pun, seperti PostgREST.
 const chain = (result) => {
   const c = {
-    select: () => c, order: () => c, eq: () => c, update: () => c, insert: () => c, delete: () => c,
+    select: () => c, order: () => c, range: () => c, eq: () => c, update: () => c, insert: () => c, delete: () => c,
     maybeSingle: () => Promise.resolve(result),
     then: (resolve, reject) => Promise.resolve(result).then(resolve, reject),
   };

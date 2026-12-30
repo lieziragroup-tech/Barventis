@@ -1,4 +1,5 @@
 import { supabase } from '../../lib/supabase';
+import { fetchAllRows } from '../fetchAllRows';
 
 async function resolveSessionContext(branchIdArg = null) {
   const { data: userRes } = await supabase.auth.getUser();
@@ -266,7 +267,7 @@ export const pettyCashService = {
       .lte('date', `${periodMonth}-${String(lastDay).padStart(2, '0')}`)
       .order('date', { ascending: false });
     if (ctx.branchId) q = q.eq('branch_id', ctx.branchId);
-    const { data, error } = await q;
+    const { data, error } = await fetchAllRows(q);
     if (error || !Array.isArray(data) || data.length === 0) return null;
     return data.map((row) => ({
       id: row.id,

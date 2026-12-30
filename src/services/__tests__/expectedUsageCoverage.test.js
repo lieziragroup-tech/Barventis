@@ -20,6 +20,14 @@ beforeEach(() => {
   vi.spyOn(api, 'getMaterials').mockResolvedValue([air, coffee]);
 });
 
+// Query supabase bisa diurutkan dan dipotong per halaman sebelum di-await.
+const pagedQuery = (result) => {
+  const query = {};
+  for (const method of ['select', 'eq', 'gte', 'lt', 'order', 'range']) query[method] = vi.fn(() => query);
+  query.then = callback => Promise.resolve(result).then(callback);
+  return query;
+};
+
 afterEach(() => {
   vi.restoreAllMocks();
   vi.clearAllMocks();
@@ -27,9 +35,9 @@ afterEach(() => {
 
 describe('teori POS Oktober', () => {
   it('menggunakan satu Air Mineral dari tanggal penjualan dan menghitung GAP +1 pcs', async () => {
-    supabase.rpc.mockResolvedValue({
+    supabase.rpc.mockReturnValue(pagedQuery({
       data: [{ material_id: air.id, expected_qty: '1', total_sold: '1', stock_unit: 'pcs', coverage: 'exact' }],
-    });
+    }));
 
     const daily = await api.getDailyPosTheoreticalUsage('2026-10-01', branch);
     expect(supabase.rpc).toHaveBeenCalledWith('get_expected_usage_for_range_v18', {
@@ -69,12 +77,8 @@ describe('teori POS Oktober', () => {
   });
 
   it('tetap menghitung checkout POS internal cabang aktif dengan batas hari WIB', async () => {
-    supabase.rpc.mockResolvedValue({ data: [] });
-    const query = {};
-    for (const method of ['select', 'eq', 'gte', 'lt']) query[method] = vi.fn(() => query);
-    query.then = callback => Promise.resolve({
-      data: [{ recipe_id: 10, qty: 1 }],
-    }).then(callback);
+    supabase.rpc.mockReturnValue(pagedQuery({ data: [] }));
+    const query = pagedQuery({ data: [{ recipe_id: 10, qty: 1 }] });
     supabase.from.mockReturnValue(query);
     vi.spyOn(api, 'getRecipes').mockResolvedValue([{ id: 10, menu_name: 'Latte', ingredients: [
       { material_id: coffee.id, qty_in_use: 20, unit: 'gr' },

@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { fetchAllRows } from '../services/fetchAllRows';
 
 const SHELF_LIFE_STORAGE_PREFIX = 'barventis_mat_shelf_life_';
 const V9_META_STORAGE_PREFIX = 'barventis_mat_v9_meta_';
@@ -150,7 +151,7 @@ export const materialsRepo = {
       .eq('tenant_id', tenantId)
       .eq('is_active', true);
     if (branchId) query = query.eq('branch_id', branchId);
-    const { data, error } = await query.order('name');
+    const { data, error } = await fetchAllRows(query.order('name'));
     if (error) throw error;
 
     // FT-02.3 Fix: Also check unscoped tenant materials (e.g. master materials with branch_id = NULL or created on initial import)
@@ -158,12 +159,12 @@ export const materialsRepo = {
     let combined = Array.isArray(data) ? [...data] : [];
     if (branchId && typeof supabase.unscopedFrom === 'function') {
       try {
-        const { data: allTenantData } = await supabase
+        const { data: allTenantData } = await fetchAllRows(supabase
           .unscopedFrom('materials')
           .select('*')
           .eq('tenant_id', tenantId)
           .eq('is_active', true)
-          .order('name');
+          .order('name'));
         if (Array.isArray(allTenantData) && allTenantData.length > combined.length) {
           const seenNames = new Set(combined.map(m => String(m.name || '').toLowerCase().trim()));
           allTenantData.forEach(m => {

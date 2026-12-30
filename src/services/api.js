@@ -1,5 +1,6 @@
 // UMATIS Serverless API Service Client for Supabase Backend Integration
 import { supabase, isAdminRole } from '../lib/supabase';
+import { fetchAllRows, SERVER_PAGE_SIZE } from './fetchAllRows';
 import { materialsRepo } from '../data/materialsRepo';
 import { resolveInternalRole } from './modules/internalRoles';
 import { buildESBProjections, esbDatasetHash, esbMenuKey, normalizeESBSales } from './modules/esbImport';
@@ -415,36 +416,36 @@ function parsePoMeta(inv) {
 }
 
 async function fetchExpectedUsageRange(tenantId, branchId, startDate, endDate) {
-  const { data, error } = await supabase.rpc('get_expected_usage_for_range_v18', {
+  const { data, error } = await fetchAllRows(supabase.rpc('get_expected_usage_for_range_v18', {
     p_tenant_id: tenantId,
     p_branch_id: branchId,
     p_start_date: startDate,
     p_end_date: endDate,
-  });
+  }), ['branch_id', 'material_id', 'stock_unit', 'coverage']);
   if (error) throw new Error('Gagal memuat teori POS: ' + error.message);
   return data || [];
 }
 
 async function getInternalPosTheory(tenantId, branchId, date, materials) {
   const bounds = getJakartaDayBounds(date);
-  const current = await supabase.from('pos_order_items')
+  const current = await fetchAllRows(supabase.from('pos_order_items')
     .select('qty, recipe_id, pos_orders!inner(tenant_id, branch_id, created_at)')
     .eq('branch_id', branchId)
     .eq('pos_orders.tenant_id', tenantId)
     .eq('pos_orders.branch_id', branchId)
     .gte('pos_orders.created_at', bounds.start)
-    .lt('pos_orders.created_at', bounds.end);
+    .lt('pos_orders.created_at', bounds.end));
   if (current.error) throw new Error('Gagal memuat penjualan POS internal: ' + current.error.message);
   let sales = current.data || [];
   if (!sales.length) {
-    const legacy = await supabase.from('pos_transaction_items')
+    const legacy = await fetchAllRows(supabase.from('pos_transaction_items')
       .select('menu_name, qty, recipe_id, pos_transactions!inner(tenant_id, branch_id, created_at, status)')
       .eq('tenant_id', tenantId)
       .eq('branch_id', branchId)
       .eq('pos_transactions.tenant_id', tenantId)
       .eq('pos_transactions.branch_id', branchId)
       .gte('pos_transactions.created_at', bounds.start)
-      .lt('pos_transactions.created_at', bounds.end);
+      .lt('pos_transactions.created_at', bounds.end));
     if (legacy.error) throw new Error('Gagal memuat riwayat POS internal: ' + legacy.error.message);
     sales = (legacy.data || []).filter(sale => !['cancelled', 'canceled', 'void', 'refunded'].includes(
       String(sale.pos_transactions?.status || '').toLowerCase()
@@ -622,7 +623,7 @@ export const api = {
         .lt('date', date)
         .in('type', ['IN', 'OUT', 'TRANSFER', 'POS_DEDUCTION', 'PURCHASE_IN', 'OPNAME_ADJ', 'WASTE', 'BREAKAGE', 'EXPIRED', 'COMP']);
       if (branchId) carryQ = carryQ.eq('branch_id', branchId);
-      const { data: carryRows, error: carryErr } = await carryQ;
+      const { data: carryRows, error: carryErr } = await fetchAllRows(carryQ);
       const netCarryByMaterial = {};
       const previousCloseTs = previousHeader.updated_at ? new Date(previousHeader.updated_at).getTime() : Number.POSITIVE_INFINITY;
       (carryRows || []).forEach(tx => {
@@ -726,7 +727,7 @@ export const api = {
       .eq('tenant_id', tenantId)
       .eq('location', location);
     if (branchId) locCostsQ = locCostsQ.eq('branch_id', branchId);
-    const { data: locationCosts, error: costsErr } = await locCostsQ;
+    const { data: locationCosts, error: costsErr } = await fetchAllRows(locCostsQ);
     if (costsErr && costsErr.code !== 'PGRST205') throw costsErr;
     const costMap = Object.fromEntries((locationCosts || []).map(c => [c.material_id, Number(c.average_unit_cost) || 0]));
 
@@ -987,8 +988,8 @@ export const api = {
   bulkDeletePurchaseEntries: async (ids) => {
     if (!Array.isArray(ids) || ids.length === 0) return { successCount: 0, failedItems: [] };
     const tenantId = await requireTenantId();
-    const { data: purchaseRows, error: purchaseRowsErr } = await supabase.from('purchase_entries')
-      .select('id, date, created_at').eq('tenant_id', tenantId).in('id', ids);
+    const { data: purchaseRows, error: purchaseRowsErr } = await fetchAllRows(supabase.from('purchase_entries')
+      .select('id, date, created_at').eq('tenant_id', tenantId).in('id', ids));
     if (purchaseRowsErr) throw new Error('Gagal memuat pembelian terpilih: ' + purchaseRowsErr.message);
     const orderedIds = (purchaseRows || []).sort((a, b) =>
       String(b.date || '').localeCompare(String(a.date || '')) || String(b.created_at || '').localeCompare(String(a.created_at || ''))
@@ -1550,11 +1551,9 @@ export const api = {
       const [year, month] = period.split('-');
       const lastDay = new Date(year, month, 0).getDate();
       query = query.gte('date', `${period}-01`).lte('date', `${period}-${lastDay}`);
-    } else {
-      query = query.limit(500);
     }
 
-    const { data, error } = await query;
+    const { data, error } = period ? await fetchAllRows(query) : await query.limit(500);
 
     if (error) throw new Error("Gagal mengambil transaksi: " + error.message);
 
@@ -1712,7 +1711,8 @@ export const api = {
       const [yStr, mStr] = period.split('-');
       txQuery = txQuery.gte('date', `${period}-01`).lte('date', getMonthEndYmd(yStr, mStr));
     }
-    const { data: txs } = await txQuery;
+    const { data: txs, error: txsErr } = await fetchAllRows(txQuery);
+    if (txsErr) throw new Error('Gagal memuat pemakaian bulanan: ' + txsErr.message);
     const { usageByMat, datesByMat, fallbackDivisorDays } = aggregateMonthlyUsage(txs);
     return materials.map(m => buildMonthlyStockReference(m, usageByMat, datesByMat, fallbackDivisorDays));
   },
@@ -2129,9 +2129,9 @@ export const api = {
       .eq('tenant_id', tenantId)
       .eq('type', 'TRANSFER');
     if (branchId) query = query.eq('branch_id', branchId);
-    const { data, error } = await query
+    const { data, error } = await fetchAllRows(query
       .order('date', { ascending: false })
-      .order('id', { ascending: false });
+      .order('id', { ascending: false }), []);
 
     if (error) throw new Error('Gagal memuat riwayat transfer: ' + error.message);
     const rows = data || [];
@@ -2243,7 +2243,7 @@ export const api = {
       query = query.eq('type', type);
     }
 
-    const { data, error } = await query;
+    const { data, error } = await fetchAllRows(query);
     if (error) throw new Error('Gagal mengambil riwayat waste: ' + error.message);
 
     return (data || []).map(tx => {
@@ -3582,7 +3582,7 @@ export const api = {
       .select('material_id, location, average_unit_cost, is_opening_estimated')
       .eq('tenant_id', tenantId);
     if (branchId) locCostQ = locCostQ.eq('branch_id', branchId);
-    const { data: locationCostRows, error: locationCostErr } = await locCostQ;
+    const { data: locationCostRows, error: locationCostErr } = await fetchAllRows(locCostQ);
     if (locationCostErr && locationCostErr.code !== 'PGRST205') throw locationCostErr;
     const locationCostMap = Object.fromEntries((locationCostRows || []).map(c => [`${c.material_id}:${c.location}`, { cost: Number(c.average_unit_cost) || 0, estimated: Boolean(c.is_opening_estimated) }]));
 
@@ -3600,7 +3600,8 @@ export const api = {
         .select('opname_id, physical_qty, book_qty, material_id, unit_cost_snapshot, valuation_snapshot, valuation_is_estimated')
         .in('opname_id', opnameIds);
       if (branchId) opnameItemsQ = opnameItemsQ.eq('branch_id', branchId);
-      const { data: rawOpnameItems } = await opnameItemsQ;
+      const { data: rawOpnameItems, error: opnameItemsErr } = await fetchAllRows(opnameItemsQ);
+      if (opnameItemsErr) throw opnameItemsErr;
       const opnameItems = (rawOpnameItems || []).map(it => ({ ...it, materials: materialsByIdForCc[it.material_id] || null }));
 
       if (opnameItems && opnameItems.length > 0) {
@@ -3697,7 +3698,7 @@ export const api = {
           .eq('tenant_id', tenantId)
           .in('inventory_id', latestEodHeaders.map(h => h.id));
         if (branchId) eodItemsQ = eodItemsQ.eq('branch_id', branchId);
-        const { data: rawEodItems, error: eodItemErr } = await eodItemsQ;
+        const { data: rawEodItems, error: eodItemErr } = await fetchAllRows(eodItemsQ);
         const eodItems = (rawEodItems || []).map(it => ({ ...it, materials: materialsByIdForCc[it.material_id] || null }));
         if (eodItemErr) throw eodItemErr;
         if (eodItems?.length) {
@@ -3745,7 +3746,7 @@ export const api = {
         let matsQ = supabase
           .from('materials').select('*').eq('tenant_id', tenantId).eq('is_active', true);
         if (branchId) matsQ = matsQ.eq('branch_id', branchId);
-        const { data: materials, error: materialsErr } = await matsQ;
+        const { data: materials, error: materialsErr } = await fetchAllRows(matsQ);
         if (materialsErr) throw materialsErr;
         const categoryGroup = {};
         for (const mat of (materials || [])) {
@@ -3780,7 +3781,8 @@ export const api = {
       .gte('date', startDate)
       .lte('date', endDate);
     if (branchId) txsQ = txsQ.eq('branch_id', branchId);
-    const { data: rawTransactions } = await txsQ;
+    const { data: rawTransactions, error: txsErr } = await fetchAllRows(txsQ);
+    if (txsErr) throw new Error('Gagal memuat transaksi untuk Cost Control: ' + txsErr.message);
     const transactions = (rawTransactions || []).map(tx => ({
       ...tx,
       materials: tx.material_id ? { category: materialsByIdForCc[tx.material_id]?.category || 'Lain-lain' } : null
@@ -3805,7 +3807,7 @@ export const api = {
         .eq('tenant_id', tenantId)
         .in('inventory_id', closedEodHeaders.map(h => h.id));
       if (branchId) eodItemsQ = eodItemsQ.eq('branch_id', branchId);
-      const { data: eodItems, error: eodItemsErr } = await eodItemsQ;
+      const { data: eodItems, error: eodItemsErr } = await fetchAllRows(eodItemsQ);
       if (eodItemsErr) throw new Error('Gagal memuat rincian pemakaian EOD untuk Cost Control: ' + eodItemsErr.message);
       closedEodItems = eodItems || [];
     }
@@ -3891,7 +3893,7 @@ export const api = {
         .select('opname_id, physical_qty, material_id, unit_cost_snapshot, valuation_snapshot, valuation_is_estimated')
         .in('opname_id', prevOpnameIds);
       if (branchId) prevItemsQ = prevItemsQ.eq('branch_id', branchId);
-      const { data: rawPrevOpnameItems, error: prevItemsErr } = await prevItemsQ;
+      const { data: rawPrevOpnameItems, error: prevItemsErr } = await fetchAllRows(prevItemsQ);
       const prevOpnameItems = (rawPrevOpnameItems || []).map(it => ({ ...it, materials: materialsByIdForCc[it.material_id] || null }));
       if (prevItemsErr) throw prevItemsErr;
       if (prevOpnameItems?.length) {
@@ -3931,7 +3933,7 @@ export const api = {
           .eq('tenant_id', tenantId)
           .in('inventory_id', priorHeaders.map(h => h.id));
         if (branchId) priorItemsQ = priorItemsQ.eq('branch_id', branchId);
-        const { data: rawPriorItems, error: priorItemsErr } = await priorItemsQ;
+        const { data: rawPriorItems, error: priorItemsErr } = await fetchAllRows(priorItemsQ);
         const priorItems = (rawPriorItems || []).map(it => ({ ...it, materials: materialsByIdForCc[it.material_id] || null }));
         if (priorItemsErr) throw priorItemsErr;
         if (priorItems?.length) {
@@ -4155,9 +4157,20 @@ export const api = {
       }
     }
 
-    const { data, error, count } = await query
+    const ordered = query
       .order('date', { ascending: false })
-      .range(from, to);
+      .order('id', { ascending: false });
+
+    // Matriks dan ekspor meminta semua baris sekaligus; server hanya memberi 1.000 per permintaan.
+    let data, error, count;
+    if (pageSize > SERVER_PAGE_SIZE) {
+      const all = await fetchAllRows(ordered, []);
+      error = all.error;
+      data = all.data?.slice(from, to + 1);
+      count = all.data?.length;
+    } else {
+      ({ data, error, count } = await ordered.range(from, to));
+    }
 
     if (error) throw new Error("Gagal memuat riwayat pembelian: " + error.message);
 
@@ -4197,7 +4210,8 @@ export const api = {
       }
     }
 
-    const { data: allData } = await totalQuery;
+    const { data: allData, error: totalErr } = await fetchAllRows(totalQuery);
+    if (totalErr) throw new Error('Gagal menghitung total pembelian: ' + totalErr.message);
     const totalNominal = (allData || []).reduce((sum, item) => sum + (item.qty * item.unit_price), 0);
     const allMatchingIds = (allData || []).map(item => item.id);
 
@@ -4454,6 +4468,7 @@ export const api = {
       'materials', 'recipes', 'recipe_ingredients', 'unit_conversions',
       'material_location_costs', 'purchase_entries', 'transactions', 'invoices', 'invoice_items',
       'audit_logs', 'pos_upload_logs', 'stock_opnames', 'stock_opname_items',
+      'daily_inventories', 'daily_inventory_items', 'suppliers', 'branches',
     ];
     const backupPayload = {};
     for (const table of tables) {
@@ -5510,7 +5525,7 @@ export const api = {
       .select('material_id, location, average_unit_cost')
       .eq('tenant_id', tenantId);
     if (branchId) q = q.eq('branch_id', branchId);
-    const { data, error } = await q;
+    const { data, error } = await fetchAllRows(q);
     if (error) {
       if (error.code === 'PGRST205') return {};
       throw new Error('Gagal memuat WAC: ' + error.message);
