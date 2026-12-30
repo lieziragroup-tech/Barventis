@@ -31,6 +31,8 @@ export function createCappedSupabase({ tables = {}, rpcs = {} } = {}) {
       const count = wantCount ? result.length : null;
       if (slice) result = result.slice(slice[0], slice[1] + 1);
       result = result.slice(0, MAX_ROWS);
+      // Seperti PostgREST: single/maybeSingle menolak lebih dari satu baris.
+      if (single && result.length > 1) return { data: null, error: { code: 'PGRST116', message: 'multiple rows returned' }, count };
       if (single) return { data: result[0] ?? null, error: null, count };
       return { data: head ? null : result, error: null, count };
     };

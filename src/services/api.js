@@ -1,5 +1,6 @@
 // UMATIS Serverless API Service Client for Supabase Backend Integration
 import { supabase, isAdminRole } from '../lib/supabase';
+import { latestFilledPerLocation, pickOpnameForReport } from './pickOpname';
 import { fetchAllRows, SERVER_PAGE_SIZE } from './fetchAllRows';
 import { materialsRepo } from '../data/materialsRepo';
 import { resolveInternalRole } from './modules/internalRoles';
@@ -3568,15 +3569,9 @@ export const api = {
     if (branchId) thisOpnamesQ = thisOpnamesQ.eq('branch_id', branchId);
     const { data: rawThisOpnames, error: thisOpnamesErr } = await thisOpnamesQ
       .order('approved_at', { ascending: false })
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false });
     if (thisOpnamesErr) throw thisOpnamesErr;
-    const latestThisOpnameByLocation = {};
-    for (const opname of (rawThisOpnames || [])) {
-      const location = opname.location || 'RESTO';
-      if (!latestThisOpnameByLocation[location]) latestThisOpnameByLocation[location] = opname;
-    }
-    const thisOpnames = Object.values(latestThisOpnameByLocation);
-    const opnameLocationById = Object.fromEntries(thisOpnames.map(o => [o.id, o.location || 'RESTO']));
     let locCostQ = supabase
       .from('material_location_costs')
       .select('material_id, location, average_unit_cost, is_opening_estimated')
@@ -3593,8 +3588,8 @@ export const api = {
     let closingStockEstimated = false;
     let detailedOpnameItems = [];
 
-    if (thisOpnames && thisOpnames.length > 0) {
-      const opnameIds = thisOpnames.map(o => o.id);
+    if (rawThisOpnames?.length) {
+      const opnameIds = rawThisOpnames.map(o => o.id);
       let opnameItemsQ = supabase
         .from('stock_opname_items')
         .select('opname_id, physical_qty, book_qty, material_id, unit_cost_snapshot, valuation_snapshot, valuation_is_estimated')
@@ -3602,7 +3597,11 @@ export const api = {
       if (branchId) opnameItemsQ = opnameItemsQ.eq('branch_id', branchId);
       const { data: rawOpnameItems, error: opnameItemsErr } = await fetchAllRows(opnameItemsQ);
       if (opnameItemsErr) throw opnameItemsErr;
-      const opnameItems = (rawOpnameItems || []).map(it => ({ ...it, materials: materialsByIdForCc[it.material_id] || null }));
+      const thisOpnames = latestFilledPerLocation(rawThisOpnames, rawOpnameItems);
+      const opnameLocationById = Object.fromEntries(thisOpnames.map(o => [o.id, o.location || 'RESTO']));
+      const opnameItems = (rawOpnameItems || [])
+        .filter(it => opnameLocationById[it.opname_id])
+        .map(it => ({ ...it, materials: materialsByIdForCc[it.material_id] || null }));
 
       if (opnameItems && opnameItems.length > 0) {
         hasThisMonthOpname = true;
@@ -3874,30 +3873,28 @@ export const api = {
     if (branchId) prevOpnamesQ = prevOpnamesQ.eq('branch_id', branchId);
     const { data: rawPrevOpnames, error: prevOpnamesErr } = await prevOpnamesQ
       .order('approved_at', { ascending: false })
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false });
     if (prevOpnamesErr) throw prevOpnamesErr;
-    const latestPrevOpnameByLocation = {};
-    for (const opname of (rawPrevOpnames || [])) {
-      const location = opname.location || 'RESTO';
-      if (!latestPrevOpnameByLocation[location]) latestPrevOpnameByLocation[location] = opname;
-    }
-    const prevOpnames = Object.values(latestPrevOpnameByLocation);
 
     let openingValuation = 0;
     let openingStockEstimated = false;
     let openingSnapshotFound = false;
-    if (prevOpnames && prevOpnames.length > 0) {
-      const prevOpnameIds = prevOpnames.map(o => o.id);
+    if (rawPrevOpnames?.length) {
+      const prevOpnameIds = rawPrevOpnames.map(o => o.id);
       let prevItemsQ = supabase
         .from('stock_opname_items')
         .select('opname_id, physical_qty, material_id, unit_cost_snapshot, valuation_snapshot, valuation_is_estimated')
         .in('opname_id', prevOpnameIds);
       if (branchId) prevItemsQ = prevItemsQ.eq('branch_id', branchId);
       const { data: rawPrevOpnameItems, error: prevItemsErr } = await fetchAllRows(prevItemsQ);
-      const prevOpnameItems = (rawPrevOpnameItems || []).map(it => ({ ...it, materials: materialsByIdForCc[it.material_id] || null }));
       if (prevItemsErr) throw prevItemsErr;
-      if (prevOpnameItems?.length) {
-        const prevLocationById = Object.fromEntries(prevOpnames.map(o => [o.id, o.location || 'RESTO']));
+      const prevOpnames = latestFilledPerLocation(rawPrevOpnames, rawPrevOpnameItems);
+      const prevLocationById = Object.fromEntries(prevOpnames.map(o => [o.id, o.location || 'RESTO']));
+      const prevOpnameItems = (rawPrevOpnameItems || [])
+        .filter(it => prevLocationById[it.opname_id])
+        .map(it => ({ ...it, materials: materialsByIdForCc[it.material_id] || null }));
+      if (prevOpnameItems.length) {
         openingValuation = prevOpnameItems.reduce((sum, item) => {
           const qty = Number(item.physical_qty) || 0;
           const priorLocationCost = locationCostMap[`${item.material_id}:${prevLocationById[item.opname_id] || 'RESTO'}`];
@@ -5255,8 +5252,8 @@ export const api = {
       scopeB(supabase.from('materials').select('*').eq('tenant_id', tenantId).eq('is_active', true)).order('category').order('name'),
       scopeB(supabase.from('recipes').select('*, recipe_ingredients(*, materials(*))').eq('tenant_id', tenantId)).order('category').order('menu_name'),
       scopeB(supabase.from('purchase_entries').select('*, materials(name, unit), suppliers(name)').eq('tenant_id', tenantId).gte('date', startDate).lte('date', endDate)).order('date'),
-      scopeB(supabase.from('stock_opnames').select('*, stock_opname_items(*, materials(*))').eq('tenant_id', tenantId).eq('period_month', month).eq('period_year', year).eq('location', 'RESTO')).maybeSingle(),
-      scopeB(supabase.from('stock_opnames').select('*, stock_opname_items(*, materials(*))').eq('tenant_id', tenantId).eq('period_month', month).eq('period_year', year).eq('location', 'CENTRAL')).maybeSingle(),
+      scopeB(supabase.from('stock_opnames').select('*, stock_opname_items(*, materials(*))').eq('tenant_id', tenantId).eq('period_month', month).eq('period_year', year).eq('location', 'RESTO')).order('created_at', { ascending: false }),
+      scopeB(supabase.from('stock_opnames').select('*, stock_opname_items(*, materials(*))').eq('tenant_id', tenantId).eq('period_month', month).eq('period_year', year).eq('location', 'CENTRAL')).order('created_at', { ascending: false }),
       scopeB(supabase.from('daily_inventories').select('*, daily_inventory_items(*)').eq('tenant_id', tenantId).gte('date', startDate).lte('date', endDate)).order('date'),
       scopeB(supabase.from('transactions').select('*, materials(name, category)').eq('tenant_id', tenantId)
         .or('is_reversed.is.null,is_reversed.eq.false').gte('date', startDate).lte('date', endDate)).order('date'),
@@ -5264,8 +5261,8 @@ export const api = {
     ]);
 
     const [prevOpnameRestoRes, prevOpnameCentralRes] = await Promise.all([
-      scopeB(supabase.from('stock_opnames').select('*, stock_opname_items(*, materials(*))').eq('tenant_id', tenantId).eq('period_month', prevMonth).eq('period_year', prevYear).eq('location', 'RESTO')).maybeSingle(),
-      scopeB(supabase.from('stock_opnames').select('*, stock_opname_items(*, materials(*))').eq('tenant_id', tenantId).eq('period_month', prevMonth).eq('period_year', prevYear).eq('location', 'CENTRAL')).maybeSingle()
+      scopeB(supabase.from('stock_opnames').select('*, stock_opname_items(*, materials(*))').eq('tenant_id', tenantId).eq('period_month', prevMonth).eq('period_year', prevYear).eq('location', 'RESTO')).order('created_at', { ascending: false }),
+      scopeB(supabase.from('stock_opnames').select('*, stock_opname_items(*, materials(*))').eq('tenant_id', tenantId).eq('period_month', prevMonth).eq('period_year', prevYear).eq('location', 'CENTRAL')).order('created_at', { ascending: false })
     ]);
 
     const materialsMap = new Map((materialsRes.data || []).map(m => [m.id, m]));
@@ -5282,10 +5279,10 @@ export const api = {
       materials: materialsRes.data || [],
       recipes: recipesRes.data || [],
       purchases: purchaseRes.data || [],
-      opnameResto: opnameRestoRes.data,
-      opnameCentral: opnameCentralRes.data,
-      prevOpnameResto: prevOpnameRestoRes.data,
-      prevOpnameCentral: prevOpnameCentralRes.data,
+      opnameResto: pickOpnameForReport(opnameRestoRes.data),
+      opnameCentral: pickOpnameForReport(opnameCentralRes.data),
+      prevOpnameResto: pickOpnameForReport(prevOpnameRestoRes.data),
+      prevOpnameCentral: pickOpnameForReport(prevOpnameCentralRes.data),
       dailyInventories: mappedDailyInventories,
       transactions: transactionsRes.data || [],
       unitConversions: unitConversionsRes.data || []
