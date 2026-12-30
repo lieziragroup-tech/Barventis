@@ -1,6 +1,6 @@
 # Rancangan: barang PO yang tidak datang
 
-Tanggal: 30 Des 2026. Status: **pendekatan A disetujui dan sudah dikerjakan di branch kerja**. Migrasi belum diterapkan ke database live dan aplikasi belum dirilis.
+Tanggal: 30 Des 2026. Status: **pendekatan A disetujui dan sudah dikerjakan di branch kerja**. Migrasi sudah diterapkan ke database live pada 30 Des (`20261230092049`), disusul rilis aplikasi ke `main`.
 Ukuran: perubahan kecil (satu fitur, satu migrasi, beberapa layar).
 
 ## Tujuan dan alasan
@@ -116,7 +116,8 @@ Rollback: kembalikan aplikasi dulu. Berkas rollback database berhenti dengan pes
 | Harness lama `replace-po-items` dan `purchasing-cross-branch` | lulus |
 | 9 mutasi pada migrasi | semua tertangkap tes |
 | Cek layar lokal (desktop 1280 px dan HP 412 px) dengan database tiruan | centang, simpan, buka lagi, dan detail PO berjalan |
-| Cek di database live dan situs live | NOT RUN |
+| Database live sesudah migrasi (baca saja) | hash keempat fungsi sama dengan berkas teruji, 22 baris PO lama tetap, tidak ada baris 0 |
+| Alur centang di database live dan situs live | NOT RUN |
 | Isi PDF dan berkas Excel hasil unduhan | NOT RUN (hanya fungsi penyusunnya yang diuji) |
 
-Sebelum migrasi diterapkan: cocokkan md5 ketiga fungsi live yang menjadi sumber (`atomic_receive_invoice_wac_v3`, `check_central_purchase_order_v16`, `receive_purchase_order_v15`).
+Sebelum diterapkan, md5 fungsi live sumber sudah dicocokkan. Fungsi live lama `atomic_receive_invoice_wac_v3` berakhir baris CRLF; berkas rollback mengembalikannya dengan LF, isinya sama.

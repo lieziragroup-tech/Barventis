@@ -1,3 +1,4 @@
+-- Diterapkan ke database live 30 Des 2026 sebagai 20261230092049 po_item_not_arrived.
 -- Barang PO yang tidak datang: baris tetap ada dengan qty 0 (jumlah datang), pesanan disimpan di ordered_qty.
 -- Fungsi penerimaan melewati baris 0. Definisi fungsi lama disalin dari database live, lalu diubah seperlunya.
 -- Harus diterapkan SEBELUM aplikasi yang mengirim not_arrived dirilis. Untuk data yang sudah ada perilakunya sama.
