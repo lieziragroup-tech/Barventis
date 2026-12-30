@@ -12,8 +12,9 @@ Keputusan pemilik (30 Des): barang yang tidak datang **ditutup**, tidak ditunggu
 ## Keadaan sekarang (OBSERVED)
 
 - Database menolak jumlah 0 pada baris PO (`invoice_items_qty_positive`). Jalur Central menolaknya juga di dalam fungsinya.
-- Kurang kirim sebagian (pesan 10, datang 6) bisa disimpan, tetapi 6 menimpa 10. Detail PO dan cetakan hanya menampilkan 6.
-- Membuka checklist kedua kali menampilkan 6 sebagai "Qty PO", karena angka pesanan sudah hilang.
+- Kurang kirim sebagian (pesan 10, datang 6) bisa disimpan. Di baris PO, 6 menimpa 10, sehingga detail PO dan cetakan hanya menampilkan 6.
+- Angka 10 tidak hilang: ia tersimpan di catatan checklist (`receipt_check_items[].po_qty` di dalam `notes`) dan dipakai saat checklist dibuka lagi.
+- Di database live belum ada PO dengan hasil checklist (0 PO).
 - Kolom jumlah yang dikosongkan terbaca sebagai 0.
 - Fungsi penerimaan memproses setiap baris PO ke stok dan WAC. Riwayat harga membaca setiap baris PO yang sudah diterima.
 
@@ -21,7 +22,7 @@ Keputusan pemilik (30 Des): barang yang tidak datang **ditutup**, tidak ditunggu
 
 - Menunggu susulan atau menerima satu PO lebih dari sekali.
 - Alasan per barang yang wajib diisi. Catatan checklist yang ada sudah cukup.
-- Mengisi ulang angka pesanan PO lama. Angkanya sudah tidak ada.
+- Mengisi ulang data PO lama. Belum ada PO lama yang pernah diperiksa.
 
 Yang harus dihindari: barang yang tidak datang masuk ke stok, total, atau riwayat harga; dan kolom yang lupa diisi dianggap "tidak datang".
 
@@ -52,11 +53,11 @@ Gula Aren        2         Tidak datang  Rp 0
 
 | Pendekatan | Isi | Untung | Rugi |
 |---|---|---|---|
-| **A. Baris tetap ada, tambah kolom "dipesan"** (dipilih) | `qty` tetap berarti jumlah datang (boleh 0), kolom baru `ordered_qty` menyimpan pesanan | Angka pesanan tersimpan sebagai data, kurang kirim sebagian ikut terlihat | Perlu migrasi dan setiap pembaca baris harus melewati baris 0 |
-| B. Hapus baris yang tidak datang | Catatannya disimpan di teks `notes` PO | Fungsi stok dan harga tidak berubah | Catatan pesanan hanya ada di teks bebas, sulit dilaporkan, dan baris harus dibuat ulang bila centang dibatalkan |
+| **A. Baris tetap ada, tambah kolom "dipesan"** (disarankan) | `qty` tetap berarti jumlah datang (boleh 0), kolom baru `ordered_qty` menyimpan pesanan | Baris pesanan utuh sebagai data, centang salah tinggal dibatalkan, mudah dilaporkan | Kolom baru, aturan `qty` dilonggarkan, fungsi penerimaan (termasuk WAC) dan riwayat harga ikut diubah |
+| B. Hapus baris yang tidak datang | Pesanan tetap tercatat di catatan checklist yang sudah ada | Paling kecil: tanpa kolom baru, fungsi stok, WAC, dan harga tidak diubah | Baris pesanan hilang dari tabel, catatannya hanya di teks `notes`, pembatalan centang harus membuat ulang baris (Central perlu jalur tambah baris), baris dan catatan harus ditulis dalam satu transaksi |
 | C. `qty` tetap pesanan, tambah kolom "diterima" | Semua hitungan memakai jumlah diterima | Arti kolom paling rapi | Satu pembaca yang terlewat akan memasukkan barang yang tidak datang ke stok, tanpa pesan error |
 
-A dipilih karena arti `qty` sama dengan perilaku sekarang (checklist sudah menimpanya dengan jumlah datang). Bila ada pembaca yang terlewat, ia melihat 0, bukan stok fiktif.
+A disarankan karena pesanan adalah catatan yang sebaiknya tidak dihapus, dan baris serta angkanya tidak bisa saling berbeda. Arti `qty` juga sama dengan perilaku sekarang. Bila yang diutamakan perubahan sekecil mungkin, pilih B.
 
 ## Perubahan
 
@@ -65,7 +66,7 @@ A dipilih karena arti `qty` sama dengan perilaku sekarang (checklist sudah menim
 - Kolom `invoice_items.ordered_qty numeric`, boleh kosong, harus lebih dari 0 bila diisi.
 - Ganti aturan `qty > 0` menjadi `qty > 0 OR (qty = 0 AND ordered_qty IS NOT NULL AND ordered_qty > 0)`. Bagian `IS NOT NULL` wajib: tanpa itu aturan CHECK meloloskan nilai kosong.
 - `replace_po_items_v1`: bila PO berstatus On Checked, isi `ordered_qty` dari nilai lama per bahan (`ordered_qty` lama, atau `qty` lama bila belum ada). Terima `qty = 0` hanya dengan tanda `not_arrived` dan status On Checked. Tolak bila semua baris 0.
-- `check_central_purchase_order_v16`: aturan yang sama untuk jalur Central.
+- `check_central_purchase_order_v16`: aturan yang sama untuk jalur Central. Aplikasi harus ikut meneruskan `not_arrived` di jalur ini (`updateCentralPoReceipt` sekarang hanya mengirim `id`, `qty`, `unit_price`).
 - `atomic_receive_invoice_wac_v3` dan cabang Central di `receive_purchase_order_v15`: lewati baris `qty = 0`, dan tolak bila tidak ada baris di atas 0.
 
 ### Aplikasi
@@ -94,5 +95,5 @@ Rollback: kembalikan aplikasi dulu. Berkas rollback database berhenti dengan pes
 
 ## Catatan
 
-- Dua versi `receive_invoice_atomic` masih bisa dipanggil pengguna login tetapi tidak dipakai aplikasi. Tidak diubah di sini. Bila dipanggil langsung pada PO dengan baris 0, stok tidak berubah, tetapi harga bahan bisa ikut diperbarui.
+- Fungsi lama `receive_invoice_atomic` masih bisa dipanggil pengguna login tetapi tidak dipakai aplikasi. Tidak diubah di sini. Bila dipanggil langsung pada PO dengan baris 0, stok tidak bertambah, tetapi bisa tercatat riwayat pembelian berjumlah 0 (menurut kode).
 - Modal Goods Receipt lama di `Invoicing.jsx` tidak pernah dibuka. Tidak diubah.
