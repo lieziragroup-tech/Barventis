@@ -313,7 +313,8 @@ async function replacePoInvoiceItems(id, tenantId, branchId, items, fallbackTota
     return parseFloat(fallbackTotal || 0);
   }
   const newTotal = items.reduce((acc, it) => acc + ((parseFloat(it.qty) || 0) * (parseFloat(it.unit_price) || 0)), 0);
-  await supabase.from('invoice_items').delete().eq('invoice_id', id).eq('tenant_id', tenantId);
+  const { error: delErr } = await supabase.from('invoice_items').delete().eq('invoice_id', id).eq('tenant_id', tenantId);
+  if (delErr) throw new Error('Gagal memperbarui barang PO: ' + delErr.message);
   const itemsPayload = items.map(it => ({
     invoice_id: id,
     tenant_id: tenantId,
@@ -322,7 +323,8 @@ async function replacePoInvoiceItems(id, tenantId, branchId, items, fallbackTota
     qty: parseFloat(it.qty) || 0,
     unit_price: parseFloat(it.unit_price) || 0
   }));
-  await supabase.from('invoice_items').insert(itemsPayload);
+  const { error: insErr } = await supabase.from('invoice_items').insert(itemsPayload);
+  if (insErr) throw new Error('Gagal memperbarui barang PO: ' + insErr.message);
   return newTotal;
 }
 
