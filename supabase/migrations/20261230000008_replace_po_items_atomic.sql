@@ -3,6 +3,7 @@
 -- SECURITY INVOKER: policy RLS invoices dan invoice_items tetap berlaku untuk pemanggil.
 -- Harus diterapkan SEBELUM aplikasi yang memanggilnya dirilis.
 -- Rollback: supabase/rollback/20261230000008_rollback_replace_po_items_atomic.sql
+-- Diterapkan ke database live 30 Des 2026 sebagai 20261230075438 replace_po_items_atomic.
 
 CREATE OR REPLACE FUNCTION public.replace_po_items_v1(p_invoice_id bigint, p_items jsonb)
 RETURNS void
