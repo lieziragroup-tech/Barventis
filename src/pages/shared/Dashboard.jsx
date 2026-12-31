@@ -548,7 +548,6 @@ export default function Dashboard() {
 
   if (isHeadBarRole) {
     const headBarBranchId = activeUser?.branch_id;
-    const headBarBranchName = branches.find(branch => branch.id === headBarBranchId)?.name;
     const belongsToBranch = (branchId) => Boolean(headBarBranchId) && branchId === headBarBranchId;
     const branchStockItems = stock.filter(item => belongsToBranch(item.branch_id));
     const branchLowStockItems = branchStockItems.filter(item => Number(item.qty_resto || 0) < Number(item.min_stock ?? 15));
@@ -560,9 +559,7 @@ export default function Dashboard() {
     );
     return (
       <HeadBarDashboard
-        activeBranchName={headBarBranchName}
         branchAssigned={Boolean(headBarBranchId)}
-        branchStockItems={branchStockItems}
         branchLowStockItems={branchLowStockItems}
         branchPos={branchPos}
         incomingTransfers={incomingTransfers}

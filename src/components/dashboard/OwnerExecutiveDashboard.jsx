@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { CHART_COLORS } from '../shared/ChartDesignSystem';
+import { ArrowRight, FileCheck2 } from 'lucide-react';
 import { beritaAcaraService, costControlAdjustmentService } from '../../services/modules/stakeholderV4Service';
-import { DashboardAction, DashboardMessage, DashboardMetricStrip, DashboardPanel, DashboardWorkspace } from './DashboardWorkspace';
+import { CalmKpiCard, FocalActionBanner, SectionHeader } from './DashboardPrimitives';
 
 // Pure McCabe-safe helpers (V(G) <= 6)
 export function computeOwnerProfitSummary(revenue, actualExpense, theoreticalCogs) {
@@ -13,31 +13,6 @@ export function computeOwnerProfitSummary(revenue, actualExpense, theoreticalCog
   const costRatioPct = rev > 0 ? (exp / rev) * 100 : 0;
   const varianceAmount = theo == null ? null : exp - theo;
   return { rev, exp, theo, netProfit, profitMarginPct, costRatioPct, varianceAmount };
-}
-
-export function buildProfitComparisonSeries(summary, allBranches = false) {
-  const isOverSpend = summary.exp > summary.rev && summary.rev > 0;
-  const isLoss = summary.netProfit < 0;
-  return [
-    {
-      label: allBranches ? 'Omzet POS' : 'Omzet (ESB)',
-      nilai: Math.round(summary.rev),
-      fill: CHART_COLORS.revenue,
-      hint: allBranches ? 'Total penjualan tercatat' : 'Total penjualan dari file ESB Head Bar'
-    },
-    {
-      label: 'Pengeluaran Aktual',
-      nilai: Math.round(summary.exp),
-      fill: isOverSpend ? CHART_COLORS.expenseOver : CHART_COLORS.expenseNormal,
-      hint: `Rasio biaya ${summary.costRatioPct.toFixed(1)}% dari omzet`
-    },
-    {
-      label: isLoss ? 'Estimasi Rugi' : 'Estimasi Laba',
-      nilai: Math.round(summary.netProfit),
-      fill: isLoss ? CHART_COLORS.profitNegative : CHART_COLORS.profitPositive,
-      hint: `Margin bersih ${summary.profitMarginPct.toFixed(1)}%`
-    }
-  ];
 }
 
 export function formatRpCompact(val) {
@@ -58,60 +33,81 @@ async function fetchExecutiveSnapshot(period, branchId) {
   return { pendingBaCount, varianceNotes };
 }
 
-function OwnerKpiStrip({ summary, loading, unavailable, allBranches }) {
-  const ready = !loading && !unavailable;
-  const ratioAvailable = ready && summary.rev > 0;
-  const display = (value) => {
-    if (loading) return 'Memuat…';
-    if (unavailable || value == null) return 'Tidak tersedia';
-    return formatRpCompact(value);
+// Satu kalimat jawaban di atas layar. Tanpa data penjualan, hasilnya belum bisa disebut rugi.
+function describeResult(summary, { loading, unavailable }) {
+  if (loading) return { tone: 'neutral', title: 'Menghitung hasil periode ini…' };
+  if (unavailable) {
+    return {
+      tone: 'warning',
+      title: 'Angka belum bisa dimuat',
+      description: <span role="alert">Ringkasan keuangan Semua Cabang gagal dimuat.</span>,
+    };
+  }
+  if (summary.rev <= 0) {
+    if (summary.exp <= 0) return { tone: 'neutral', title: 'Belum ada data periode ini' };
+    return {
+      tone: 'warning',
+      title: 'Belum ada data penjualan',
+      description: `Pengeluaran sudah ${formatRpCompact(summary.exp)}. Untung atau rugi terlihat setelah data penjualan masuk.`,
+    };
+  }
+  const loss = summary.netProfit < 0;
+  return {
+    tone: loss ? 'danger' : 'success',
+    title: `Perkiraan ${loss ? 'rugi' : 'untung'} ${formatRpCompact(Math.abs(summary.netProfit))}`,
+    description: `Penjualan dikurangi pengeluaran. Margin ${summary.profitMarginPct.toFixed(1)}%.`,
   };
-  const metrics = [
-    { label: allBranches ? 'Omzet POS' : 'Omzet ESB', value: display(summary.rev), detail: allBranches ? 'Penjualan tercatat' : 'Penjualan dari impor ESB' },
-    { label: 'Pengeluaran aktual', value: display(summary.exp), detail: ratioAvailable ? `${summary.costRatioPct.toFixed(1)}% dari omzet` : undefined },
-    { label: summary.netProfit < 0 && ready ? 'Estimasi rugi' : 'Estimasi laba', value: display(summary.netProfit), tone: ready && summary.netProfit < 0 ? 'negative' : 'neutral', detail: ratioAvailable ? `Margin ${summary.profitMarginPct.toFixed(1)}%` : undefined },
-    {
-      label: allBranches ? 'Selisih aktual vs HPP teoretis' : 'Selisih aktual vs COGS ESB',
-      value: display(summary.varianceAmount),
-      tone: ready && summary.varianceAmount > 0 ? 'warning' : 'neutral',
-      detail: allBranches
-        ? ready && summary.theo == null ? 'Cakupan HPP teoretis belum tersedia untuk periode ini.' : undefined
-        : 'Pengeluaran aktual dikurangi COGS ESB',
-    },
-  ];
-
-  return <DashboardMetricStrip label="Ringkasan keuangan Owner" metrics={metrics} />;
 }
 
-function OwnerComparison({ summary, allBranches }) {
-  const series = buildProfitComparisonSeries(summary, allBranches);
-  const values = series.map((entry) => entry.nilai);
-  const minimum = Math.min(0, ...values);
-  const maximum = Math.max(0, ...values);
-  const span = Math.max(maximum - minimum, 1);
-  const zero = -minimum / span * 100;
+function describeVariance(summary) {
+  if (summary.rev <= 0) return { value: 'Belum ada', detail: 'Menunggu data penjualan', tone: 'neutral' };
+  if (summary.theo == null) return { value: 'Tidak tersedia', detail: 'Belum ada hitungan resep', tone: 'neutral' };
+  const over = summary.varianceAmount > 0;
+  return {
+    value: formatRpCompact(summary.varianceAmount),
+    detail: over ? 'Lebih boros dari hitungan resep' : 'Tidak lebih boros dari resep',
+    tone: over ? 'warning' : 'neutral',
+  };
+}
+
+function OwnerSummary({ summary, loading, unavailable, allBranches, pendingDocs, onNavigate }) {
+  const ready = !loading && !unavailable;
+  const placeholder = loading ? { value: 'Memuat…' } : { value: 'Tidak tersedia' };
+  const variance = ready ? describeVariance(summary) : placeholder;
+  const costAction = {
+    label: 'Lihat rincian biaya',
+    icon: <ArrowRight size={15} aria-hidden="true" />,
+    onClick: () => onNavigate('/dashboard/cost-report'),
+  };
+  const documentAction = {
+    label: `Periksa Berita Acara (${pendingDocs})`,
+    icon: <FileCheck2 size={15} aria-hidden="true" />,
+    onClick: () => onNavigate('/dashboard/excel-berita-acara'),
+  };
 
   return (
-    <ul className="dashboard-comparison" aria-label="Perbandingan nominal dalam rupiah">
-      {series.map((entry) => (
-        <li key={entry.label}>
-          <div className="dashboard-comparison__amount">
-            <span>{entry.label}</span>
-            <strong>{formatRpCompact(entry.nilai)}</strong>
-          </div>
-          <div className="dashboard-comparison__track" aria-hidden="true" style={{ '--chart-zero': `${zero}%` }}>
-            <div
-              className="dashboard-comparison__bar"
-              style={{
-                width: `${Math.abs(entry.nilai) / span * 100}%`,
-                left: `${(Math.min(0, entry.nilai) - minimum) / span * 100}%`,
-                backgroundColor: entry.fill,
-              }}
-            />
-          </div>
-        </li>
-      ))}
-    </ul>
+    <section aria-label="Ringkasan keuangan Owner">
+      <div data-tour="dash-focal-banner">
+        <FocalActionBanner
+          {...describeResult(summary, { loading, unavailable })}
+          primaryAction={pendingDocs > 0 ? documentAction : costAction}
+          secondaryActions={pendingDocs > 0 ? [costAction] : []}
+        />
+      </div>
+      <div className="kpi-grid" data-tour="dash-kpi-grid">
+        <CalmKpiCard
+          label="Penjualan"
+          value={ready ? formatRpCompact(summary.rev) : placeholder.value}
+          subtext={allBranches ? 'Tercatat di semua cabang' : 'Dari file penjualan ESB'}
+        />
+        <CalmKpiCard
+          label="Pengeluaran"
+          value={ready ? formatRpCompact(summary.exp) : placeholder.value}
+          subtext={ready && summary.rev > 0 ? `${summary.costRatioPct.toFixed(1)}% dari penjualan` : 'Biaya bahan periode ini'}
+        />
+        <CalmKpiCard label="Selisih dari resep" value={variance.value} subtext={variance.detail} tone={variance.tone} />
+      </div>
+    </section>
   );
 }
 
@@ -129,9 +125,9 @@ function BranchScopeSwitcher({ canSwitchBranch, branches, activeBranch, branchSc
   }
 
   return (
-    <label>
+    <label className="flex items-center gap-2 text-sm font-semibold text-[var(--text-secondary)]">
       Cabang
-      <select value={selected} onChange={(event) => handleSelectBranch(event.target.value)}>
+      <select className="form-control w-[200px] text-sm font-semibold" value={selected} onChange={(event) => handleSelectBranch(event.target.value)}>
         <option value="ALL">Semua Cabang ({branches.length})</option>
         {branches.map((branch) => <option key={branch.id} value={String(branch.id)}>{branch.name}</option>)}
       </select>
@@ -139,34 +135,33 @@ function BranchScopeSwitcher({ canSwitchBranch, branches, activeBranch, branchSc
   );
 }
 
+// Kotak ini hanya muncul bila ada isinya atau ada yang gagal dimuat.
 function HeadBarNotes({ snapshot }) {
-  if (!snapshot) return <DashboardMessage loading>Memuat catatan Head Bar…</DashboardMessage>;
-  if (snapshot.error) return <DashboardMessage error>Catatan Head Bar gagal dimuat.</DashboardMessage>;
-  if (snapshot.varianceNotes.length === 0) {
-    return <DashboardMessage>Belum ada catatan selisih untuk periode ini.</DashboardMessage>;
+  if (snapshot?.error) {
+    return (
+      <div className="glass-card p-5">
+        <p role="alert" className="m-0 text-sm text-[var(--danger-text)]">Berita Acara dan catatan gagal dimuat.</p>
+      </div>
+    );
   }
+  if (!snapshot?.varianceNotes.length) return null;
 
   return (
-    <ul className="dashboard-notes">
-      {snapshot.varianceNotes.map((item) => (
-        <li key={item.id}>
-          <div><strong>{item.title}</strong><span>{item.date}</span></div>
-          {item.notes && <p>{item.notes}</p>}
-        </li>
-      ))}
-    </ul>
+    <div className="glass-card p-5">
+      <SectionHeader title="Catatan dari Head Bar" />
+      <ul className="m-0 list-none divide-y divide-[var(--border)] p-0">
+        {snapshot.varianceNotes.map((item) => (
+          <li key={item.id} className="py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm font-bold text-[var(--text-primary)]">{item.title}</span>
+              <span className="text-xs text-[var(--text-secondary)]">{item.date}</span>
+            </div>
+            {item.notes && <p className="mb-0 mt-1 whitespace-pre-line text-sm text-[var(--text-secondary)]">{item.notes}</p>}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
-}
-
-function OwnerDocumentStatus({ snapshot }) {
-  if (!snapshot) return <DashboardMessage loading>Memuat status Berita Acara…</DashboardMessage>;
-  if (snapshot.error) return <DashboardMessage error>Status Berita Acara gagal dimuat.</DashboardMessage>;
-
-  const message = snapshot.pendingBaCount > 0
-    ? `${snapshot.pendingBaCount} dokumen menunggu persetujuan.`
-    : 'Tidak ada dokumen yang menunggu persetujuan pada periode ini.';
-
-  return <DashboardMessage>{message}</DashboardMessage>;
 }
 
 export default function OwnerExecutiveDashboard({
@@ -179,8 +174,6 @@ export default function OwnerExecutiveDashboard({
   const snapshotKey = `${period}:${targetBranchId || ''}`;
   const scopedSnapshot = snapshot?.key === snapshotKey ? snapshot : null;
   const summary = computeOwnerProfitSummary(revenueEsb, actualExpense + wasteLoss, theoreticalCogs);
-  const allBranches = branchScope === 'ALL';
-  const scopeLabel = allBranches ? 'Semua Cabang' : activeBranch?.name;
 
   useEffect(() => {
     let active = true;
@@ -191,45 +184,28 @@ export default function OwnerExecutiveDashboard({
   }, [period, targetBranchId, snapshotKey]);
 
   return (
-    <DashboardWorkspace
-      title="Laporan Owner"
-      context={scopeLabel}
-      controls={
-        <>
-          <label>
-            Periode
-            <select value={period} onChange={(event) => setPeriod(event.target.value)}>
-              {periodOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-            </select>
-          </label>
-          <BranchScopeSwitcher
-            canSwitchBranch={canSwitchBranch} branches={branches} activeBranch={activeBranch}
-            branchScope={branchScope} setBranchScope={setBranchScope} onSwitchBranch={onSwitchBranch}
-          />
-        </>
-      }
-      actions={<DashboardAction onClick={() => onNavigate('/dashboard/kelola-akun')}>Kelola Akun</DashboardAction>}
-    >
-      <OwnerKpiStrip summary={summary} loading={loadingMetrics} unavailable={metricsUnavailable} allBranches={allBranches} />
-      <div className="dashboard-split dashboard-split--owner">
-        <DashboardPanel
-          title="Omzet, biaya, dan hasil"
-          action={<DashboardAction onClick={() => onNavigate('/dashboard/cost-report')}>Buka Cost Control</DashboardAction>}
-        >
-          {loadingMetrics && <DashboardMessage loading>Memuat ringkasan keuangan…</DashboardMessage>}
-          {metricsUnavailable && <DashboardMessage error>Ringkasan keuangan Semua Cabang gagal dimuat.</DashboardMessage>}
-          {!loadingMetrics && !metricsUnavailable && <OwnerComparison summary={summary} allBranches={allBranches} />}
-        </DashboardPanel>
-        <div className="dashboard-report-rail">
-          <DashboardPanel title="Berita Acara Waste dan Breakage">
-            <OwnerDocumentStatus snapshot={scopedSnapshot} />
-            <DashboardAction onClick={() => onNavigate('/dashboard/excel-berita-acara')}>Tinjau Berita Acara</DashboardAction>
-          </DashboardPanel>
-          <DashboardPanel title="Catatan Selisih Head Bar">
-            <HeadBarNotes snapshot={scopedSnapshot} />
-          </DashboardPanel>
-        </div>
+    <div className="fade-in space-y-5">
+      <div data-tour="dash-period-branch" className="flex flex-wrap items-center gap-x-6 gap-y-3">
+        <label className="flex items-center gap-2 text-sm font-semibold text-[var(--text-secondary)]">
+          Periode
+          <select className="form-control w-[200px] text-sm font-semibold" value={period} onChange={(event) => setPeriod(event.target.value)}>
+            {periodOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
+        </label>
+        <BranchScopeSwitcher
+          canSwitchBranch={canSwitchBranch} branches={branches} activeBranch={activeBranch}
+          branchScope={branchScope} setBranchScope={setBranchScope} onSwitchBranch={onSwitchBranch}
+        />
       </div>
-    </DashboardWorkspace>
+      <OwnerSummary
+        summary={summary}
+        loading={loadingMetrics}
+        unavailable={metricsUnavailable}
+        allBranches={branchScope === 'ALL'}
+        pendingDocs={scopedSnapshot?.pendingBaCount || 0}
+        onNavigate={onNavigate}
+      />
+      <HeadBarNotes snapshot={scopedSnapshot} />
+    </div>
   );
 }
