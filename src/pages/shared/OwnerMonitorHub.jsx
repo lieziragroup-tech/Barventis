@@ -196,7 +196,7 @@ function TransferReadOnlyView({ transfers }) {
         </thead>
         <tbody>
           {list.length === 0 ? (
-            <tr><td colSpan={5} className="py-8 text-center text-[var(--text-muted)]">Belum ada riwayat mutasi gudang.</td></tr>
+            <tr><td colSpan={5} className="py-8 text-center text-[var(--text-muted)]">Belum ada riwayat Barang dari Gudang.</td></tr>
           ) : list.map((t) => (
             <tr key={t.id} className="border-b border-[var(--border)]/60">
               <td className="py-3 pr-4 font-mono text-xs">{maskTransferRef(t.id)}</td>

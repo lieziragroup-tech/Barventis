@@ -3447,21 +3447,21 @@ export const api = {
       .eq('location', location);
     if (branchId) oldOpnameQ = oldOpnameQ.eq('branch_id', branchId);
     const { data: oldOpname, error: oldOpnameErr } = await oldOpnameQ.maybeSingle();
-    if (oldOpnameErr) throw new Error('Gagal memeriksa stock opname periode ini: ' + oldOpnameErr.message);
+    if (oldOpnameErr) throw new Error('Gagal memeriksa hitung stok periode ini: ' + oldOpnameErr.message);
 
     if (oldOpname && !['DRAFT', 'COUNTING'].includes(String(oldOpname.status || '').toUpperCase())) {
-      throw new Error(`Stock opname ${currentMonth}/${currentYear} lokasi ${location} sudah ${oldOpname.status}. Snapshot historis tidak boleh dihapus; buat koreksi/revisi yang dapat diaudit.`);
+      throw new Error(`Hitung stok ${currentMonth}/${currentYear} lokasi ${location} sudah ${oldOpname.status}. Snapshot historis tidak boleh dihapus; buat koreksi/revisi yang dapat diaudit.`);
     }
 
     if (oldOpname) {
       let delOldItemsQ = supabase.from('stock_opname_items').delete().eq('opname_id', oldOpname.id);
       if (branchId) delOldItemsQ = delOldItemsQ.eq('branch_id', branchId);
       const { error: oldItemsDeleteErr } = await delOldItemsQ;
-      if (oldItemsDeleteErr) throw new Error('Gagal mengganti draft stock opname: ' + oldItemsDeleteErr.message);
+      if (oldItemsDeleteErr) throw new Error('Gagal mengganti draft hitung stok: ' + oldItemsDeleteErr.message);
       let delOldHdrQ = supabase.from('stock_opnames').delete().eq('id', oldOpname.id).eq('tenant_id', tenantId);
       if (branchId) delOldHdrQ = delOldHdrQ.eq('branch_id', branchId);
       const { error: oldHeaderDeleteErr } = await delOldHdrQ;
-      if (oldHeaderDeleteErr) throw new Error('Gagal menghapus draft stock opname lama: ' + oldHeaderDeleteErr.message);
+      if (oldHeaderDeleteErr) throw new Error('Gagal menghapus draft hitung stok lama: ' + oldHeaderDeleteErr.message);
     }
 
     // 2. Create Persistent Stock Opname record as DRAFT first

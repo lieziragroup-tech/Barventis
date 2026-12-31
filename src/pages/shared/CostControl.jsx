@@ -555,7 +555,7 @@ export default function CostControl() {
               <div>
                 <strong style={{ color: 'var(--warning)' }}>Data tidak wajar terdeteksi.</strong>{' '}
                 <span style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
-                  Beverage Cost {beverageCostPct.toFixed(2)}% melebihi omzet. Periksa kemungkinan duplikasi upload POS atau stock opname pada periode ini.
+                  Beverage Cost {beverageCostPct.toFixed(2)}% melebihi omzet. Periksa kemungkinan duplikasi upload POS atau hitung stok pada periode ini.
                 </span>
               </div>
             </div>
