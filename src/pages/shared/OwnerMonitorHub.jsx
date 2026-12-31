@@ -6,8 +6,8 @@ import { api } from '../../services/api';
 const MONITOR_TABS = [
   { key: 'stok', label: 'Daily Inventory & Stok', icon: Package },
   { key: 'po', label: 'Pengadaan & PO', icon: ShoppingBag },
-  { key: 'mutasi', label: 'Mutasi Gudang', icon: Truck },
-  { key: 'opname', label: 'Stock Opname', icon: ClipboardCheck }
+  { key: 'mutasi', label: 'Barang dari Gudang', icon: Truck },
+  { key: 'opname', label: 'Hitung Stok', icon: ClipboardCheck }
 ];
 
 // McCabe-safe pure helpers (V(G) <= 10)
@@ -227,7 +227,7 @@ function OpnameReadOnlyView({ opnames }) {
         </thead>
         <tbody>
           {list.length === 0 ? (
-            <tr><td colSpan={4} className="py-8 text-center text-[var(--text-muted)]">Belum ada laporan Stock Opname tercatat.</td></tr>
+            <tr><td colSpan={4} className="py-8 text-center text-[var(--text-muted)]">Belum ada hasil Hitung Stok tercatat.</td></tr>
           ) : list.map((op) => (
             <tr key={op.id} className="border-b border-[var(--border)]/60">
               <td className="py-3 pr-4 font-semibold">{op.period_year}-{String(op.period_month || '').padStart(2, '0')}</td>

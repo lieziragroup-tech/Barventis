@@ -871,7 +871,7 @@ function StockLedgerInner({ readOnly = false }) {
                               <button
                                 className="btn btn-secondary"
                                 style={{ padding: '4px 7px', borderRadius: 'var(--radius-sm)', fontSize: '0.68rem', fontWeight: 700, color: total <= min ? 'var(--warning)' : 'var(--accent)' }}
-                                title="Lapor Stok Habis / Ajukan Permintaan PO Cabang ke Purchasing"
+                                title="Lapor Stok Habis / Pesan Barang ke Purchasing"
                                 onClick={() => navigate(`/dashboard/procurement?tab=invoicing&prefillMaterial=${encodeURIComponent(item.name)}`)}
                               >
                                 Ajukan PO

@@ -51,7 +51,7 @@ export default function CostControl() {
         if (active) setReportData(data);
       } catch (e) {
         console.error('Failed to load cost control report:', e);
-        if (active) setErrorMsg(e.message || 'Gagal memuat laporan Cost Control.');
+        if (active) setErrorMsg(e.message || 'Gagal memuat laporan Biaya Bahan.');
       } finally {
         if (active) setLoading(false);
       }
@@ -415,7 +415,7 @@ export default function CostControl() {
                 <FileText size={14} /> PDF Ringkasan COGS
               </button>
               <button className="btn btn-secondary" style={{ textAlign: 'left', justifyContent: 'flex-start', border: 'none', background: 'transparent', fontSize: '0.8rem' }} onClick={() => handleExportExcel('SO')}>
-                <FileSpreadsheet size={14} /> Excel Stock Opname
+                <FileSpreadsheet size={14} /> Excel Hitung Stok
               </button>
             </div>
           )}
@@ -458,7 +458,7 @@ export default function CostControl() {
         <div className="glass-card p-5 mb-6">
           <div className="flex items-center justify-between mb-3">
             <div>
-              <h3 className="text-base font-bold text-[var(--text-primary)] m-0">Perbandingan Cost Control Cabang</h3>
+              <h3 className="text-base font-bold text-[var(--text-primary)] m-0">Perbandingan Biaya Bahan Cabang</h3>
               <p className="text-xs text-[var(--text-secondary)] m-0 mt-0.5">Rekap rasio biaya per outlet bulan ini.</p>
             </div>
           </div>
@@ -489,7 +489,7 @@ export default function CostControl() {
                           switchBranch(row.branch_id);
                           setBranchScope('ACTIVE');
                         }}
-                        title="Klik untuk melihat detail Cost Control cabang ini"
+                        title="Klik untuk melihat rincian biaya cabang ini"
                       >
                         <td className="font-bold text-[var(--text-primary)]">
                           {row.branch_name}
@@ -534,7 +534,7 @@ export default function CostControl() {
       {loading ? (
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '60px 0', gap: '16px' }}>
           <Loader size={36} className="animate-spin" style={{ color: 'var(--accent)', animation: 'spin 1s linear infinite' }} />
-          <span style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', fontWeight: 500 }}>Memuat Laporan Cost Control...</span>
+          <span style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', fontWeight: 500 }}>Memuat laporan Biaya Bahan...</span>
         </div>
       ) : errorMsg ? (
         <div className="glass-card" style={{ padding: '24px', textAlign: 'center', border: '1px solid var(--danger)' }}>
@@ -655,7 +655,7 @@ export default function CostControl() {
                 role="note"
                 className="mt-2.5 pt-2.5 border-t border-[var(--border)] text-[11px] text-[var(--text-secondary)] leading-relaxed"
               >
-                Pemakaian harian adalah estimasi ledger (saldo buku + broken). Rekonsiliasi HPP resmi mengacu pada Stock Opname yang disahkan.
+                Pemakaian harian adalah estimasi ledger (saldo buku + broken). Rekonsiliasi HPP resmi mengacu pada Hitung Stok yang disahkan.
               </div>
             )}
           </div>

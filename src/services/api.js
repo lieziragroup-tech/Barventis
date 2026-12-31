@@ -1887,7 +1887,7 @@ export const api = {
         WASTE: 'Catatan Limbah', BREAKAGE: 'Catatan Limbah', EXPIRED: 'Catatan Limbah', COMP: 'Catatan Limbah',
         TRANSFER: 'Transfer Antar Lokasi', PURCHASE_IN: 'Purchasing', POS_DEDUCTION: 'impor POS lama (tidak lagi digunakan)', POS_SALE: 'impor POS'
       };
-      throw new Error(`Jenis mutasi ${type} tidak boleh dibuat dari Stock Ledger. Gunakan ${routeByType[type] || 'modul transaksi sumber'} agar data tidak ganda.`);
+      throw new Error(`Jenis mutasi ${type} tidak boleh dibuat dari Daftar Bahan. Gunakan ${routeByType[type] || 'modul transaksi sumber'} agar data tidak ganda.`);
     }
     const safeType = normalizedType;
     if (safeType === 'IN' && !String(notes || '').trim()) {
@@ -3793,7 +3793,7 @@ export const api = {
       .lte('date', endDate);
     if (branchId) txsQ = txsQ.eq('branch_id', branchId);
     const { data: rawTransactions, error: txsErr } = await fetchAllRows(txsQ);
-    if (txsErr) throw new Error('Gagal memuat transaksi untuk Cost Control: ' + txsErr.message);
+    if (txsErr) throw new Error('Gagal memuat transaksi untuk Biaya Bahan: ' + txsErr.message);
     const transactions = (rawTransactions || []).map(tx => ({
       ...tx,
       materials: tx.material_id ? { category: materialsByIdForCc[tx.material_id]?.category || 'Lain-lain' } : null
@@ -3808,7 +3808,7 @@ export const api = {
       .in('status', ['verified', 'closed']);
     if (branchId) eodHeadersQ = eodHeadersQ.eq('branch_id', branchId);
     const { data: closedEodHeaders, error: eodHeadersErr } = await eodHeadersQ;
-    if (eodHeadersErr) throw new Error('Gagal memuat sesi EOD final untuk Cost Control: ' + eodHeadersErr.message);
+    if (eodHeadersErr) throw new Error('Gagal memuat sesi EOD final untuk Biaya Bahan: ' + eodHeadersErr.message);
 
     let closedEodItems = [];
     if (closedEodHeaders?.length) {
@@ -3819,7 +3819,7 @@ export const api = {
         .in('inventory_id', closedEodHeaders.map(h => h.id));
       if (branchId) eodItemsQ = eodItemsQ.eq('branch_id', branchId);
       const { data: eodItems, error: eodItemsErr } = await fetchAllRows(eodItemsQ);
-      if (eodItemsErr) throw new Error('Gagal memuat rincian pemakaian EOD untuk Cost Control: ' + eodItemsErr.message);
+      if (eodItemsErr) throw new Error('Gagal memuat rincian pemakaian EOD untuk Biaya Bahan: ' + eodItemsErr.message);
       closedEodItems = eodItems || [];
     }
     const actualDailyUsageCost = closedEodItems.reduce((sum, item) => {

@@ -157,20 +157,20 @@ function buildSidebarGroups({ role, isHeadBarUser, isSuperAdmin, isTenant, baseP
           { to: basePath, exact: true, label: 'Beranda', subtitle: 'Ringkasan stok dan aktivitas hari ini', icon: LayoutDashboard },
           { to: `${basePath}/daily-inventory`, label: 'Stok Harian', subtitle: 'Stok akhir shift bahan dan beer', icon: ClipboardCheck },
           { to: `${basePath}/olah-bahan`, label: 'Olah Bahan', subtitle: 'Produksi sirup, potong buah dan cutting portion', icon: Scissors },
-          { to: `${basePath}/procurement?tab=invoicing`, label: 'PO Cabang', subtitle: 'Ajukan PO, ACC Central dan terima barang', icon: ShoppingBag },
-          { to: `${basePath}/transfer`, label: 'Mutasi Gudang', subtitle: 'Minta atau terima barang dari Central (Rp 0)', icon: Truck },
-          { to: `${basePath}/sistem?tab=stock-ledger&loc=CENTRAL`, label: 'Stock Ledger', subtitle: 'Lihat stok cabang dan gudang Central', icon: PackageCheck }
+          { to: `${basePath}/procurement?tab=invoicing`, label: 'Pesanan', subtitle: 'Ajukan PO, ACC Central dan terima barang', icon: ShoppingBag },
+          { to: `${basePath}/transfer`, label: 'Barang dari Gudang', subtitle: 'Minta atau terima barang dari Central (Rp 0)', icon: Truck },
+          { to: `${basePath}/sistem?tab=stock-ledger&loc=CENTRAL`, label: 'Daftar Bahan', subtitle: 'Lihat stok cabang dan gudang Central', icon: PackageCheck }
         ]
       },
       {
         id: 'headbar-bulanan',
-        title: 'Opname & Laporan',
+        title: 'Hitung Stok & Laporan',
         items: [
-          { to: `${basePath}/opname-assets`, label: 'Stock Opname', subtitle: 'Hitung fisik bahan Resto dan Central', icon: PackageCheck },
+          { to: `${basePath}/opname-assets`, label: 'Hitung Stok', subtitle: 'Hitung fisik bahan Resto dan Central', icon: PackageCheck },
           { to: `${basePath}/excel-so-glass-tool`, label: 'Gelas & Alat Bar', subtitle: 'Stok gelas, alat bar dan catat pecah', icon: GlassWater },
-          { to: `${basePath}/pricing-cogs`, label: 'COGS & Menu Pricing', subtitle: 'Resep minuman dan harga jual', icon: BookOpen },
+          { to: `${basePath}/pricing-cogs`, label: 'Harga Menu', subtitle: 'Resep minuman dan harga jual', icon: BookOpen },
           { to: `${basePath}/pos-upload`, label: 'Upload Penjualan ESB', subtitle: 'Unggah file penjualan ESB untuk banding COGS', icon: BarChart3 },
-          { to: `${basePath}/excel-cost-control`, label: 'Cost Control', subtitle: 'Cek selisih ESB vs aktual dan isi catatan', icon: BarChart3 },
+          { to: `${basePath}/excel-cost-control`, label: 'Biaya Bahan', subtitle: 'Cek selisih ESB vs aktual dan isi catatan', icon: BarChart3 },
           { to: `${basePath}/excel-berita-acara`, label: 'Berita Acara', subtitle: 'Ajukan dan cetak Berita Acara waste/pecah', icon: FileCheck2 },
           // Tab Akses & Toko tidak terbuka untuk Head Bar nyata (role=Bar, sub_role=HEAD_BAR): tautan ini
           // dulu berujung pada halaman yang hanya memuat Buku Stok (F-12). Tampil hanya bila akses benar-benar ada.
@@ -192,7 +192,7 @@ function buildSidebarGroups({ role, isHeadBarUser, isSuperAdmin, isTenant, baseP
         { to: basePath, exact: true, label: 'Beranda', subtitle: 'Ringkasan aktivitas bar hari ini', icon: LayoutDashboard },
         { to: `${basePath}/daily-inventory`, label: 'Stok Harian', subtitle: 'Catat stok harian bahan dan beer', icon: ClipboardCheck },
         { to: `${basePath}/olah-bahan`, label: 'Olah Bahan', subtitle: 'Produksi sirup dan urgent cutting portion', icon: Scissors },
-        { to: `${basePath}/procurement?tab=invoicing`, label: 'PO Cabang', subtitle: 'Pantau PO cabang dan terima barang', icon: ShoppingBag },
+        { to: `${basePath}/procurement?tab=invoicing`, label: 'Pesanan', subtitle: 'Pantau PO cabang dan terima barang', icon: ShoppingBag },
         { to: `${basePath}/transfer`, label: 'Penerimaan Barang', subtitle: 'Terima dan lihat riwayat kiriman Central', icon: Truck }
       ]
     });
@@ -207,9 +207,9 @@ function buildSidebarGroups({ role, isHeadBarUser, isSuperAdmin, isTenant, baseP
         { to: basePath, exact: true, label: 'Beranda', subtitle: 'Ringkasan stok dapur hari ini', icon: LayoutDashboard },
         { to: `${basePath}/daily-inventory`, label: 'Stok Harian', subtitle: 'Pemakaian harian bahan dapur', icon: ClipboardCheck },
         { to: `${basePath}/olah-bahan`, label: 'Olah Bahan', subtitle: 'Potongan daging, ikan dan sayur', icon: Scissors },
-        { to: `${basePath}/procurement?tab=invoicing`, label: 'PO Cabang', subtitle: 'Ajukan PO dapur dan terima barang', icon: ShoppingBag },
-        { to: `${basePath}/opname-assets`, label: 'Stock Opname', subtitle: 'Hitung fisik stok dapur', icon: PackageCheck },
-        { to: `${basePath}/transfer`, label: 'Mutasi Gudang', subtitle: 'Minta bahan dari Central ke dapur', icon: Truck },
+        { to: `${basePath}/procurement?tab=invoicing`, label: 'Pesanan', subtitle: 'Ajukan PO dapur dan terima barang', icon: ShoppingBag },
+        { to: `${basePath}/opname-assets`, label: 'Hitung Stok', subtitle: 'Hitung fisik stok dapur', icon: PackageCheck },
+        { to: `${basePath}/transfer`, label: 'Barang dari Gudang', subtitle: 'Minta bahan dari Central ke dapur', icon: Truck },
         { to: `${basePath}/pricing-cogs?tab=cogs-all`, label: 'Resep Dapur', subtitle: 'Resep masakan dan modal bahan', icon: BookOpen }
       ]
     },
@@ -220,7 +220,7 @@ function buildSidebarGroups({ role, isHeadBarUser, isSuperAdmin, isTenant, baseP
         { to: basePath, exact: true, label: 'Beranda', subtitle: 'Ringkasan area floor dan alat', icon: LayoutDashboard },
         { to: `${basePath}/excel-so-glass-tool`, label: 'Gelas & Alat', subtitle: 'Stok gelas, alat dan catat pecah', icon: GlassWater },
         { to: `${basePath}/daily-inventory`, label: 'Stok Harian', subtitle: 'Pemakaian tisu, cup dan kemasan', icon: ClipboardCheck },
-        { to: `${basePath}/procurement?tab=invoicing`, label: 'PO Cabang', subtitle: 'Ajukan pembelian alat dan terima barang', icon: ShoppingBag }
+        { to: `${basePath}/procurement?tab=invoicing`, label: 'Pesanan', subtitle: 'Ajukan pembelian alat dan terima barang', icon: ShoppingBag }
       ]
     },
     Central: {
@@ -265,7 +265,7 @@ function buildSidebarGroups({ role, isHeadBarUser, isSuperAdmin, isTenant, baseP
     title: 'Ringkasan Bisnis',
     items: [
       { to: basePath, exact: true, tab: true, label: 'Beranda', subtitle: 'Keuntungan vs pengeluaran & ringkasan bisnis', icon: LayoutDashboard },
-      { to: `${basePath}/cost-report`, tab: true, label: 'Cost Control', subtitle: 'ESB vs aktual & catatan selisih Head Bar', icon: BarChart3 },
+      { to: `${basePath}/cost-report`, tab: true, label: 'Biaya Bahan', subtitle: 'ESB vs aktual & catatan selisih Head Bar', icon: BarChart3 },
       ...(OWNER_ROLES.includes(role) ? [{ to: `${basePath}/kelola-akun`, label: 'Kelola Akun', subtitle: 'Undangan dan penugasan akun operasional', icon: Users }] : []),
       ...(OWNER_ROLES.includes(role) ? [{ to: `${basePath}/langganan`, label: 'Langganan', subtitle: 'Paket, masa berlaku, dan pemakaian batas', icon: CreditCard }] : []),
       { to: `${basePath}/pantauan`, tab: true, label: 'Pantauan', subtitle: 'Stok, PO, mutasi & olah bahan (baca saja)', icon: PackageCheck },

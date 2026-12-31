@@ -934,7 +934,7 @@ function RecipesInner({ categoryFilter } = {}) {
                                 background: 'rgba(16, 185, 129, 0.08)',
                                 flexShrink: 0
                               }}
-                              title={`Lihat detail "${ing.item_name}" di Buku Stok (Stock Ledger)`}
+                              title={`Lihat detail "${ing.item_name}" di Daftar Bahan`}
                               onClick={() => navigate(`/dashboard/sistem?tab=stock-ledger&search=${encodeURIComponent(ing.item_name.trim())}`)}
                             >
                               Cek Stok ↗

@@ -759,7 +759,7 @@ export default function InterBranchTransfer() {
             </div>
             <div>
               <h1 className="text-xl md:text-2xl font-black m-0" style={{ color: 'var(--text-primary)' }}>
-                Mutasi Gudang
+                Barang dari Gudang
               </h1>
               <p className="text-xs md:text-sm mt-0.5 m-0" style={{ color: 'var(--text-secondary)' }}>
                 Distribusi stok antar cabang dan area.
@@ -1700,7 +1700,7 @@ export default function InterBranchTransfer() {
                 </div>
                 <div>
                   <h3 className="text-base md:text-lg font-bold m-0 text-[var(--text-primary)]">
-                    {canRequestShipment ? 'Permintaan Barang' : 'Buat Mutasi Gudang'}
+                    {canRequestShipment ? 'Permintaan Barang' : 'Kirim Barang'}
                   </h3>
                   <p className="text-xs text-[var(--text-secondary)] m-0">
                     Pilih rute dan daftar bahan transfer.

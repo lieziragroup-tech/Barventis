@@ -35,7 +35,7 @@ export default function CentralPriorityBanner({
           </div>
           <p style={{ margin: '2px 0 0', fontSize: '0.78rem', color: '#115e59', lineHeight: 1.45 }}>
             {isFull
-              ? 'Semua bahan yang diminta masih tersedia di Central. Gunakan Mutasi Gudang (Rp 0) agar tidak terjadi belanja ganda.'
+              ? 'Semua bahan yang diminta masih tersedia di Central. Gunakan menu Barang dari Gudang (Rp 0) agar tidak terjadi belanja ganda.'
               : 'Sebagian kebutuhan dapat langsung diambil dari Central (Rp 0) dan sisanya otomatis diajukan sebagai PO ke Purchasing.'}
           </p>
         </div>

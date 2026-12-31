@@ -183,7 +183,7 @@ export default function CostControlDualComparison({
             {formatIDR(netStokanForRegularPos)}
           </div>
           <div style={{ fontSize: '0.78rem', color: 'var(--success)', fontWeight: 700, marginTop: '4px' }}>
-            Rasio Cost Control Bersih: {stokanAdjustedCostPct.toFixed(2)}% {openingBackcalculated
+            Rasio Biaya Bahan Bersih: {stokanAdjustedCostPct.toFixed(2)}% {openingBackcalculated
               ? '(diturunkan dari input harian, tidak bisa dibandingkan)'
               : `(Selisih dgn Input Harian: ${formatIDR(reconciledGap)})`}
           </div>

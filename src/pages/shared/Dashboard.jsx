@@ -215,7 +215,7 @@ export default function Dashboard() {
         id: trf.id || `trf-${trf.raw_id}`,
         date: trf.date || (trf.created_at ? String(trf.created_at).slice(0, 10) : ''),
         direction: src.toLowerCase().includes('central') ? 'KELUAR' : 'MASUK',
-        category: 'Mutasi Gudang',
+        category: 'Barang dari Gudang',
         item_name: trf.item_name || 'Bahan Baku',
         qty: Number(trf.qty || 0),
         unit: trf.unit || 'unit',
@@ -1086,7 +1086,7 @@ export default function Dashboard() {
           description={`Pantau kesehatan biaya, omzet penjualan, dan nilai persediaan pada periode ${periodLabel}. Pilih menu di samping untuk melihat rincian tiap bagian.`}
           tone={currentCostPct > 30 || lowStockItems.length > 20 ? 'warning' : 'success'}
           primaryAction={{
-            label: 'Analisis Cost Control',
+            label: 'Lihat Biaya Bahan',
             icon: <TrendingDown size={15} />,
             onClick: () => navigate(`/dashboard/cost-report?period=${encodeURIComponent(period)}`, { state: { period } }),
           }}

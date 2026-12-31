@@ -246,7 +246,7 @@ export default function StockOpname({ defaultLocation } = {}) {
             </div>
             <div>
               <h3 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '8px' }}>
-                Stock Opname
+                Hitung Stok
               </h3>
               <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
                 Catat fisik stok untuk rekonsiliasi saldo.
@@ -534,7 +534,7 @@ export default function StockOpname({ defaultLocation } = {}) {
           <div style={{ textAlign: 'center', marginBottom: '24px' }}>
             <span className="badge badge-success" style={{ marginBottom: '8px' }}>Langkah 4: Persetujuan</span>
             <h3 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '4px' }}>
-              Setujui Stock Opname
+              Setujui Hitung Stok
             </h3>
             <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
               Tanda tangan di bawah untuk mengesahkan opname.

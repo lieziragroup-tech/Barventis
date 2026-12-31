@@ -1609,7 +1609,7 @@ export default function TenantAdminPanel({ onlyTabs = null } = {}) {
                       <strong className="text-[var(--text-primary)]">{deleteBranchModal.summary?.transactions ?? 0} log</strong>
                     </div>
                     <div className="p-2 rounded bg-[var(--bg-secondary)] border border-[var(--border)] flex justify-between">
-                      <span className="text-[var(--text-secondary)]">EOD &amp; Stock Opname:</span>
+                      <span className="text-[var(--text-secondary)]">EOD &amp; Hitung Stok:</span>
                       <strong className="text-[var(--text-primary)]">{deleteBranchModal.summary?.daily_inventories ?? 0} sesi</strong>
                     </div>
                     <div className="col-span-2 p-2 rounded bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-700">
@@ -1628,7 +1628,7 @@ export default function TenantAdminPanel({ onlyTabs = null } = {}) {
                     onChange={(e) => setDeleteBranchModal(prev => ({ ...prev, confirmChecked: e.target.checked }))}
                   />
                   <span>
-                    Saya memahami bahwa seluruh Materials, Resep, Riwayat Mutasi, Daily Inventory, dan Stock Opname pada cabang <strong>{deleteBranchModal.branch.name}</strong> akan dihapus permanen.
+                    Saya memahami bahwa seluruh Materials, Resep, Riwayat Mutasi, Daily Inventory, dan Hitung Stok pada cabang <strong>{deleteBranchModal.branch.name}</strong> akan dihapus permanen.
                   </span>
                 </label>
 
@@ -1965,7 +1965,7 @@ export default function TenantAdminPanel({ onlyTabs = null } = {}) {
                     style={{ width: '100%', fontSize: '0.8rem', fontFamily: 'monospace', padding: '8px 10px' }}
                   />
                   <small style={{ color: 'var(--text-muted)', fontSize: '0.68rem', marginTop: '2px', display: 'block' }}>
-                    Kode unik huruf kapital untuk filter tab Stock Ledger (maksimal 15 karakter).
+                    Kode unik huruf kapital untuk filter tab Daftar Bahan (maksimal 15 karakter).
                   </small>
                 </div>
 
@@ -2128,7 +2128,7 @@ export default function TenantAdminPanel({ onlyTabs = null } = {}) {
                   <input type="checkbox" checked={resetOptions.resetStockHistory} onChange={(e) => setResetOptions({...resetOptions, resetStockHistory: e.target.checked})} className="mt-1" />
                   <div>
                     <h5 className="font-bold text-sm text-[var(--text-primary)] m-0">Riwayat Penyesuaian Stok</h5>
-                    <p className="text-xs text-[var(--text-secondary)] m-0">Stock Opname, Daily Inventory, Kartu Stok.</p>
+                    <p className="text-xs text-[var(--text-secondary)] m-0">Hitung Stok, Daily Inventory, Kartu Stok.</p>
                   </div>
                 </label>
 

@@ -76,7 +76,7 @@ export function planHighlights(plan) {
     `${number(limits.max_recipes)} resep menu`,
     `${number(limits.max_materials)} bahan baku`,
     `Kasir bawaan hingga ${number(limits.max_pos_orders_per_day)} transaksi per hari`,
-    'Stok harian, kartu stok, resep dan HPP, serta Cost Control',
+    'Stok harian, kartu stok, resep dan HPP, serta laporan Biaya Bahan',
     'Impor penjualan dari file ESB',
   ];
   if (features.central_ibt) items.push('Gudang Central dan mutasi antar cabang');

@@ -19,13 +19,13 @@ const ROLES = {
 };
 
 const EXPECTED_TABS = {
-  owner: ['Beranda', 'Cost Control', 'Pantauan', 'Berita Acara'],
-  headbar: ['Beranda', 'Stok Harian', 'Olah Bahan', 'PO Cabang'],
-  rekanbar: ['Beranda', 'Stok Harian', 'Olah Bahan', 'PO Cabang'],
+  owner: ['Beranda', 'Biaya Bahan', 'Pantauan', 'Berita Acara'],
+  headbar: ['Beranda', 'Stok Harian', 'Olah Bahan', 'Pesanan'],
+  rekanbar: ['Beranda', 'Stok Harian', 'Olah Bahan', 'Pesanan'],
   central: ['Beranda', 'Kirim Stok', 'PO Central', 'Stok Gudang'],
   purchasing: ['Beranda', 'Daftar PO', 'Supplier', 'Rekap'],
-  kitchen: ['Beranda', 'Stok Harian', 'Olah Bahan', 'PO Cabang'],
-  service: ['Beranda', 'Gelas & Alat', 'Stok Harian', 'PO Cabang'],
+  kitchen: ['Beranda', 'Stok Harian', 'Olah Bahan', 'Pesanan'],
+  service: ['Beranda', 'Gelas & Alat', 'Stok Harian', 'Pesanan'],
   kasir: ['Beranda', 'Lapor Rusak'],
 };
 
@@ -49,7 +49,8 @@ describe('footer ponsel diambil dari menu sidebar', () => {
     expect(rekap.icon).toBe(Receipt);
   });
 
-  // "Rekap Belanja" (13 karakter) terbukti terpotong di layar 360 px.
+  // Slot footer 72 px di layar 360 px. "Rekap Belanja" (13) dan "Pesan Barang" (12, huruf lebar) terbukti
+  // terpotong; jumlah huruf hanya pagar kasar, label baru tetap perlu diukur di layar.
   it('label footer maksimal 12 karakter supaya muat di layar 360 px', () => {
     for (const key of Object.keys(ROLES)) {
       for (const item of getTabBarItems(groupsFor(key))) expect(item.label.length).toBeLessThanOrEqual(12);
@@ -68,9 +69,9 @@ describe('menu yang aktif mengikuti halaman', () => {
     ['owner', '/dashboard', '', 'Beranda'],
     ['purchasing', '/dashboard/procurement', '?tab=rekap', 'Rekap'],
     ['purchasing', '/dashboard/procurement', '?tab=supplier', 'Supplier'],
-    ['headbar', '/dashboard/procurement', '', 'PO Cabang'],
+    ['headbar', '/dashboard/procurement', '', 'Pesanan'],
     ['headbar', '/dashboard/daily-inventory', '?tab=waste', 'Stok Harian'],
-    ['headbar', '/dashboard/opname-assets', '', 'Stock Opname'],
+    ['headbar', '/dashboard/opname-assets', '', 'Hitung Stok'],
     ['kasir', '/dashboard/daily-inventory', '?tab=waste', 'Lapor Rusak'],
   ])('%s di %s%s menandai %s', (key, pathname, search, label) => {
     expect(active(key, pathname, search)).toBe(label);

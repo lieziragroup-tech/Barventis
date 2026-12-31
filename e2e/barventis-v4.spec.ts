@@ -15,9 +15,9 @@ const tenant = { id: tenantId, name: 'barventis_qa', company_name: 'Barventis QA
 const test = base.extend<{ actor: typeof profile }>({ actor: [profile, { option: true }] });
 
 const headBarMenus = [
-  'Beranda', 'Stok Harian', 'Olah Bahan', 'PO Cabang', 'Mutasi Gudang',
-  'Stock Ledger', 'Stock Opname', 'Gelas & Alat Bar', 'COGS & Menu Pricing',
-  'Upload Penjualan ESB', 'Cost Control', 'Berita Acara',
+  'Beranda', 'Stok Harian', 'Olah Bahan', 'Pesanan', 'Barang dari Gudang',
+  'Daftar Bahan', 'Hitung Stok', 'Gelas & Alat Bar', 'Harga Menu',
+  'Upload Penjualan ESB', 'Biaya Bahan', 'Berita Acara',
 ];
 
 test.beforeEach(async ({ page, context, actor }) => {
@@ -62,13 +62,13 @@ test.beforeEach(async ({ page, context, actor }) => {
 
 const roleChecks = [
   { name: 'Owner', role: 'Owner', subRole: '', path: '/dashboard/kelola-akun', heading: 'Tim operasional', forbidden: '/superadmin' },
-  { name: 'Head Bar', role: 'Bar', subRole: 'HEAD_BAR', path: '/dashboard/transfer', heading: 'Mutasi Gudang',
+  { name: 'Head Bar', role: 'Bar', subRole: 'HEAD_BAR', path: '/dashboard/transfer', heading: 'Barang dari Gudang',
     forbidden: '/dashboard/kelola-akun', action: 'Minta Barang' },
-  { name: 'Bar', role: 'Bar', subRole: '', path: '/dashboard/transfer', heading: 'Mutasi Gudang',
+  { name: 'Bar', role: 'Bar', subRole: '', path: '/dashboard/transfer', heading: 'Barang dari Gudang',
     forbidden: '/dashboard/excel-berita-acara', noTransferAction: true },
-  { name: 'Central', role: 'Central', subRole: '', path: '/dashboard/transfer', heading: 'Mutasi Gudang',
+  { name: 'Central', role: 'Central', subRole: '', path: '/dashboard/transfer', heading: 'Barang dari Gudang',
     forbidden: '/dashboard/excel-berita-acara', action: 'Buat Mutasi' },
-  { name: 'Purchasing', role: 'Purchasing', subRole: '', path: '/dashboard/transfer', heading: 'Mutasi Gudang',
+  { name: 'Purchasing', role: 'Purchasing', subRole: '', path: '/dashboard/transfer', heading: 'Barang dari Gudang',
     forbidden: '/dashboard/kelola-akun', noTransferAction: true },
   { name: 'Superadmin', role: 'Super Admin', subRole: '', path: '/superadmin', heading: 'Daftar Client Resto / Tenant',
     forbidden: '/dashboard/kelola-akun' },
@@ -156,7 +156,7 @@ for (const actorCase of poDashboardRoles) {
           await expect(page.getByRole('row', { name: /QA-PO-REQUESTED.*Requested/ })).toBeVisible();
 
           if (actorCase.name === 'Head Bar') {
-            await expect(page.getByRole('button', { name: 'PO aktif 2 4 PO tercatat', exact: true })).toBeVisible();
+            await expect(page.getByRole('button', { name: 'Pesanan berjalan 2 4 pesanan tercatat Lihat', exact: true })).toBeVisible();
           } else if (actorCase.name === 'Central') {
             await expect(page.getByRole('heading', { name: '2 PO khusus Central sedang berjalan', exact: true })).toBeVisible();
           } else {

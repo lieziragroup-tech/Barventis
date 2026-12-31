@@ -185,7 +185,7 @@ test.describe('Owner: tenant lama (CUSTOM tanpa batas)', () => {
     await expect(page.getByTestId('meter-recipes').locator('.subscription__meter-value')).toHaveText('40 (tanpa batas)');
     await expect(page.getByRole('progressbar')).toHaveCount(0);
     await withSidebar(page, isMobile, async (scope) => {
-      for (const name of ['Beranda', 'Cost Control', 'Kelola Akun', 'Langganan', 'Pantauan', 'Berita Acara']) {
+      for (const name of ['Beranda', 'Biaya Bahan', 'Kelola Akun', 'Langganan', 'Pantauan', 'Berita Acara']) {
         await expect(link(scope, name).first()).toBeVisible();
       }
     });
@@ -193,8 +193,8 @@ test.describe('Owner: tenant lama (CUSTOM tanpa batas)', () => {
 });
 
 const staff = [
-  { name: 'Head Bar', actor: { ...profile, name: 'Head Bar QA', role: 'Bar', sub_role: 'HEAD_BAR' }, gated: ['Mutasi Gudang', 'PO Cabang'], kept: ['Stok Harian', 'Olah Bahan', 'Stock Ledger'] },
-  { name: 'Bar', actor: { ...profile, name: 'Bar QA', role: 'Bar', sub_role: '' }, gated: ['Penerimaan Barang', 'PO Cabang'], kept: ['Stok Harian', 'Olah Bahan'] },
+  { name: 'Head Bar', actor: { ...profile, name: 'Head Bar QA', role: 'Bar', sub_role: 'HEAD_BAR' }, gated: ['Barang dari Gudang', 'Pesanan'], kept: ['Stok Harian', 'Olah Bahan', 'Daftar Bahan'] },
+  { name: 'Bar', actor: { ...profile, name: 'Bar QA', role: 'Bar', sub_role: '' }, gated: ['Penerimaan Barang', 'Pesanan'], kept: ['Stok Harian', 'Olah Bahan'] },
 ];
 for (const s of staff) {
   test.describe(`${s.name}: paket UMKM (tanpa Mutasi dan PO)`, () => {

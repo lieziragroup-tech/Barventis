@@ -443,8 +443,8 @@ export default function BaristaReport() {
                 { label: 'Materials (Marketlist)', value: `${dataStatus.materials} items`, ok: dataStatus.materials > 0 },
                 { label: 'Recipes (Menu)', value: `${dataStatus.recipes} menu`, ok: dataStatus.recipes > 0 },
                 { label: 'Purchase Entries', value: `${dataStatus.purchases} entries`, ok: dataStatus.purchases > 0 },
-                { label: 'Stock Opname RESTO', value: dataStatus.opnameResto ? 'Ada' : 'Belum ada', ok: dataStatus.opnameResto },
-                { label: 'Stock Opname CENTRAL', value: dataStatus.opnameCentral ? 'Ada' : 'Belum ada', ok: dataStatus.opnameCentral },
+                { label: 'Hitung Stok Resto', value: dataStatus.opnameResto ? 'Ada' : 'Belum ada', ok: dataStatus.opnameResto },
+                { label: 'Hitung Stok Central', value: dataStatus.opnameCentral ? 'Ada' : 'Belum ada', ok: dataStatus.opnameCentral },
                 { label: 'SO Bulan Sebelumnya (RESTO)', value: dataStatus.prevOpnameResto ? 'Ada' : 'Belum ada', ok: dataStatus.prevOpnameResto },
                 { label: 'SO Bulan Sebelumnya (CENTRAL)', value: dataStatus.prevOpnameCentral ? 'Ada' : 'Belum ada', ok: dataStatus.prevOpnameCentral },
                 { label: 'Daily Inventory', value: `${dataStatus.dailyInventories}/${dataStatus.daysInMonth} hari`, ok: dataStatus.dailyInventories > 0 },
@@ -468,7 +468,7 @@ export default function BaristaReport() {
               ))}
             </div>
             <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 12 }}>
-              Data yang belum ada akan menghasilkan sheet kosong/placeholder. Lengkapi melalui halaman terkait (Stock Opname, Invoicing, Daily Inventory).
+              Data yang belum ada akan menghasilkan sheet kosong/placeholder. Lengkapi melalui halaman terkait (Hitung Stok, Invoicing, Daily Inventory).
             </p>
           </div>
 

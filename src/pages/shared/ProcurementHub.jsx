@@ -20,7 +20,7 @@ const CENTRAL_TABS = [
 ];
 
 const BRANCH_DIVISION_TABS = [
-  { key: 'invoicing', label: 'Permintaan PO Cabang & Penerimaan Barang', icon: FileText },
+  { key: 'invoicing', label: 'Pesan & Terima Barang', icon: FileText },
 ];
 
 const Loading = () => (

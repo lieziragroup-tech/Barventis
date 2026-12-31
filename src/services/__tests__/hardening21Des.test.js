@@ -290,7 +290,7 @@ describe('F-12: menu Head Bar tidak lagi menuju halaman Pengaturan yang buntu', 
 
   it('menu kerja Head Bar lainnya tetap lengkap (Stock Ledger, Opname, Cost Control, Berita Acara)', () => {
     const labels = headBarItems(false).map((item) => item.label);
-    expect(labels).toEqual(expect.arrayContaining(['Beranda', 'Stok Harian', 'Stock Ledger', 'Stock Opname', 'Cost Control', 'Berita Acara']));
+    expect(labels).toEqual(expect.arrayContaining(['Beranda', 'Stok Harian', 'Daftar Bahan', 'Hitung Stok', 'Biaya Bahan', 'Berita Acara']));
   });
 
   it('tautan Pengaturan tetap tampil bila aksesnya diberikan', () => {

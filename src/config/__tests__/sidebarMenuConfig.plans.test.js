@@ -26,7 +26,7 @@ describe('planFeatureForPath', () => {
 
 describe('gerbang menu per fitur paket', () => {
   it('tanpa hiddenFeatures semua menu tampil (kompatibel dengan sebelum TP-4)', () => {
-    expect(labels(HEAD_BAR)).toEqual(expect.arrayContaining(['PO Cabang', 'Mutasi Gudang']));
+    expect(labels(HEAD_BAR)).toEqual(expect.arrayContaining(['Pesanan', 'Barang dari Gudang']));
     expect(labels({ role: 'Central' })).toEqual(expect.arrayContaining(['Kirim Stok', 'PO Central']));
     expect(labels({ ...HEAD_BAR, hiddenFeatures: [] })).toEqual(labels(HEAD_BAR));
     expect(labels({ ...HEAD_BAR, hiddenFeatures: undefined })).toEqual(labels(HEAD_BAR));
@@ -35,15 +35,15 @@ describe('gerbang menu per fitur paket', () => {
 
   it('Head Bar tanpa central_ibt kehilangan Mutasi Gudang saja', () => {
     const l = labels({ ...HEAD_BAR, hiddenFeatures: ['central_ibt'] });
-    expect(l).not.toContain('Mutasi Gudang');
-    expect(l).toContain('PO Cabang');
+    expect(l).not.toContain('Barang dari Gudang');
+    expect(l).toContain('Pesanan');
     expect(l).toContain('Stok Harian');
   });
 
   it('Head Bar tanpa po_flow kehilangan PO Cabang saja', () => {
     const l = labels({ ...HEAD_BAR, hiddenFeatures: ['po_flow'] });
-    expect(l).not.toContain('PO Cabang');
-    expect(l).toContain('Mutasi Gudang');
+    expect(l).not.toContain('Pesanan');
+    expect(l).toContain('Barang dari Gudang');
   });
 
   it('paket UMKM (kedua fitur hilang): tidak ada tautan transfer maupun PO di peran mana pun', () => {
@@ -64,7 +64,7 @@ describe('gerbang menu per fitur paket', () => {
 
   it('Rekan Bar tanpa central_ibt kehilangan Penerimaan Barang; Kitchen kehilangan Mutasi Gudang', () => {
     expect(labels({ ...REKAN_BAR, hiddenFeatures: ['central_ibt'] })).not.toContain('Penerimaan Barang');
-    expect(labels({ role: 'Kitchen', hiddenFeatures: ['central_ibt'] })).not.toContain('Mutasi Gudang');
+    expect(labels({ role: 'Kitchen', hiddenFeatures: ['central_ibt'] })).not.toContain('Barang dari Gudang');
   });
 
   it('Purchasing tanpa po_flow tetap punya menu non-PO (supplier, rekap, stok)', () => {

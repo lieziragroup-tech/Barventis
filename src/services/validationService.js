@@ -178,10 +178,10 @@ export function validateDataCompleteness({ daysInMonth, dailyInventories, purcha
   }
 
   if (!opnameResto) {
-    issues.push({ level: LEVEL.ERROR, code: 'OPNAME_RESTO_MISSING', message: 'Stock Opname RESTO bulan ini belum ada.' });
+    issues.push({ level: LEVEL.ERROR, code: 'OPNAME_RESTO_MISSING', message: 'Hitung Stok Resto bulan ini belum ada.' });
   }
   if (!opnameCentral) {
-    issues.push({ level: LEVEL.ERROR, code: 'OPNAME_CENTRAL_MISSING', message: 'Stock Opname CENTRAL bulan ini belum ada.' });
+    issues.push({ level: LEVEL.ERROR, code: 'OPNAME_CENTRAL_MISSING', message: 'Hitung Stok Central bulan ini belum ada.' });
   }
 
   return issues.length === 0

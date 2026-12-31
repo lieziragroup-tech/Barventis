@@ -409,7 +409,7 @@ export async function generatePDF(salesData, dbData, unitConversionMap = new Map
     // ponytail: placeholder — glass & tool data is manual, not in DB
     doc.setFontSize(9);
     doc.text('Data SO Glass & Tool diambil dari input manual.', 14, y + 5);
-    doc.text('Lengkapi data aset dan gelas melalui halaman Stock Opname.', 14, y + 11);
+    doc.text('Lengkapi data aset dan gelas melalui halaman Hitung Stok.', 14, y + 11);
   }
 
   // 12. Daily Inventory Barang summary

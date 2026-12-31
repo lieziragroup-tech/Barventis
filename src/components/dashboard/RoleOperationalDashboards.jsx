@@ -150,7 +150,7 @@ export function CentralDashboardView({
                 onClick={() => navigate('/dashboard/transfer')}
                 className="btn btn-primary text-xs font-semibold px-3 py-1.5"
               >
-                Proses di Mutasi Gudang
+                Proses Permintaan
               </button>
             }
           />
