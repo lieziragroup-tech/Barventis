@@ -2152,7 +2152,7 @@ export default function TenantAdminPanel({ onlyTabs = null } = {}) {
                   <input type="checkbox" checked={resetOptions.resetMaterials} onChange={(e) => setResetOptions({...resetOptions, resetMaterials: e.target.checked})} className="mt-1" />
                   <div>
                     <h5 className="font-bold text-sm text-[var(--text-primary)] m-0">Master Bahan Baku</h5>
-                    <p className="text-xs text-[var(--text-secondary)] m-0 text-[var(--danger)] font-medium">Hati-hati: Menghapus seluruh nama bahan baku (Stock Ledger).</p>
+                    <p className="text-xs text-[var(--text-secondary)] m-0 text-[var(--danger)] font-medium">Hati-hati: Menghapus seluruh nama bahan baku (Daftar Bahan).</p>
                   </div>
                 </label>
               </div>
