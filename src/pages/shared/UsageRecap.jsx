@@ -178,7 +178,6 @@ export default function UsageRecap() {
   };
 
   const handleExportExcel = async () => {
-    const { exportToExcel } = await import('../../services/export/excelExporter');
     const rows = sorted.map(r => ({
       'Bahan': r.name,
       'Satuan': r.unit,
@@ -193,10 +192,18 @@ export default function UsageRecap() {
       'Harga Satuan': r.price,
       'Total Biaya (Rp)': r.total_cost
     }));
-    await exportWithAudit(
-      () => exportToExcel(rows, `Pemakaian_${startDate}_sd_${endDate}`),
-      { module: 'UsageRecap', format: 'xlsx', role: activeUser?.role }
-    );
+    try {
+      await exportWithAudit({
+        format: 'excel',
+        filename: `Pemakaian_${startDate}_sd_${endDate}`,
+        sheets: [{ name: 'Rekap Pemakaian', rows }],
+        rows,
+        actionName: 'Usage Recap Export Excel'
+      });
+    } catch (err) {
+      console.error('Export Excel Rekap Pemakaian failed:', err);
+      window.dispatchEvent(new CustomEvent('barventis:toast', { detail: { message: 'Gagal mengekspor rekap pemakaian: ' + err.message, type: 'warning' } }));
+    }
   };
 
   const SortIcon = ({ col }) => {

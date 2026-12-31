@@ -214,9 +214,10 @@ export function buildPoPrintTable(items, canSeePoPrices, total) {
 }
 
 /** Satu barang untuk kolom rincian di ekspor Excel. */
-export function poItemSummaryText(item) {
+export function poItemSummaryText(item, { showPrices = true } = {}) {
   const unit = item.unit || 'unit';
   const differs = item.ordered_qty != null && Number(item.ordered_qty) !== Number(item.qty);
   if (differs && Number(item.qty) === 0) return `${item.item_name} (tidak datang, dipesan ${item.ordered_qty} ${unit})`;
-  return `${item.item_name} (${item.qty} ${unit} @ ${rupiah(item.unit_price)}${differs ? `, dipesan ${item.ordered_qty}` : ''})`;
+  const price = showPrices ? ` @ ${rupiah(item.unit_price)}` : '';
+  return `${item.item_name} (${item.qty} ${unit}${price}${differs ? `, dipesan ${item.ordered_qty}` : ''})`;
 }

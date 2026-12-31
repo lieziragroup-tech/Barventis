@@ -1088,7 +1088,7 @@ Catatan: ${inv.notes || '-'}`,
 
       const rows = allInvoices.map((inv, idx) => {
         const itemsSummary = (inv.items || [])
-          .map(poItemSummaryText)
+          .map((item) => poItemSummaryText(item, { showPrices: canSeePoPrices }))
           .join('; ');
 
         return {
@@ -1099,7 +1099,7 @@ Catatan: ${inv.notes || '-'}`,
           'LOKASI GUDANG': inv.location || 'CENTRAL',
           'STATUS PO': inv.workflow_status || inv.status || 'DRAFT',
           'JUMLAH ITEM': inv.items?.length || 0,
-          'TOTAL NILAI (RP)': inv.total || 0,
+          ...(canSeePoPrices ? { 'TOTAL NILAI (RP)': inv.total || 0 } : {}),
           'TANGGAL TERIMA': inv.received_date ? new Date(inv.received_date).toLocaleDateString('id-ID') : '-',
           'TITIK GPS PENERIMAAN': inv.receipt_gps || '-',
           'CATATAN / NOTES': inv.notes || '-',
@@ -1141,7 +1141,7 @@ Catatan: ${inv.notes || '-'}`,
         { key: 'date', label: 'Tanggal' },
         { key: 'location', label: 'Lokasi' },
         { key: 'items_count', label: 'Item' },
-        { key: 'total', label: 'Total Nilai' },
+        ...(canSeePoPrices ? [{ key: 'total', label: 'Total Nilai' }] : []),
         { key: 'status', label: 'Status' },
         { key: 'received_date', label: 'Tgl Terima' }
       ];
@@ -1153,7 +1153,7 @@ Catatan: ${inv.notes || '-'}`,
         date: inv.date || '-',
         location: inv.location || 'CENTRAL',
         items_count: `${inv.items?.length || 0} item`,
-        total: `Rp ${(inv.total || 0).toLocaleString('id-ID')}`,
+        ...(canSeePoPrices ? { total: `Rp ${(inv.total || 0).toLocaleString('id-ID')}` } : {}),
         status: inv.workflow_status || inv.status || 'DRAFT',
         received_date: inv.received_date ? new Date(inv.received_date).toLocaleDateString('id-ID') : '-'
       }));
