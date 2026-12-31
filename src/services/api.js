@@ -19,6 +19,7 @@ import { buildLocationCostMap } from './stockLedgerView';
 import { packPoNotes, unpackPoNotes } from './modules/poNotes';
 import { storeLog } from './activityLogService';
 import { calculateUsageVariance } from './varianceCalculator';
+import { describeDbError, friendlyPlanError } from './planErrors';
 import { getJakartaDayBounds, hasComparableExpectedQuantity, summarizeExpectedUsage } from './expectedUsageCoverage';
 import { getLocalDateISO, calculateInferredFullFromBroken, getBrokenUnitLabel, isBrokenTrackingEnabled } from './dailyInventoryMath';
 
@@ -484,6 +485,18 @@ async function getInternalPosTheory(tenantId, branchId, date, materials) {
     }
   }
   return result;
+}
+
+// Pemanggil RPC paket langganan: pesan galat dibersihkan dari awalan AUTH dan fungsi yang belum ada di database diberi pesan jelas.
+async function callPlanRpc(fn, params) {
+  const { data, error } = await supabase.rpc(fn, params);
+  if (error) {
+    if (error.code === 'PGRST202' || String(error.message || '').includes('Could not find the function')) {
+      throw new Error('SYSTEM_UPDATE_REQUIRED: Fitur langganan memerlukan migrasi database TP-2 (plans_superadmin_rpcs) yang belum diterapkan.');
+    }
+    throw new Error(String(error.message || 'Permintaan ditolak.').replace('AUTH: ', ''));
+  }
+  return data;
 }
 
 export const api = {
@@ -1050,7 +1063,7 @@ export const api = {
     });
     if (error) {
       if (error.code === 'PGRST202') throw new Error('Migrasi impor ESB belum terpasang. File belum disimpan.');
-      throw error;
+      throw friendlyPlanError(error);
     }
 
     return {
@@ -2114,7 +2127,7 @@ export const api = {
     const { data, error } = await supabase.rpc('dispatch_branch_shipment_v15', {
       p_from: branchId, p_to: null, p_items: [], p_notes: null, p_request: txId,
     });
-    if (error) throw new Error('Gagal mengirim permintaan barang: ' + error.message);
+    if (error) throw new Error(describeDbError(error, 'Gagal mengirim permintaan barang: '));
     return Array.isArray(data) ? data[0] : data;
   },
 
@@ -2439,7 +2452,7 @@ export const api = {
       .select('*')
       .single();
 
-    if (recipeErr) throw new Error("Gagal membuat resep: " + recipeErr.message);
+    if (recipeErr) throw new Error(describeDbError(recipeErr, 'Gagal membuat resep: '));
 
     // 3. Insert Ingredients
     const rowsToInsert = ingredientRows.map(row => ({
@@ -2871,7 +2884,7 @@ export const api = {
         material_id, qty: Number(qty), unit_price: Number(unit_price)
       }))
     });
-    if (error) throw new Error('Gagal membuat PO: ' + error.message);
+    if (error) throw new Error(describeDbError(error, 'Gagal membuat PO: '));
     const formattedTotal = new Intl.NumberFormat('id-ID').format(invoice.total);
     await logAudit('CREATE_PO', `Membuat PO ${invoice.invoice_no} senilai Rp${formattedTotal}. Lokasi: ${invoice.location}.`);
     return invoice;
@@ -3269,19 +3282,8 @@ export const api = {
     const userId = await getActiveUserId();
     const nowStr = todayWIB();
 
-    // Check transaction limit (Maks 50 transaksi / hari)
-    let countQ = supabase
-      .from('pos_orders')
-      .select('*', { count: 'exact', head: true })
-      .eq('tenant_id', tenantId)
-      .gte('created_at', `${nowStr}T00:00:00Z`)
-      .lte('created_at', `${nowStr}T23:59:59Z`);
-    if (branchId) countQ = countQ.eq('branch_id', branchId);
-    const { count, error: countErr } = await countQ;
-
-    if (!countErr && count >= 50) {
-      throw new Error('Batas transaksi POS harian (50) telah tercapai untuk paket Langkah Awal. Silakan upgrade paket atau beli Add-On untuk limit yang lebih besar.');
-    }
+    // Batas transaksi harian ditegakkan di server (trigger pos_orders, TP-3, saklar plan_settings.enforcement_enabled),
+    // dengan hari WIB dan buffer paket. Klien tidak lagi menghitung sendiri.
 
     const orderNo = `ORD-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 1000)}`;
 
@@ -3407,7 +3409,7 @@ export const api = {
 
     if (checkoutErr) {
       console.error("Checkout failed:", checkoutErr);
-      return { success: false, error: checkoutErr.message };
+      return { success: false, error: describeDbError(checkoutErr) };
     }
 
     if (customerName) {
@@ -5521,6 +5523,79 @@ export const api = {
     return true;
   },
 
+  // ---- Paket langganan (TP-2). Semua penulisan lewat RPC Superadmin; tabelnya tidak punya hak tulis untuk klien. ----
+  async getPlanCatalog() {
+    const { data, error } = await supabase.from('subscription_plans').select('*').order('sort_order', { ascending: true });
+    if (error) throw new Error('Gagal memuat katalog paket: ' + error.message);
+    return data || [];
+  },
+
+  async getTenantSubscriptions() {
+    const { data, error } = await supabase.from('tenant_subscriptions').select('*');
+    if (error) throw new Error('Gagal memuat langganan tenant: ' + error.message);
+    return data || [];
+  },
+
+  async getSubscriptionPayments(tenantId) {
+    const { data, error } = await supabase
+      .from('subscription_payments')
+      .select('*')
+      .eq('tenant_id', tenantId)
+      .order('created_at', { ascending: false });
+    if (error) throw new Error('Gagal memuat riwayat pembayaran: ' + error.message);
+    return data || [];
+  },
+
+  async getPlanSettings() {
+    const { data, error } = await supabase.from('plan_settings').select('*');
+    if (error) throw new Error('Gagal memuat pengaturan paket: ' + error.message);
+    return data || [];
+  },
+
+  // Jejak perubahan saklar penegakan (PL-12 opsi D, migrasi 20261227000110); hanya Super Admin yang lolos RLS.
+  async getPlanSettingChanges(limit = 5) {
+    const { data, error } = await supabase
+      .from('plan_setting_changes')
+      .select('id,key,old_value,new_value,changed_by,changed_at')
+      .order('changed_at', { ascending: false })
+      .limit(limit);
+    if (error) throw new Error('Gagal memuat riwayat saklar: ' + error.message);
+    return data || [];
+  },
+
+  async setTenantPlan({ tenantId, plan, state, trialEndsAt = null, periodEnd = null, note = null }) {
+    return callPlanRpc('set_tenant_plan_v1', {
+      p_tenant: tenantId, p_plan: plan, p_state: state,
+      p_trial_ends_at: trialEndsAt, p_period_end: periodEnd, p_note: note
+    });
+  },
+
+  async recordSubscriptionPayment({ tenantId, amount, paidAt, months, method, reference = null }) {
+    return callPlanRpc('record_subscription_payment_v1', {
+      p_tenant: tenantId, p_amount: amount, p_paid_at: paidAt, p_months: months, p_method: method, p_reference: reference
+    });
+  },
+
+  async voidSubscriptionPayment(paymentId, reason) {
+    return callPlanRpc('void_subscription_payment_v1', { p_payment: paymentId, p_reason: reason });
+  },
+
+  async setLimitOverrides(tenantId, overrides) {
+    return callPlanRpc('set_limit_overrides_v1', { p_tenant: tenantId, p_overrides: overrides });
+  },
+
+  async setEnforcementEnabled(enabled) {
+    return callPlanRpc('set_plan_setting_v1', { p_key: 'enforcement_enabled', p_value: !!enabled });
+  },
+
+  // Hak paket tenant yang sedang login (TP-4). Angka batas dan pemakaian dihitung server (get_my_entitlements_v1);
+  // pemakaian, akhir periode, dan over_limit hanya ikut terkirim untuk Owner.
+  async getMyEntitlements() {
+    const { data, error } = await supabase.rpc('get_my_entitlements_v1');
+    if (error) throw new Error('Gagal memuat paket langganan: ' + String(error.message || '').replace('AUTH: ', ''));
+    return data;
+  },
+
   getInvoicesStats: async (branchIdArg = null, locationFilter = null) => {
     const tenantId = await getActiveTenantId();
     if (!tenantId) return { total: 0, pending: 0, received: 0, totalValue: 0 };
@@ -6868,7 +6943,7 @@ export const api = {
       .select()
       .single();
 
-    if (error) throw new Error('Gagal membuat cabang: ' + error.message);
+    if (error) throw new Error(describeDbError(error, 'Gagal membuat cabang: '));
 
     let cloneSummary = null;
     if (clone_from_branch_id && (clone_options.materials || clone_options.suppliers || clone_options.recipes)) {
@@ -6903,7 +6978,7 @@ export const api = {
       .select()
       .single();
 
-    if (error) throw new Error('Gagal memperbarui cabang: ' + error.message);
+    if (error) throw new Error(describeDbError(error, 'Gagal memperbarui cabang: '));
     await logAudit('UPDATE_BRANCH', `Memperbarui cabang "${data.name}".`);
     return data;
   },
@@ -7159,7 +7234,7 @@ export const api = {
     const { data, error } = await supabase.rpc('dispatch_branch_shipment_v15', {
       p_from: fromBranchId, p_to: toBranchId, p_items: items, p_notes: notes,
     });
-    if (error) throw new Error('Gagal mengirim stok ke cabang: ' + error.message);
+    if (error) throw new Error(describeDbError(error, 'Gagal mengirim stok ke cabang: '));
     return data;
   },
 

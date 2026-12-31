@@ -8,55 +8,13 @@ import {
   Play, Pause, Edit3, Plus,
   Trash2, Search, FileSpreadsheet, CheckCircle,
   AlertCircle, Lock, Link as LinkIcon, Users,
-  Database, Activity, ShieldAlert, Eye, Calendar, Percent, Clock
+  Database, Activity, ShieldAlert, Eye, Calendar, Percent, Clock, CreditCard
 } from 'lucide-react';
 import { api } from '../../services/api';
 import Pagination from '../../components/shared/Pagination';
-
-// Landing Page Inspired Theme Palette & CSS Variables (No Tailwind)
-const colors = {
-  primary: '#00685f', // Emerald Green-Teal
-  primaryHover: '#005049',
-  primaryLight: '#eceef0',
-  cream: '#FDFBF7',
-  warmWhite: '#FAFAF8',
-  accent: '#ffb95f', // Golden Amber Accent
-  tertiary: '#825100', // Deep Amber / Golden Brown
-  textPrimary: '#2d2a26',
-  textSecondary: '#5a554f',
-  textMuted: '#8a8580',
-  border: 'rgba(109, 122, 119, 0.12)',
-  borderLight: 'rgba(109, 122, 119, 0.06)',
-  success: '#059669',
-  successGlow: 'rgba(5, 150, 105, 0.08)',
-  danger: '#dc2626',
-  dangerGlow: 'rgba(220, 38, 38, 0.08)',
-  warning: '#d97706',
-  warningGlow: 'rgba(217, 119, 6, 0.08)',
-};
-
-const glassCardStyle = {
-  background: 'rgba(255, 253, 250, 0.85)',
-  backdropFilter: 'blur(16px)',
-  WebkitBackdropFilter: 'blur(16px)',
-  border: `1px solid ${colors.border}`,
-  borderRadius: '12px',
-  boxShadow: '0 8px 32px 0 rgba(45, 42, 38, 0.05)',
-  padding: '16px 20px',
-};
-
-const inputStyle = {
-  width: '100%',
-  padding: '8px 12px',
-  background: 'rgba(255, 255, 255, 0.95)',
-  border: `1px solid ${colors.border}`,
-  borderRadius: '8px',
-  color: colors.textPrimary,
-  fontFamily: 'inherit',
-  fontSize: '0.8rem',
-  outline: 'none',
-  transition: 'all 0.2s ease',
-};
+import { colors, glassCardStyle, inputStyle } from './panelTheme';
+import SubscriptionManager from './SubscriptionManager';
+import { SUBSCRIPTION_STATE_LABEL, effectiveSubscriptionState, subscriptionDaysLeft } from '../../services/planState';
 
 export default function SuperAdminPanel({ tab }) {
   const [loading, setLoading] = useState(false);
@@ -92,11 +50,18 @@ export default function SuperAdminPanel({ tab }) {
     locked_until_year: '', 
     overhead_pct: 0.05, 
     is_pos_enabled: false,
-    plan_type: 'LANGKAH_AWAL',
-    pos_daily_limit: 50,
-    recipe_limit: 50
+    initial_plan: ''
   });
   const [selectedDetailTenant, setSelectedDetailTenant] = useState(null);
+
+  // Langganan (TP-2): katalog paket, langganan per tenant, dan saklar penegakan global. Gagal memuat tidak mematikan daftar tenant.
+  const [plans, setPlans] = useState([]);
+  const [subscriptions, setSubscriptions] = useState({});
+  const [enforcementOn, setEnforcementOn] = useState(false);
+  // null = riwayat belum dapat dimuat (mis. migrasi jejak belum diterapkan); [] = belum ada perubahan tercatat.
+  const [settingChanges, setSettingChanges] = useState([]);
+  const [planDataError, setPlanDataError] = useState('');
+  const [subscriptionTenant, setSubscriptionTenant] = useState(null);
 
   const [showTemplateModal, setShowTemplateModal] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState(null);
@@ -152,6 +117,30 @@ export default function SuperAdminPanel({ tab }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, tenantFilter, actionFilter, searchQuery, tab]);
 
+  const loadPlanData = async () => {
+    try {
+      const [catalog, subs, settings] = await Promise.all([api.getPlanCatalog(), api.getTenantSubscriptions(), api.getPlanSettings()]);
+      setPlans(catalog);
+      setSubscriptions(Object.fromEntries(subs.map((s) => [s.tenant_id, s])));
+      setEnforcementOn(settings.find((s) => s.key === 'enforcement_enabled')?.value === true);
+      setPlanDataError('');
+    } catch (err) {
+      console.error(err);
+      setPlanDataError(err.message);
+    }
+    await loadSettingChanges();
+  };
+
+  // Riwayat saklar dimuat terpisah: kegagalannya tidak boleh menyembunyikan paket dan saklar itu sendiri.
+  const loadSettingChanges = async () => {
+    try {
+      setSettingChanges(await api.getPlanSettingChanges(5));
+    } catch (err) {
+      console.error(err);
+      setSettingChanges(null);
+    }
+  };
+
   // 1. Fetch data based on active tab
   const fetchData = async () => {
     if (tab === 'logs') return; // Handled by fetchLogs effect
@@ -184,6 +173,7 @@ export default function SuperAdminPanel({ tab }) {
         }));
 
         setTenants(enrichedTenants);
+        await loadPlanData();
       } else if (tab === 'templates') {
         const { data, error } = await supabase.from('pos_templates').select('*').order('created_at', { ascending: false });
         if (error) throw error;
@@ -296,9 +286,6 @@ export default function SuperAdminPanel({ tab }) {
             locked_until_year: tenantForm.locked_until_year ? parseInt(tenantForm.locked_until_year) : null,
             overhead_pct: tenantForm.overhead_pct !== '' ? parseFloat(tenantForm.overhead_pct) : 0.05,
             is_pos_enabled: !!tenantForm.is_pos_enabled,
-            plan_type: tenantForm.plan_type,
-            pos_daily_limit: parseInt(tenantForm.pos_daily_limit) || 0,
-            recipe_limit: parseInt(tenantForm.recipe_limit) || 0,
             updated_at: new Date().toISOString()
           })
           .eq('id', selectedTenant.id);
@@ -320,29 +307,59 @@ export default function SuperAdminPanel({ tab }) {
           throw new Error(`Subdomain "${formattedName}" sudah digunakan oleh tenant lain. Silakan pilih nama lain.`);
         }
 
-        const { error } = await supabase
+        const { data: created, error } = await supabase
           .from('tenants')
           .insert({
             name: formattedName,
             company_name: tenantForm.company_name,
             overhead_pct: tenantForm.overhead_pct !== '' ? parseFloat(tenantForm.overhead_pct) : 0.05,
             is_pos_enabled: !!tenantForm.is_pos_enabled,
-            status: 'active',
-            plan_type: tenantForm.plan_type,
-            pos_daily_limit: parseInt(tenantForm.pos_daily_limit) || 0,
-            recipe_limit: parseInt(tenantForm.recipe_limit) || 0
-          });
+            status: 'active'
+          })
+          .select('id')
+          .single();
 
         if (error) {
           if (error.code === '23505') throw new Error(`Subdomain "${formattedName}" sudah digunakan (Conflict).`);
           throw error;
         }
-        displayToast('Tenant baru berhasil dibuat.', 'success');
+        // Paket dan batas tidak pernah ditulis lewat tabel tenants: hanya lewat RPC (uji coba 14 hari pada paket awal terpilih).
+        if (tenantForm.initial_plan && created?.id) {
+          try {
+            await api.setTenantPlan({ tenantId: created.id, plan: tenantForm.initial_plan, state: 'TRIAL' });
+            displayToast('Tenant baru berhasil dibuat dengan uji coba 14 hari.', 'success');
+          } catch (planErr) {
+            displayToast(`Tenant dibuat, tetapi paket belum tersetel: ${planErr.message}. Setel lewat tombol Langganan.`, 'error');
+          }
+        } else {
+          displayToast('Tenant baru berhasil dibuat tanpa langganan. Setel paket lewat tombol Langganan.', 'success');
+        }
       }
       setShowTenantModal(false);
       fetchData();
     } catch (err) {
       displayToast('Gagal menyimpan tenant: ' + err.message, 'error');
+    }
+  };
+
+  const handleToggleEnforcement = async () => {
+    const next = !enforcementOn;
+    const ok = await confirmAction({
+      title: next ? 'Nyalakan penegakan batas paket' : 'Matikan penegakan batas paket',
+      message: next
+        ? 'Saklar ini berlaku untuk SEMUA tenant sekaligus. Tenant yang melebihi batas paketnya, atau memakai fitur di luar paketnya, langsung dibatasi. Lanjutkan?'
+        : 'Penegakan batas paket dimatikan untuk semua tenant. Lanjutkan?',
+      confirmLabel: next ? 'Nyalakan' : 'Matikan',
+      tone: next ? 'danger' : 'warning',
+    });
+    if (!ok) return;
+    try {
+      const res = await api.setEnforcementEnabled(next);
+      setEnforcementOn(res?.new_value === true);
+      displayToast(`Penegakan batas paket ${res?.new_value === true ? 'NYALA' : 'MATI'}.`, 'success');
+      await loadSettingChanges();
+    } catch (err) {
+      displayToast(err.message, 'error');
     }
   };
 
@@ -355,9 +372,7 @@ export default function SuperAdminPanel({ tab }) {
       locked_until_year: tenant.locked_until_year || '',
       overhead_pct: tenant.overhead_pct !== undefined ? tenant.overhead_pct : 0.05,
       is_pos_enabled: !!tenant.is_pos_enabled,
-      plan_type: tenant.plan_type || 'LANGKAH_AWAL',
-      pos_daily_limit: tenant.pos_daily_limit ?? 50,
-      recipe_limit: tenant.recipe_limit ?? 50
+      initial_plan: ''
     });
     setShowTenantModal(true);
   };
@@ -371,9 +386,7 @@ export default function SuperAdminPanel({ tab }) {
       locked_until_year: '', 
       overhead_pct: 0.05, 
       is_pos_enabled: false,
-      plan_type: 'LANGKAH_AWAL',
-      pos_daily_limit: 50,
-      recipe_limit: 50
+      initial_plan: plans.find((p) => p.code === 'RESTO')?.code || plans[0]?.code || ''
     });
     setShowTenantModal(true);
   };
@@ -752,6 +765,43 @@ export default function SuperAdminPanel({ tab }) {
               </button>
             </div>
 
+            {planDataError && (
+              <div role="alert" style={{ marginBottom: '10px', padding: '8px 12px', borderRadius: '8px', background: colors.warningGlow, color: colors.warning, fontSize: '0.75rem' }}>
+                Data paket belum termuat: {planDataError}
+              </div>
+            )}
+            {!planDataError && !loading && (
+              <div style={{ marginBottom: '12px', padding: '8px 12px', borderRadius: '8px', border: `1px solid ${colors.border}` }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                <div style={{ fontSize: '0.75rem', color: colors.textSecondary }}>
+                  <strong style={{ color: colors.textPrimary }}>Saklar penegakan batas paket:</strong>{' '}
+                  <span data-testid="enforcement-state" style={{ fontWeight: 700, color: enforcementOn ? colors.danger : colors.success }}>{enforcementOn ? 'NYALA' : 'MATI'}</span>
+                  <span style={{ marginLeft: '8px', color: colors.textMuted }}>Berlaku untuk semua tenant. Saat NYALA, batas dan fitur paket langsung berlaku.</span>
+                </div>
+                <button type="button" onClick={handleToggleEnforcement} style={{ padding: '4px 10px', fontSize: '0.725rem', border: 'none', borderRadius: '6px', fontWeight: 600, cursor: 'pointer', background: enforcementOn ? colors.successGlow : colors.dangerGlow, color: enforcementOn ? colors.success : colors.danger }}>
+                  {enforcementOn ? 'Matikan' : 'Nyalakan'}
+                </button>
+              </div>
+              <details data-testid="enforcement-history" style={{ marginTop: '6px', fontSize: '0.725rem', color: colors.textSecondary }}>
+                <summary style={{ cursor: 'pointer', color: colors.textMuted }}>Riwayat saklar (5 terakhir)</summary>
+                {settingChanges === null ? (
+                  <p style={{ margin: '4px 0 0', color: colors.textMuted }}>Riwayat belum dapat dimuat.</p>
+                ) : settingChanges.length === 0 ? (
+                  <p style={{ margin: '4px 0 0', color: colors.textMuted }}>Belum ada perubahan tercatat.</p>
+                ) : (
+                  <ul style={{ margin: '4px 0 0', paddingLeft: '16px' }}>
+                    {settingChanges.map((c) => (
+                      <li key={c.id}>
+                        {new Date(c.changed_at).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Jakarta' })} WIB:{' '}
+                        {c.old_value === null || c.old_value === undefined ? 'belum ada' : (c.old_value === true ? 'NYALA' : 'MATI')} {'->'} {c.new_value === true ? 'NYALA' : 'MATI'}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </details>
+              </div>
+            )}
+
             {loading ? (
               <div style={{ textAlign: 'center', padding: '40px 0', color: colors.textMuted }}>
                 <div style={{ width: '24px', height: '24px', border: '3px solid rgba(0,104,95,0.1)', borderTopColor: colors.primary, borderRadius: '50%', animation: 'spin 0.8s linear infinite', margin: '0 auto 8px' }}></div>
@@ -764,7 +814,7 @@ export default function SuperAdminPanel({ tab }) {
                     <tr style={{ background: 'rgba(0,104,95,0.03)' }}>
                       <th style={{ padding: '8px 12px', borderBottom: `1px solid ${colors.border}` }}>Nama ID Resto</th>
                       <th style={{ padding: '8px 12px', borderBottom: `1px solid ${colors.border}` }}>Nama Bisnis / Company</th>
-                      <th style={{ padding: '8px 12px', borderBottom: `1px solid ${colors.border}` }}>Plan</th>
+                      <th style={{ padding: '8px 12px', borderBottom: `1px solid ${colors.border}` }}>Paket / Langganan</th>
                       <th style={{ padding: '8px 12px', borderBottom: `1px solid ${colors.border}` }}>Kunci Opname</th>
                       <th style={{ padding: '8px 12px', borderBottom: `1px solid ${colors.border}` }}>Modul POS</th>
                       <th style={{ padding: '8px 12px', borderBottom: `1px solid ${colors.border}` }}>Status Akun</th>
@@ -805,16 +855,21 @@ export default function SuperAdminPanel({ tab }) {
                         </td>
                         <td style={{ padding: '8px 12px', color: colors.textPrimary, fontWeight: 500 }}>{t.company_name}</td>
                         <td style={{ padding: '8px 12px' }}>
-                          <span style={{ 
-                            padding: '2px 6px', 
-                            borderRadius: '4px', 
-                            fontSize: '0.7rem', 
-                            fontWeight: 700, 
-                            background: t.plan_type === 'LANGKAH_AWAL' ? 'rgba(59, 130, 246, 0.1)' : 'rgba(245, 158, 11, 0.1)',
-                            color: t.plan_type === 'LANGKAH_AWAL' ? '#3b82f6' : '#d97706'
-                          }}>
-                            {t.plan_type || 'LANGKAH_AWAL'}
-                          </span>
+                          {(() => {
+                            const sub = subscriptions[t.id];
+                            if (!sub) return <span style={{ color: colors.textMuted, fontSize: '0.725rem' }}>Belum ada langganan</span>;
+                            const eff = effectiveSubscriptionState(sub, t.status);
+                            const left = subscriptionDaysLeft(sub);
+                            const tone = eff === 'ACTIVE' ? [colors.successGlow, colors.success] : eff === 'TRIAL' ? ['rgba(59,130,246,0.1)', '#2563eb'] : eff === 'GRACE' ? [colors.warningGlow, colors.warning] : [colors.dangerGlow, colors.danger];
+                            return (
+                              <span style={{ display: 'inline-flex', flexDirection: 'column', gap: '2px' }}>
+                                <span style={{ fontWeight: 700 }}>{plans.find((p) => p.code === sub.plan_code)?.name || sub.plan_code}</span>
+                                <span style={{ padding: '1px 6px', borderRadius: '4px', fontSize: '0.68rem', fontWeight: 700, background: tone[0], color: tone[1], alignSelf: 'flex-start' }}>
+                                  {SUBSCRIPTION_STATE_LABEL[eff]}{left != null ? ` (${left >= 0 ? `${left} hari` : `lewat ${-left} hari`})` : ''}
+                                </span>
+                              </span>
+                            );
+                          })()}
                         </td>
                         <td style={{ padding: '8px 12px' }}>
                           {t.locked_until_month && t.locked_until_year ? (
@@ -843,6 +898,13 @@ export default function SuperAdminPanel({ tab }) {
                         </td>
                         <td style={{ padding: '8px 12px', textAlign: 'right' }}>
                           <div style={{ display: 'inline-flex', gap: '4px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                            <button
+                              onClick={() => setSubscriptionTenant(t)}
+                              style={{ padding: '4px 8px', fontSize: '0.725rem', display: 'flex', alignItems: 'center', gap: '4px', color: colors.tertiary, background: colors.warningGlow, border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 600 }}
+                              title="Kelola paket, pembayaran, dan batas tenant"
+                            >
+                              <CreditCard size={11} /> Langganan
+                            </button>
                             <button 
                               className="btn btn-secondary" 
                               style={{ padding: '4px 8px', fontSize: '0.725rem', borderRadius: '6px', display: 'flex', gap: '4px', alignItems: 'center' }} 
@@ -1065,6 +1127,10 @@ export default function SuperAdminPanel({ tab }) {
                     <option value="INVOICE_RECEIVE">INVOICE_RECEIVE</option>
                     <option value="OPNAME_COMPLETE">OPNAME_COMPLETE</option>
                     <option value="RESTORE">RESTORE</option>
+                    <option value="SET_TENANT_PLAN">SET_TENANT_PLAN</option>
+                    <option value="RECORD_SUBSCRIPTION_PAYMENT">RECORD_SUBSCRIPTION_PAYMENT</option>
+                    <option value="VOID_SUBSCRIPTION_PAYMENT">VOID_SUBSCRIPTION_PAYMENT</option>
+                    <option value="SET_LIMIT_OVERRIDES">SET_LIMIT_OVERRIDES</option>
                   </select>
                 </div>
               </div>
@@ -1297,6 +1363,17 @@ export default function SuperAdminPanel({ tab }) {
         )}
       </div>
 
+      {subscriptionTenant && (
+        <SubscriptionManager
+          tenant={subscriptionTenant}
+          plans={plans}
+          subscription={subscriptions[subscriptionTenant.id] || null}
+          onClose={() => setSubscriptionTenant(null)}
+          onChanged={loadPlanData}
+          notify={displayToast}
+        />
+      )}
+
       {/* ====================================================================
           TENANT MODAL (CREATE / EDIT) - Redesigned with Glassmorphism Overlay
           ==================================================================== */}
@@ -1367,51 +1444,21 @@ export default function SuperAdminPanel({ tab }) {
                 />
               </div>
 
-              <div>
-                <label style={{ display: 'block', marginBottom: '4px', fontSize: '0.725rem', fontWeight: 700, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                  Paket Langganan (Plan)
-                </label>
-                <select
-                  value={tenantForm.plan_type}
-                  onChange={(e) => setTenantForm({ ...tenantForm, plan_type: e.target.value })}
-                  style={inputStyle}
-                >
-                  <option value="LANGKAH_AWAL">Langkah Awal (Free)</option>
-                  <option value="TUMBUH_BERSAMA">Tumbuh Bersama</option>
-                  <option value="PRO">Pro</option>
-                </select>
-              </div>
-
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <div style={{ flex: 1 }}>
-                  <label style={{ display: 'block', marginBottom: '4px', fontSize: '0.725rem', fontWeight: 700, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                    Limit POS Harian
+              {!selectedTenant ? (
+                <div>
+                  <label htmlFor="tenant-initial-plan" style={{ display: 'block', marginBottom: '4px', fontSize: '0.725rem', fontWeight: 700, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                    Paket awal (uji coba 14 hari)
                   </label>
-                  <input
-                    type="number"
-                    min="0"
-                    placeholder="e.g. 50"
-                    value={tenantForm.pos_daily_limit}
-                    onChange={(e) => setTenantForm({ ...tenantForm, pos_daily_limit: e.target.value })}
-                    required
-                    style={inputStyle}
-                  />
+                  <select id="tenant-initial-plan" value={tenantForm.initial_plan} onChange={(e) => setTenantForm({ ...tenantForm, initial_plan: e.target.value })} style={inputStyle}>
+                    <option value="">Tanpa langganan (setel nanti)</option>
+                    {plans.map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}
+                  </select>
                 </div>
-                <div style={{ flex: 1 }}>
-                  <label style={{ display: 'block', marginBottom: '4px', fontSize: '0.725rem', fontWeight: 700, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                    Limit Resep Menu
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    placeholder="e.g. 50"
-                    value={tenantForm.recipe_limit}
-                    onChange={(e) => setTenantForm({ ...tenantForm, recipe_limit: e.target.value })}
-                    required
-                    style={inputStyle}
-                  />
-                </div>
-              </div>
+              ) : (
+                <small style={{ color: colors.textMuted, fontSize: '0.7rem' }}>
+                  Paket, pembayaran, dan batas tenant dikelola lewat tombol Langganan di daftar tenant.
+                </small>
+              )}
 
               <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', background: 'rgba(0,104,95,0.03)', padding: '10px 12px', borderRadius: '8px', border: `1px solid ${colors.border}` }}>
                 <input

@@ -3,6 +3,9 @@ import { Copy, Pencil, UserPlus, UserRoundX } from 'lucide-react';
 import { api } from '../../services/api';
 import { eligibleBranches, OPERATIONAL_ROLES, staffAccounts } from '../../services/modules/staffAccounts';
 import { confirmAction } from '../../utils/confirmDialog';
+import { useEntitlements } from '../../hooks/useEntitlements';
+import { inviteGate } from '../../services/planView';
+import { describeDbError } from '../../services/planErrors';
 import './ownerAccounts.css';
 
 const INITIAL_FORM = { id: null, email: '', role: 'Bar', branchId: '' };
@@ -19,6 +22,7 @@ export default function OwnerAccounts() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
+  const { entitlements, refresh: refreshEntitlements } = useEntitlements();
 
   const loadAccounts = useCallback(async () => {
     setLoading(true);
@@ -39,6 +43,7 @@ export default function OwnerAccounts() {
   }, []);
 
   useEffect(() => { void loadAccounts(); }, [loadAccounts]);
+  useEffect(() => { void refreshEntitlements(); }, [refreshEntitlements]);
 
   const branchNames = useMemo(() => new Map(branches.map(branch => [branch.id, branch.name])), [branches]);
   const visibleAccounts = accounts.filter(account => {
@@ -50,6 +55,8 @@ export default function OwnerAccounts() {
   const formBranchAvailable = formBranches.some(branch => branch.id === form?.branchId);
   const activeAccounts = accounts.filter(account => account.is_active).length;
   const pendingInvites = invites.filter(invite => !invite.used_at && new Date(invite.expires_at) > new Date());
+  // Pra-cek ramah (TP-4): server tetap yang menolak, ini hanya mencegah undangan yang pasti gagal didaftarkan.
+  const gate = inviteGate(entitlements, pendingInvites.length);
 
   const showForm = (account) => {
     setError('');
@@ -76,8 +83,9 @@ export default function OwnerAccounts() {
       }
       setForm(null);
       await loadAccounts();
+      void refreshEntitlements();
     } catch (err) {
-      setError(err.message);
+      setError(describeDbError(err));
     } finally {
       setBusy(false);
     }
@@ -93,8 +101,9 @@ export default function OwnerAccounts() {
       setStatus('Akun dinonaktifkan.');
       if (form?.id === account.id) setForm(null);
       await loadAccounts();
+      void refreshEntitlements();
     } catch (err) {
-      setError(err.message);
+      setError(describeDbError(err));
     } finally {
       setBusy(false);
     }
@@ -121,11 +130,13 @@ export default function OwnerAccounts() {
           <div><dt>Akun nonaktif</dt><dd>{loading ? '—' : accounts.length - activeAccounts}</dd></div>
           <div><dt>Undangan aktif</dt><dd>{loading ? '—' : pendingInvites.length}</dd></div>
         </dl>
-        <button type="button" className="btn btn-primary" disabled={loading || busy} onClick={() => showForm()}>
+        <button type="button" className="btn btn-primary" disabled={loading || busy || gate.blocked} onClick={() => showForm()}>
           <UserPlus size={17} aria-hidden="true" /> Undang Akun
         </button>
       </section>
 
+      {gate.blocked && <p className="owner-accounts__error" role="alert" data-testid="invite-gate">{gate.message}</p>}
+      {!gate.blocked && gate.note && <p role="status" data-testid="invite-gate-note">{gate.note}</p>}
       {error && <p className="owner-accounts__error" role="alert">{error}</p>}
       {status && <p role="status">{status}</p>}
 

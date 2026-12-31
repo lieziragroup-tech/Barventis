@@ -1,0 +1,185 @@
+.subscription {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.subscription__panel {
+  padding: clamp(1rem, 2.5vw, 1.6rem);
+  min-width: 0;
+}
+
+.subscription h2,
+.subscription h3 {
+  margin: 0 0 .35rem;
+  font-weight: 750;
+}
+
+.subscription p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.subscription__summary {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem 1.5rem;
+}
+
+.subscription__summary-main {
+  min-width: 0;
+  flex: 1 1 16rem;
+}
+
+.subscription__plan {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+  color: var(--text-secondary);
+}
+
+.subscription__plan strong {
+  color: var(--text-primary);
+}
+
+.subscription__validity {
+  margin-top: .35rem;
+  color: var(--text-secondary);
+}
+
+.subscription__chip {
+  display: inline-flex;
+  align-items: center;
+  padding: .1rem .55rem;
+  border-radius: 999px;
+  font-size: .75rem;
+  font-weight: 650;
+  white-space: nowrap;
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+}
+
+.subscription__chip[data-tone='ok'] { background: var(--success-glow); color: var(--success-text); }
+.subscription__chip[data-tone='info'] { background: var(--info-glow); color: var(--info-text); }
+.subscription__chip[data-tone='warn'] { background: var(--warning-glow); color: var(--warning-text); }
+.subscription__chip[data-tone='danger'] { background: var(--danger-glow); color: var(--danger-text); }
+
+.subscription__notice {
+  display: flex;
+  gap: .6rem;
+  align-items: flex-start;
+  padding: .75rem 1rem;
+  border-radius: var(--radius-lg, 12px);
+  font-size: .875rem;
+  line-height: 1.45;
+  background: var(--info-glow);
+  color: var(--info-text);
+}
+
+.subscription__notice svg { flex-shrink: 0; margin-top: .15rem; }
+.subscription__notice[data-tone='warn'] { background: var(--warning-glow); color: var(--warning-text); }
+.subscription__notice[data-tone='danger'] { background: var(--danger-glow); color: var(--danger-text); }
+
+.subscription__meters {
+  list-style: none;
+  margin: .75rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: .85rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+}
+
+.subscription__meter {
+  display: grid;
+  gap: .35rem;
+  padding: .85rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--bg-secondary);
+  min-width: 0;
+}
+
+.subscription__meter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  flex-wrap: wrap;
+}
+
+.subscription__meter-label {
+  font-size: .82rem;
+  color: var(--text-secondary);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.subscription__meter-value {
+  font-size: .95rem;
+  color: var(--text-secondary);
+}
+
+.subscription__meter-value strong {
+  font-size: 1.35rem;
+  color: var(--text-primary);
+}
+
+.subscription__bar {
+  height: .5rem;
+  border-radius: 999px;
+  background: var(--bg-tertiary);
+  overflow: hidden;
+}
+
+.subscription__bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+.subscription__meter[data-tone='warn'] .subscription__bar > span { background: var(--warning); }
+.subscription__meter[data-tone='danger'] .subscription__bar > span { background: var(--danger); }
+
+.subscription__hint {
+  font-size: .78rem;
+  color: var(--text-muted, var(--text-secondary));
+}
+
+.subscription__features {
+  list-style: none;
+  margin: .75rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: .5rem;
+}
+
+.subscription__features li {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  min-width: 0;
+}
+
+.subscription__features li > span:nth-child(2) {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.subscription__features li[data-included='true'] svg { color: var(--success-text); }
+.subscription__features li[data-included='false'] { color: var(--text-secondary); }
+
+.subscription__feature-state {
+  font-size: .78rem;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.subscription__contact {
+  font-size: .85rem;
+  color: var(--text-secondary);
+}

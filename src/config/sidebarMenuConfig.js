@@ -16,7 +16,8 @@ import {
   FileSpreadsheet,
   ScrollText,
   ShieldAlert,
-  Receipt
+  Receipt,
+  CreditCard
 } from 'lucide-react';
 
 // Tab bawaan halaman hub, dipakai untuk menentukan menu aktif saat URL tidak membawa ?tab=.
@@ -69,9 +70,29 @@ export function getNavTourSlug(toPath = '') {
   return 'dashboard';
 }
 
+const OWNER_ROLES = ['Admin / Owner', 'Owner', 'Admin'];
+
+// Fitur paket yang dibutuhkan sebuah tautan menu (TP-4). Satu aturan berdasarkan tujuan tautan, supaya item menu baru
+// yang menuju Mutasi Gudang atau PO otomatis ikut tersembunyi bila paket tidak memuat fiturnya.
+export function planFeatureForPath(to = '') {
+  const path = String(to);
+  if (/\/transfer(\?|$)/.test(path)) return 'central_ibt';
+  if (/\/procurement\?tab=invoicing(&|$)/.test(path)) return 'po_flow';
+  return null;
+}
+
+export function withoutHiddenFeatures(groups, hiddenFeatures) {
+  if (!hiddenFeatures.length) return groups;
+  return groups
+    .map((group) => ({ ...group, items: group.items.filter((item) => !hiddenFeatures.includes(planFeatureForPath(item.to))) }))
+    .filter((group) => group.items.length > 0);
+}
+
 /**
  * Single Source of Truth untuk seluruh menu Barventis: sidebar desktop, sidebar ponsel, dan footer ponsel.
  * Satu tujuan memakai satu nama; label yang tampil di footer maksimal 13 karakter agar muat di layar 360 px.
+ * hiddenFeatures (TP-4): daftar fitur paket yang tidak dimiliki tenant (mis. ['central_ibt']); tautan yang butuh fitur itu
+ * tidak ditampilkan. Kosong (bawaan) berarti semua menu tampil. Server tetap menolak pemakaian fitur, ini hanya merapikan menu.
  */
 export function getSidebarGroupsForRole({
   role = '',
@@ -79,8 +100,15 @@ export function getSidebarGroupsForRole({
   isSuperAdmin = false,
   isTenant = true,
   basePath = '/dashboard',
-  canAccessSettings = false
+  canAccessSettings = false,
+  hiddenFeatures = []
 }) {
+  return withoutHiddenFeatures(buildSidebarGroups({
+    role, isHeadBarUser, isSuperAdmin, isTenant, basePath, canAccessSettings
+  }), hiddenFeatures || []);
+}
+
+function buildSidebarGroups({ role, isHeadBarUser, isSuperAdmin, isTenant, basePath, canAccessSettings }) {
   const groups = [];
 
   if (isSuperAdmin) {
@@ -238,7 +266,8 @@ export function getSidebarGroupsForRole({
     items: [
       { to: basePath, exact: true, tab: true, label: 'Beranda', subtitle: 'Keuntungan vs pengeluaran & ringkasan bisnis', icon: LayoutDashboard },
       { to: `${basePath}/cost-report`, tab: true, label: 'Cost Control', subtitle: 'ESB vs aktual & catatan selisih Head Bar', icon: BarChart3 },
-      ...(['Admin / Owner', 'Owner', 'Admin'].includes(role) ? [{ to: `${basePath}/kelola-akun`, label: 'Kelola Akun', subtitle: 'Undangan dan penugasan akun operasional', icon: Users }] : []),
+      ...(OWNER_ROLES.includes(role) ? [{ to: `${basePath}/kelola-akun`, label: 'Kelola Akun', subtitle: 'Undangan dan penugasan akun operasional', icon: Users }] : []),
+      ...(OWNER_ROLES.includes(role) ? [{ to: `${basePath}/langganan`, label: 'Langganan', subtitle: 'Paket, masa berlaku, dan pemakaian batas', icon: CreditCard }] : []),
       { to: `${basePath}/pantauan`, tab: true, label: 'Pantauan', subtitle: 'Stok, PO, mutasi & olah bahan (baca saja)', icon: PackageCheck },
       { to: `${basePath}/excel-berita-acara`, tab: true, label: 'Berita Acara', subtitle: 'Konfirmasi waste/breakage & arsip PDF', icon: FileCheck2 }
     ]

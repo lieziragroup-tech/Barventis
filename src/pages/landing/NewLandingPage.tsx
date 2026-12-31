@@ -24,6 +24,7 @@ import {
 import "./NewLanding.css";
 import barventisIcon from "../../assets/barventis-icon.png";
 import { DEMO_PRESETS } from "./presets";
+import { PLAN_CATALOG, TRIAL_DAYS, formatPlanPrice, getPlan, planHighlights } from "../../config/planCatalog.js";
 import { Ingredient, Recipe, AiCostingAnalysis } from "./types";
 
 export default function App() {
@@ -83,7 +84,7 @@ export default function App() {
   const loadingSteps = [
     "Membaca komposisi bahan baku...",
     "Menganalisis margin porsi produk...",
-    "Mencari alternatif supplier lokal termurah di Indonesia...",
+    "Menyusun alternatif bahan untuk dicoba...",
     "Menyusun rekomendasi pencegahan waste...",
     "Merumuskan strategi promosi (marketing hook)..."
   ];
@@ -257,14 +258,14 @@ export default function App() {
       clearInterval(interval);
 
       if (!response.ok) {
-        throw new Error("Gagal menerima analisis resep dari server AI.");
+        throw new Error("Gagal menerima hasil simulasi resep.");
       }
 
       const data = await response.json();
       setAnalysisResult(data);
     } catch (err: any) {
       console.error(err);
-      setAiError(err.message || "Koneksi terputus saat menghubungi AI.");
+      setAiError(err.message || "Koneksi terputus. Coba lagi.");
     } finally {
       setIsAnalyzing(false);
     }
@@ -284,6 +285,15 @@ export default function App() {
         [ingId]: percentage
       });
     }
+  };
+
+  // Form kontak membuka aplikasi email pengguna dengan isi yang sudah terisi.
+  const handleContactSubmit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const data = new FormData(e.currentTarget);
+    const subject = `Pertanyaan Barventis: ${String(data.get("business") || data.get("name") || "").trim()}`;
+    const body = `Nama: ${data.get("name") || "-"}\nBisnis: ${data.get("business") || "-"}\n\n${data.get("message") || ""}`;
+    window.location.href = `mailto:halo@barventis.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   };
 
   // ROI Calculations
@@ -331,7 +341,7 @@ export default function App() {
             }} 
             className={`text-xs xl:text-sm font-semibold transition-colors duration-200 whitespace-nowrap ${activeTab === "playground" ? "text-primary" : "text-[#515f74] hover:text-primary"}`}
           >
-            Kalkulator & AI Demo
+            Simulator HPP
           </button>
           <a href="#roi-calc" onClick={handleScrollClick} className="text-xs xl:text-sm font-semibold text-[#515f74] hover:text-primary transition-colors whitespace-nowrap">
             Hitung ROI Resto
@@ -400,7 +410,7 @@ export default function App() {
               onClick={() => { setActiveTab("playground"); setMobileMenuOpen(false); }}
               className={`text-left text-sm font-semibold py-2.5 px-2 rounded-lg transition-colors ${activeTab === "playground" ? "text-primary bg-primary-light/40" : "text-[#515f74]"}`}
             >
-              Kalkulator & AI Demo
+              Simulator HPP
             </button>
             <a
               href="#roi-calc"
@@ -504,7 +514,7 @@ export default function App() {
                           <div className="text-xs font-semibold text-emerald-700">Pratinjau Alur Operasional</div>
                           <div className="text-base font-bold text-slate-900 mt-0.5">Siklus Kontrol Stok &amp; HPP Harian</div>
                         </div>
-                        <span className="text-xs font-mono text-slate-500 bg-slate-50 border border-slate-200 px-2.5 py-1 rounded-md">v6.0 Ready</span>
+                        
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -539,7 +549,7 @@ export default function App() {
                 <div className="max-w-7xl mx-auto px-6 md:px-12 grid grid-cols-1 md:grid-cols-3 gap-8 text-center md:text-left">
                   <div className="flex flex-col gap-1">
                     <span className="text-2xl md:text-3xl font-serif font-black text-primary">7 Tahapan PO</span>
-                    <span className="text-xs md:text-sm text-slate-600 font-medium">Alur pengadaan terlacak dari permintaan cabang hingga terima barang</span>
+                    <span className="text-xs md:text-sm text-slate-600 font-medium">Alur pengadaan terlacak dari permintaan cabang hingga terima barang (paket Resto dan Custom)</span>
                   </div>
                   <div className="flex flex-col gap-1 md:border-l md:border-slate-200 md:pl-8">
                     <span className="text-2xl md:text-3xl font-serif font-black text-slate-900">5 Peran Terpisah</span>
@@ -575,13 +585,17 @@ export default function App() {
                       <div className="flex flex-col gap-2">
                         <h3 className="text-xl font-serif font-bold text-[#191C1E]">Dashboard HPP Otomatis</h3>
                         <p className="text-sm text-[#515f74] leading-relaxed">
-                          Tidak perlu lagi menghitung HPP manual setiap kali harga bahan baku di pasar naik. Setiap struk pembelian terhubung langsung dengan resep menu aktif.
+                          HPP resep dihitung dari harga bahan di sistem, sehingga perubahan harga bahan terlihat pada margin menu tanpa rumus spreadsheet.
                         </p>
                       </div>
-                      <div className="mt-auto pt-4 flex items-center gap-1.5 text-xs font-bold text-primary hover:text-primary-hover transition-colors">
-                        Buka simulasi dashboard
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab("playground")}
+                        className="mt-auto pt-4 flex items-center gap-1.5 text-xs font-bold text-primary hover:text-primary-hover transition-colors self-start cursor-pointer"
+                      >
+                        Coba simulator HPP
                         <ArrowRight className="w-3.5 h-3.5" />
-                      </div>
+                      </button>
                     </div>
 
                     {/* Feature 2 */}
@@ -591,33 +605,41 @@ export default function App() {
                         <div className="absolute -left-1 -bottom-1 w-5 h-5 bg-[#ffddb8] rounded-full opacity-70 -z-10"></div>
                       </div>
                       <div className="flex flex-col gap-2">
-                        <h3 className="text-xl font-serif font-bold text-[#191C1E]">Sistem Audit Opname Cepat</h3>
+                        <h3 className="text-xl font-serif font-bold text-[#191C1E]">Stok Harian dan Stock Opname</h3>
                         <p className="text-sm text-[#515f74] leading-relaxed">
-                          Stok opname bahan yang biasanya menguras waktu berjam-jam, sekarang bisa selesai dalam 15 menit sambil ngopi. Lacak selisih stok riil dan teori langsung.
+                          Catat stok harian dan stock opname di satu tempat, lalu bandingkan stok fisik dengan stok teori untuk melihat selisihnya.
                         </p>
                       </div>
-                      <div className="mt-auto pt-4 flex items-center gap-1.5 text-xs font-bold text-primary hover:text-primary-hover transition-colors">
-                        Coba log penyusutan
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab("playground")}
+                        className="mt-auto pt-4 flex items-center gap-1.5 text-xs font-bold text-primary hover:text-primary-hover transition-colors self-start cursor-pointer"
+                      >
+                        Coba catat waste
                         <ArrowRight className="w-3.5 h-3.5" />
-                      </div>
+                      </button>
                     </div>
 
                     {/* Feature 3 */}
                     <div className="p-8 rounded-[2rem] bg-[#FAFAF8] border border-[#bcc9c6]/20 hover:shadow-xl hover:border-primary/20 transition-all duration-300 flex flex-col gap-5 group">
                       <div className="w-14 h-14 bg-white rounded-full flex items-center justify-center shadow-md group-hover:scale-110 transition-transform relative">
-                        <span className="material-symbols-outlined text-primary text-[28px]">psychology</span>
+                        <span className="material-symbols-outlined text-primary text-[28px]">local_shipping</span>
                         <div className="absolute right-2 top-2 md:-right-1 md:-top-1 w-5 h-5 bg-primary-light rounded-full opacity-80 -z-10"></div>
                       </div>
                       <div className="flex flex-col gap-2">
-                        <h3 className="text-xl font-serif font-bold text-[#191C1E]">Rekomendasi & Analis AI</h3>
+                        <h3 className="text-xl font-serif font-bold text-[#191C1E]">Pembelian dan Mutasi Gudang</h3>
                         <p className="text-sm text-[#515f74] leading-relaxed">
-                          Asisten AI cerdas kami membaca resep Anda, membandingkannya dengan indeks harga nasional, lalu memberikan tips menekan biaya modal serta mencari substitusi bahan lokal.
+                          Kelola Purchase Order 7 tahap dan kirim stok dari Gudang Central ke cabang dengan status yang jelas. Tersedia di paket Resto dan Custom.
                         </p>
                       </div>
-                      <div className="mt-auto pt-4 flex items-center gap-1.5 text-xs font-bold text-primary hover:text-primary-hover transition-colors">
-                        Mulai konsultasi AI
+                      <button
+                        type="button"
+                        onClick={() => document.getElementById("pricing")?.scrollIntoView({ behavior: "smooth" })}
+                        className="mt-auto pt-4 flex items-center gap-1.5 text-xs font-bold text-primary hover:text-primary-hover transition-colors self-start cursor-pointer"
+                      >
+                        Lihat paket Resto
                         <ArrowRight className="w-3.5 h-3.5" />
-                      </div>
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -695,24 +717,13 @@ export default function App() {
                 <div className="max-w-7xl mx-auto">
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
                     <div className="lg:col-span-5 flex flex-col gap-4 text-left">
-                      <span className="font-handwriting text-2xl text-primary font-bold">Komunitas Kami</span>
+                      <span className="font-handwriting text-2xl text-primary font-bold">Akses Sesuai Peran</span>
                       <h2 className="font-serif text-3xl md:text-4xl font-black tracking-tight text-[#191C1E]">
-                        Tumbuh Bersama Komunitas Barventis
+                        Setiap Tim Melihat yang Perlu Saja
                       </h2>
                       <p className="text-[#515f74] text-sm md:text-base leading-relaxed">
-                        Bergabunglah dengan ratusan pemilik bisnis kuliner di Indonesia yang telah menemukan kembali ketenangan mengelola dapur mereka. Kami bukan sekadar software, kami adalah teman seperjuangan kafe Anda.
+                        Owner, Purchasing, Gudang Central, Head Bar, dan Barista bekerja di data yang sama dengan hak akses berbeda. Harga modal tidak tampil untuk Gudang Central dan Barista.
                       </p>
-                      <div className="pt-2">
-                        <div className="flex items-center gap-4">
-                          <div className="p-3 bg-white shadow-sm border border-[#bcc9c6]/20 rounded-2xl">
-                            <span className="material-symbols-outlined text-primary text-[28px]">local_cafe</span>
-                          </div>
-                          <div>
-                            <h4 className="font-serif font-bold text-sm text-[#191C1E]">Dukungan Komunitas F&amp;B</h4>
-                            <p className="text-xs text-[#515f74]">Grup diskusi eksklusif resep, supplier, dan tips bisnis</p>
-                          </div>
-                        </div>
-                      </div>
                     </div>
 
                       <div className="lg:col-span-7 flex items-center justify-center mt-8 lg:mt-0">
@@ -759,7 +770,7 @@ export default function App() {
                         Berapa Rupiah yang Bisa Anda Selamatkan?
                       </h2>
                       <p className="text-xs text-[#515f74] mt-2 max-w-md mx-auto">
-                        Gunakan simulator finansial di bawah untuk melihat perkiraan peningkatan laba bersih operasional kafe Anda setelah optimasi limbah 4.5% oleh Barventis.
+                        Ilustrasi perhitungan dengan asumsi waste turun 4,5% dari nilai food cost. Angka ini contoh, bukan hasil pengukuran atau jaminan.
                       </p>
                     </div>
 
@@ -819,7 +830,7 @@ export default function App() {
 
                       <div className="bg-primary/5 border-2 border-primary/20 p-6 rounded-2xl flex flex-col justify-between relative overflow-hidden w-full">
                         <div className="absolute right-2 top-2 bg-primary text-white text-[9px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider">
-                          Barventis Efek
+                          Ilustrasi
                         </div>
                         <span className="text-xs font-bold text-primary">POTENSI LABA SETELAH OPTIMALISASI</span>
                         <div className="mt-2">
@@ -837,95 +848,55 @@ export default function App() {
               </section>
 
               {/* Pricing Table Section */}
-              <section className="px-6 md:px-12 py-24 bg-[#FAFAF8] border-t border-[#bcc9c6]/20">
-                <div className="max-w-5xl mx-auto">
-                  <div className="text-center flex flex-col gap-3 mb-16">
-                    <span className="font-handwriting text-2xl text-tertiary font-bold">Pilih Kemitraan Terbaik</span>
+              <section id="pricing" className="px-6 md:px-12 py-24 bg-[#FAFAF8] border-t border-[#bcc9c6]/20">
+                <div className="max-w-6xl mx-auto">
+                  <div className="text-center flex flex-col gap-3 mb-12">
+                    <span className="font-handwriting text-2xl text-tertiary font-bold">Paket Berlangganan</span>
                     <h2 className="font-serif text-3xl md:text-4xl font-black text-[#191C1E] tracking-tight">
-                      Sesuai dengan Skala Usaha Kuliner Anda
+                      Sesuai Skala Usaha Anda
                     </h2>
+                    <p className="text-sm text-[#515f74] max-w-xl mx-auto">
+                      Tagihan per bulan dan diaktifkan oleh tim Barventis. Uji coba {TRIAL_DAYS} hari tersedia atas permintaan.
+                    </p>
                   </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-8 max-w-4xl mx-auto items-stretch mt-8">
-                      {/* Tier 1 */}
-                      <div className="bg-white p-8 rounded-[2rem] border border-[#bcc9c6]/20 shadow-sm flex flex-col gap-6 mt-4 md:mt-0">
-                      <div>
-                        <h3 className="font-serif text-2xl font-bold text-[#191C1E]">Langkah Awal</h3>
-                        <p className="text-xs text-[#515f74] mt-1">Sempurna untuk merintis usaha kuliner mandiri.</p>
-                      </div>
-                      <div className="flex items-baseline gap-1 mt-2">
-                        <span className="font-serif text-4xl font-extrabold text-[#191C1E]">Rp 25K</span>
-                        <span className="text-[#515f74] font-medium">/ bulan</span>
-                      </div>
-                      <ul className="flex flex-col gap-3.5 border-t border-gray-100 pt-6 mt-2">
-                        <li className="flex gap-3 text-xs md:text-sm items-center text-[#515f74]">
-                          <span className="text-primary font-bold shrink-0 font-mono">✓</span>
-                          <span>1 Cabang Utama Terdaftar</span>
-                        </li>
-                        <li className="flex gap-3 text-xs md:text-sm items-center text-[#515f74]">
-                          <span className="text-primary font-bold shrink-0 font-mono">✓</span>
-                          <span>POS Sederhana (Maks. 50 Transaksi/hari)</span>
-                        </li>
-                        <li className="flex gap-3 text-xs md:text-sm items-center text-[#515f74]">
-                          <span className="text-primary font-bold shrink-0 font-mono">✓</span>
-                          <span>Maksimum 50 Resep Menu Aktif</span>
-                        </li>
-                        <li className="flex gap-3 text-xs md:text-sm items-center text-[#515f74]">
-                          <span className="text-primary font-bold shrink-0 font-mono">✓</span>
-                          <span>Catatan Opname Stok Dasar</span>
-                        </li>
-                        <li className="flex gap-3 text-xs md:text-sm items-center text-[#515f74]">
-                          <span className="text-primary font-bold shrink-0 font-mono">✓</span>
-                          <span>Mendukung Pembelian Fitur Add-Ons</span>
-                        </li>
-                      </ul>
-                      <button 
-                        onClick={() => setActiveTab("playground")}
-                        className="w-full py-3.5 mt-auto border-2 border-primary text-primary hover:bg-primary-light/50 font-bold rounded-xl transition-colors cursor-pointer text-sm text-center"
-                      >
-                        Mulai Paket Langkah Awal
-                      </button>
-                    </div>
-
-                    {/* Tier 2 */}
-                      <div className="bg-primary p-8 rounded-[2.2rem] shadow-2xl shadow-primary/25 flex flex-col gap-6 relative md:transform md:scale-[1.03] border-2 border-accent mt-4 md:mt-0">
-                      <div className="absolute -top-4 right-6 bg-accent text-primary px-4 py-1.5 rounded-full text-[10px] font-black uppercase tracking-wider shadow-md transform rotate-2">
-                        Paling Banyak Dipilih
-                      </div>
-                      <div className="text-white">
-                        <h3 className="font-serif text-2xl font-bold">Paket Tumbuh Bersama</h3>
-                        <p className="text-xs text-white/80 mt-1">Untuk bisnis kuliner yang sedang berkembang mekar.</p>
-                      </div>
-                      <div className="flex items-baseline gap-1 mt-2 text-white">
-                        <span className="text-base font-medium">Rp</span>
-                        <span className="font-serif text-4xl font-extrabold text-accent">299K</span>
-                        <span className="text-xs text-white/80 ml-1">/ bulan</span>
-                      </div>
-                      <ul className="flex flex-col gap-3.5 border-t border-white/20 pt-6 mt-2 text-white">
-                        <li className="flex gap-3 text-xs md:text-sm items-center">
-                          <span className="text-accent font-bold shrink-0 font-mono">✓</span>
-                          <span>Kelola Nyaman hingga 3 Cabang</span>
-                        </li>
-                        <li className="flex gap-3 text-xs md:text-sm items-center">
-                          <span className="text-accent font-bold shrink-0 font-mono">✓</span>
-                          <span>Catatan HPP &amp; Buku Resep Tanpa Batas</span>
-                        </li>
-                        <li className="flex gap-3 text-xs md:text-sm items-center">
-                          <span className="text-accent font-bold shrink-0 font-mono">✓</span>
-                          <span>Analis HPP AI Assistant Tanpa Batas</span>
-                        </li>
-                        <li className="flex gap-3 text-xs md:text-sm items-center">
-                          <span className="text-accent font-bold shrink-0 font-mono">✓</span>
-                          <span>Dukungan tim support ramah via WhatsApp</span>
-                        </li>
-                      </ul>
-                      <button 
-                        onClick={() => setActiveTab("playground")}
-                        className="w-full py-4 mt-auto bg-white text-primary font-bold rounded-xl shadow-lg hover:bg-cream transition-colors cursor-pointer text-sm text-center"
-                      >
-                        Coba Gratis Selama 14 Hari
-                      </button>
-                    </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
+                    {PLAN_CATALOG.map((plan) => {
+                      const featured = plan.code === "RESTO";
+                      return (
+                        <article
+                          key={plan.code}
+                          data-testid={`plan-card-${plan.code}`}
+                          className={`relative flex flex-col gap-5 p-6 lg:p-7 rounded-[2rem] ${featured ? "bg-primary text-white border-2 border-accent shadow-2xl shadow-primary/25" : "bg-white text-[#191C1E] border border-[#bcc9c6]/30 shadow-sm"}`}
+                        >
+                          {featured && (
+                            <span className="absolute -top-3 right-6 bg-accent text-primary px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">
+                              Untuk multi-cabang
+                            </span>
+                          )}
+                          <h3 className="font-serif text-2xl font-bold">{plan.name}</h3>
+                          <p className="flex items-baseline gap-1">
+                            <span className={`font-serif text-2xl lg:text-3xl font-extrabold ${featured ? "text-accent" : ""}`}>{formatPlanPrice(plan)}</span>
+                            {plan.priceIdr !== null && <span className={`text-xs whitespace-nowrap ${featured ? "text-white/80" : "text-[#515f74]"}`}>/ bulan</span>}
+                          </p>
+                          <ul className={`flex flex-col gap-3 border-t pt-5 ${featured ? "border-white/20" : "border-gray-100"}`}>
+                            {planHighlights(plan).map((item) => (
+                              <li key={item} className={`flex gap-3 text-xs md:text-sm items-start ${featured ? "" : "text-[#515f74]"}`}>
+                                <Check className={`w-4 h-4 shrink-0 mt-0.5 ${featured ? "text-accent" : "text-primary"}`} aria-hidden="true" />
+                                <span>{item}</span>
+                              </li>
+                            ))}
+                          </ul>
+                          <a
+                            href="#contact"
+                            onClick={handleScrollClick}
+                            className={`mt-auto w-full py-3.5 rounded-xl font-bold text-sm text-center transition-colors ${featured ? "bg-white text-primary hover:bg-cream" : "border-2 border-primary text-primary hover:bg-primary-light/50"}`}
+                          >
+                            {plan.code === "CUSTOM" ? "Hubungi Kami" : `Pilih Paket ${plan.name}`}
+                          </a>
+                        </article>
+                      );
+                    })}
                   </div>
                 </div>
               </section>
@@ -946,19 +917,19 @@ export default function App() {
                     {[
                       {
                         q: "Apakah Barventis bisa diintegrasikan dengan aplikasi kasir (POS) yang sudah saya gunakan?",
-                        a: "Tentu! Barventis mendukung impor data penjualan dari Excel secara universal. Artinya, dari aplikasi Moka, Pawoon, Olsera, hingga sistem internal Anda, cukup export ke Excel dan unggah ke Barventis."
+                        a: "Saat ini impor penjualan mendukung file laporan ESB (Excel). Barventis juga punya kasir bawaan. Bila kasir Anda lain, hubungi kami untuk membahas kebutuhannya."
                       },
                       {
                         q: "Bagaimana cara kerja stock opname di Barventis?",
-                        a: "Barventis akan otomatis menghitung estimasi sisa stok berdasarkan HPP resep dan data POS. Anda hanya perlu mencocokkan angka tersebut dengan fisik di lapangan. Sistem akan mengalkulasi variance (selisih) dan biaya waste-nya."
+                        a: "Barventis menghitung perkiraan sisa stok dari resep dan data penjualan. Anda mencocokkannya dengan hitungan fisik, lalu sistem menampilkan selisih (variance) dan nilai waste."
                       },
                       {
                         q: "Apakah data saya aman dan tidak akan bocor ke kompetitor?",
-                        a: "Keamanan data resep Anda adalah prioritas utama kami. Kami menggunakan enkripsi kelas industri dan setiap data tenant / kafe diisolasi dari tenant lainnya (Multi-tenant Architecture)."
+                        a: "Data dikirim lewat koneksi terenkripsi (HTTPS) dan data tiap bisnis dipisahkan di tingkat database, sehingga bisnis lain tidak dapat melihat resep Anda."
                       },
                       {
                         q: "Apakah ada batasan jumlah menu atau resep yang bisa diinput?",
-                        a: "Tidak ada. Anda dapat memasukkan resep, bahan baku, dan menu sebanyak-banyaknya tanpa ada biaya tambahan atau pembatasan."
+                        a: `Ada, sesuai paket. UMKM: ${getPlan("UMKM")!.limits.max_recipes} resep menu dan ${getPlan("UMKM")!.limits.max_materials} bahan baku. Resto: ${getPlan("RESTO")!.limits.max_recipes} resep menu dan ${getPlan("RESTO")!.limits.max_materials!.toLocaleString("id-ID")} bahan baku. Custom: sesuai kontrak.`
                       }
                     ].map((faq, idx) => (
                       <div key={idx} className="bg-[#FAFAF8] border border-[#bcc9c6]/30 p-6 rounded-2xl">
@@ -978,7 +949,7 @@ export default function App() {
                       Punya Kebutuhan Spesifik untuk Restoran Anda?
                     </h2>
                     <p className="text-[#515f74] leading-relaxed">
-                      Tim ahli F&B dan teknisi kami siap mendengarkan masalah Anda. Mulai dari custom integrasi POS, setup awal ribuan resep, hingga konsultasi manajemen HPP.
+                      Tim ahli F&B dan teknisi kami siap mendengarkan masalah Anda. Mulai dari kebutuhan integrasi POS, penyiapan data awal, hingga paket Custom untuk banyak cabang.
                     </p>
                     <div className="flex flex-col gap-4 mt-4">
                       <div className="flex items-center gap-4 bg-white p-4 rounded-xl border border-[#bcc9c6]/30 shadow-sm">
@@ -990,35 +961,26 @@ export default function App() {
                           <p className="text-[#191C1E] font-semibold">halo@barventis.com</p>
                         </div>
                       </div>
-                      <div className="flex items-center gap-4 bg-white p-4 rounded-xl border border-[#bcc9c6]/30 shadow-sm">
-                        <div className="w-12 h-12 bg-primary/10 rounded-full flex items-center justify-center text-primary shrink-0">
-                          <span className="material-symbols-outlined">support_agent</span>
-                        </div>
-                        <div>
-                          <p className="text-xs font-bold text-[#515f74]">WhatsApp Support</p>
-                          <p className="text-[#191C1E] font-semibold">+62 811 0000 0000</p>
-                        </div>
                       </div>
-                    </div>
                   </div>
                   
                   <div className="bg-white p-8 rounded-3xl border border-[#bcc9c6]/30 shadow-xl shadow-black/5">
                     <h3 className="font-bold text-[#191C1E] text-xl mb-6">Kirim Pesan Langsung</h3>
-                    <form className="flex flex-col gap-4" onSubmit={(e) => e.preventDefault()}>
+                    <form className="flex flex-col gap-4" onSubmit={handleContactSubmit}>
                       <div className="flex flex-col gap-1.5">
                         <label className="text-xs font-bold text-[#515f74]">Nama Lengkap</label>
-                        <input type="text" placeholder="John Doe" className="w-full px-4 py-3 bg-[#FAFAF8] border border-[#bcc9c6]/40 rounded-xl focus:ring-2 focus:ring-primary focus:outline-none transition-all text-sm" />
+                        <input name="name" type="text" placeholder="Nama Anda" className="w-full px-4 py-3 bg-[#FAFAF8] border border-[#bcc9c6]/40 rounded-xl focus:ring-2 focus:ring-primary focus:outline-none transition-all text-sm" />
                       </div>
                       <div className="flex flex-col gap-1.5">
                         <label className="text-xs font-bold text-[#515f74]">Nama Bisnis (Kafe/Resto)</label>
-                        <input type="text" placeholder="Kopi Senja" className="w-full px-4 py-3 bg-[#FAFAF8] border border-[#bcc9c6]/40 rounded-xl focus:ring-2 focus:ring-primary focus:outline-none transition-all text-sm" />
+                        <input name="business" type="text" placeholder="Kopi Senja" className="w-full px-4 py-3 bg-[#FAFAF8] border border-[#bcc9c6]/40 rounded-xl focus:ring-2 focus:ring-primary focus:outline-none transition-all text-sm" />
                       </div>
                       <div className="flex flex-col gap-1.5">
                         <label className="text-xs font-bold text-[#515f74]">Pesan / Pertanyaan</label>
-                        <textarea placeholder="Ceritakan kendala manajemen stok Anda..." rows={4} className="w-full px-4 py-3 bg-[#FAFAF8] border border-[#bcc9c6]/40 rounded-xl focus:ring-2 focus:ring-primary focus:outline-none transition-all text-sm resize-none"></textarea>
+                        <textarea name="message" placeholder="Ceritakan kendala manajemen stok Anda..." rows={4} className="w-full px-4 py-3 bg-[#FAFAF8] border border-[#bcc9c6]/40 rounded-xl focus:ring-2 focus:ring-primary focus:outline-none transition-all text-sm resize-none"></textarea>
                       </div>
                       <button className="w-full mt-2 bg-primary hover:bg-primary-hover text-white py-3.5 rounded-xl font-bold transition-all shadow-md flex justify-center items-center gap-2">
-                        <span>Kirim Pesan</span>
+                        <span>Kirim lewat Email</span>
                         <span className="material-symbols-outlined text-[18px]">send</span>
                       </button>
                     </form>
@@ -1033,7 +995,7 @@ export default function App() {
                     Mari Melangkah Lebih Ringan Hari Ini.
                   </h2>
                   <p className="text-[#515f74] text-sm md:text-base">
-                    Biarkan tim dan kecerdasan sistem kami mengurus kerumitan angka HPP Anda, agar Anda bisa kembali meracik resep terbaik dan membuat pelanggan tersenyum gembira.
+                    Biarkan sistem mengurus hitungan HPP dan stok, supaya Anda bisa fokus pada resep dan pelanggan.
                   </p>
                 </div>
 
@@ -1084,7 +1046,7 @@ export default function App() {
                       Barventis Sandbox Playground
                     </h1>
                     <p className="text-xs text-[#515f74]">
-                      Simulasikan menu, resep, pencatatan limbah dapur, dan konsultasikan HPP Anda dengan AI.
+                      Coba hitung menu, resep, dan pencatatan waste. Hasil di halaman ini adalah contoh simulasi, bukan data bisnis Anda.
                     </p>
                   </div>
                 </div>
@@ -1276,7 +1238,7 @@ export default function App() {
                                 </div>
                                 {hasDiscount && (
                                   <span className="text-[10px] font-bold text-emerald-600">
-                                    AI Hemat {appliedDiscounts[ing.id]}% (-Rp {savingsAmount.toLocaleString("id-ID")})
+                                    Hemat {appliedDiscounts[ing.id]}% (-Rp {savingsAmount.toLocaleString("id-ID")})
                                   </span>
                                 )}
                               </div>
@@ -1524,12 +1486,12 @@ export default function App() {
                       {isAnalyzing ? (
                         <>
                           <RefreshCw className="w-4 h-4 animate-spin text-accent" />
-                          <span>Memanggil AI: {loadingStep}...</span>
+                          <span>Menghitung: {loadingStep}</span>
                         </>
                       ) : (
                         <>
                           <Sparkles className="w-4.5 h-4.5 text-accent" />
-                          <span>Konsultasikan Resep dengan AI</span>
+                          <span>Analisis Resep (Simulasi)</span>
                         </>
                       )}
                     </button>
@@ -1608,9 +1570,9 @@ export default function App() {
                           </div>
                         </div>
                         <div>
-                          <h3 className="font-serif font-bold text-base text-primary">Barventis Costing AI Sedang Bekerja</h3>
+                          <h3 className="font-serif font-bold text-base text-primary">Sedang Menyusun Simulasi</h3>
                           <p className="text-xs text-[#515f74] mt-1.5 max-w-xs mx-auto leading-relaxed">
-                            Mencari substitusi bahan baku lokal terbaik di database kuliner Indonesia untuk menekan HPP porsi Anda...
+                            Menghitung HPP per porsi dan menyusun contoh alternatif bahan...
                           </p>
                         </div>
                         {/* Dynamic loading steps visual bar */}
@@ -1631,14 +1593,14 @@ export default function App() {
                       >
                         <div className="flex items-center gap-2 font-bold">
                           <AlertTriangle className="w-4.5 h-4.5 text-rose-600" />
-                          <span>Terjadi Kesalahan Analisis AI</span>
+                          <span>Simulasi Gagal Dijalankan</span>
                         </div>
                         <p className="font-normal text-rose-950/80 leading-relaxed">{aiError}</p>
                         <button
                           onClick={runAiAnalysis}
                           className="mt-2 text-rose-700 underline font-bold hover:text-rose-900 flex items-center gap-1 self-start"
                         >
-                          Coba Ulangi Hubungkan AI
+                          Coba Lagi
                         </button>
                       </motion.div>
                     )}
@@ -1651,8 +1613,12 @@ export default function App() {
                       >
                         <div className="absolute -top-3 left-0 md:-left-3 bg-gradient-to-r from-primary to-emerald-600 text-white px-3.5 py-1.5 rounded-full text-[10px] font-black uppercase tracking-wider shadow-md flex items-center gap-1">
                           <Sparkles className="w-3 h-3 text-accent" />
-                          <span>Rekomendasi AI Aktif</span>
+                          <span>Hasil Simulasi</span>
                         </div>
+
+                        <p className="text-[11px] text-[#515f74] leading-relaxed mt-4">
+                          Contoh otomatis untuk latihan. Alternatif bahan dan persentase hemat bukan hasil survei harga pasar.
+                        </p>
 
                         {/* Top Score & Summary */}
                         <div className="flex items-center justify-between border-b border-gray-100 pb-4 mt-2">
@@ -1790,10 +1756,9 @@ export default function App() {
 
           <div className="flex flex-wrap gap-8 text-xs font-bold text-[#515f74]">
             <a href="#" onClick={(e) => { e.preventDefault(); setActiveTab("landing"); }} className="hover:text-primary transition-colors">Beranda Utama</a>
-            <a href="#" onClick={(e) => { e.preventDefault(); setActiveTab("playground"); }} className="hover:text-primary transition-colors">AI Sandbox Simulator</a>
+            <a href="#" onClick={(e) => { e.preventDefault(); setActiveTab("playground"); }} className="hover:text-primary transition-colors">Simulator HPP</a>
             <a href="#roi-calc" className="hover:text-primary transition-colors">Estimasi Tabungan Resto</a>
             <Link to="/login" className="hover:text-primary transition-colors">Masuk</Link>
-            <a href="#" className="hover:text-primary transition-colors">Kebijakan Privasi</a>
           </div>
         </div>
 

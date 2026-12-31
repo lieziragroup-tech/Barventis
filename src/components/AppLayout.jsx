@@ -12,6 +12,8 @@ import RoleSpotlightGuide from './RoleSpotlightGuide';
 import UrgentRecapModal from './UrgentRecapModal';
 import { buildUrgentRecap } from '../services/modules/urgentRecapUtils';
 import WidgetErrorBoundary from './WidgetErrorBoundary';
+import PlanBanner from './PlanBanner';
+import { useEntitlements } from '../hooks/useEntitlements';
 import barventisIcon from '../assets/barventis-icon.png';
 
 const NavItem = ({ to, label, subtitle, icon: Icon, active, isHovered, onClick, dataTour }) => {
@@ -230,14 +232,19 @@ export default function DashboardLayout() {
 
   const hasAccess = (allowedRoles) => allowedRoles.includes(role) || allowedRoles.includes(rawRole);
 
+  // Paket (TP-4): menu fitur yang tidak ada di paket disembunyikan. Gagal terbuka: tanpa data paket semua menu tampil.
+  const { hiddenFeatures: planHiddenFeatures } = useEntitlements({ enabled: isTenant });
+  const hiddenFeatureKey = planHiddenFeatures.join(',');
+
   const sidebarGroups = useMemo(() => getSidebarGroupsForRole({
     role,
     isHeadBarUser,
     isSuperAdmin,
     isTenant,
     basePath,
-    canAccessSettings: hasAccess(['Admin / Owner', 'Owner'])
-  }), [role, isHeadBarUser, isSuperAdmin, isTenant, basePath, rawRole]);
+    canAccessSettings: hasAccess(['Admin / Owner', 'Owner']),
+    hiddenFeatures: hiddenFeatureKey ? hiddenFeatureKey.split(',') : []
+  }), [role, isHeadBarUser, isSuperAdmin, isTenant, basePath, rawRole, hiddenFeatureKey]);
 
   // Satu penentu menu aktif untuk judul halaman, sidebar, dan drawer ponsel.
   const flatItems = sidebarGroups.flatMap((g) => g.items || []);
@@ -964,6 +971,8 @@ export default function DashboardLayout() {
             </div>
           )}
         </header>
+
+        {isTenant && <PlanBanner basePath={basePath} enabled={isTenant} />}
 
         <section data-tour="main-workspace" className="flex-1 overflow-y-auto pb-24 lg:pb-6 relative p-3 md:p-8 pb-32 md:pb-16">
           <AnimatePresence mode="wait">
