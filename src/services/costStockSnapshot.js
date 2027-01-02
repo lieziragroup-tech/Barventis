@@ -1,4 +1,4 @@
-// Stok awal dan stok akhir untuk rumus HPP (Stok Awal + Belanja - Stok Akhir).
+// Stok awal dan stok akhir untuk rumus HPP (lihat hppFormula.js).
 // Keduanya harus menggambarkan akhir bulan yang benar dan lokasi yang sama; kalau tidak, HPP tidak dihitung.
 
 /** Closing harian dianggap mewakili akhir periode bila tanggalnya dalam sekian hari terakhir. */

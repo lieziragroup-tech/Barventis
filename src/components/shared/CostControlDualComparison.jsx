@@ -12,6 +12,7 @@ export default function CostControlDualComparison({
   period = '2026-08',
   openingStock = 0,
   totalPembelian = 0,
+  kirimanBersih = 0,
   closingStock = 0,
   pemakaianByStokan = 0,
   actualDailyUsageCost = 0,
@@ -55,9 +56,9 @@ export default function CostControlDualComparison({
 
   const effectiveStokanUsage = useMemo(() => {
     if (Number(pemakaianByStokan) > 0) return Number(pemakaianByStokan);
-    const calc = Number(openingStock) + Number(totalPembelian) - Number(closingStock);
+    const calc = Number(openingStock) + Number(totalPembelian) + Number(kirimanBersih) - Number(closingStock);
     return calc > 0 ? calc : 0;
-  }, [pemakaianByStokan, openingStock, totalPembelian, closingStock]);
+  }, [pemakaianByStokan, openingStock, totalPembelian, kirimanBersih, closingStock]);
 
   const totalAdjustmentsNominal = useMemo(
     () => adjustments.reduce((acc, a) => acc + (Number(a.estimated_cost) || 0), 0),
@@ -128,7 +129,7 @@ export default function CostControlDualComparison({
             </h3>
           </div>
           <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', margin: 0 }}>
-            Pemakaian dari hitung stok = stok awal + pembelian - stok akhir. Buffet, event, dan compliment dihitung terpisah.
+            Pemakaian dari hitung stok = stok awal + pembelian + kiriman masuk - kiriman keluar - stok akhir. Buffet, event, dan compliment dihitung terpisah.
           </p>
         </div>
         <span style={{
@@ -172,7 +173,7 @@ export default function CostControlDualComparison({
             {!isUnknown && <>Rasio Kotor (Sebelum Dikurangi Buffet/Comp): {stokanRawCostPct.toFixed(2)}%</>}
           </div>
           <div style={{ fontSize: '0.73rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
-            Rumus: SO Awal (Resto+Central) + Pembelian Bulan Ini &minus; SO Akhir (Resto+Central).
+            Stok Resto dan Central dihitung bersama.
           </div>
         </div>
 

@@ -142,3 +142,20 @@ it('ekspor menulis belum bisa dihitung, bukan Rp0', async () => {
   expect(value('Total F&B Cost %')).toBe('Belum bisa dihitung');
   expect(value('Status')).toBe('BELUM BISA DINILAI');
 });
+
+it('rumus dan ekspor menyebut kiriman antar cabang hanya bila ada', async () => {
+  await show({});
+  expect(screen.getByTestId('hpp-formula').textContent).not.toContain('Kiriman');
+  cleanup();
+
+  // Tanpa kiriman masuk, rumusnya negatif: 1.000 + 0 - 3.000.
+  await show({ opening_stock: 1000, closing_stock: 3000, purchases: 0, transfers_in: 5000, transfers_out: 500, total_cogs: 2500 });
+  expect(screen.getByTestId('hpp-formula').textContent).toMatch(/\+ Kiriman Masuk Rp\s?5\.000- Kiriman Keluar Rp\s?500/);
+  expect(screen.queryByTestId('hpp-negative-warning')).toBeNull();
+  fireEvent.click(screen.getByText('Ekspor Laporan'));
+  fireEvent.click(screen.getAllByText(/Excel/i)[0]);
+  await waitFor(() => expect(state.exported).not.toBeNull());
+  const rows = state.exported.sheets[0].rows;
+  expect(rows.find(r => r.Item === 'Kiriman Masuk dari Cabang Lain').Value).toBe(5000);
+  expect(rows.find(r => r.Item === 'Kiriman Keluar ke Cabang Lain').Value).toBe(500);
+});

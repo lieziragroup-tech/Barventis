@@ -1,6 +1,7 @@
 // UMATIS Serverless API Service Client for Supabase Backend Integration
 import { supabase, isAdminRole } from '../lib/supabase';
 import { latestFilledPerLocation, pickOpnameForReport } from './pickOpname';
+import { sumInterBranchTransfers } from './hppFormula';
 import { closingWindow, findMissingStock, summarizeEntries } from './costStockSnapshot';
 import { fetchAllRows, SERVER_PAGE_SIZE } from './fetchAllRows';
 import { materialsRepo } from '../data/materialsRepo';
@@ -3672,7 +3673,7 @@ export const api = {
     // 2. Query Transactions for calculations
     let txsQ = supabase
       .from('transactions')
-      .select('type, amount, date, notes, material_id, is_reversed')
+      .select('type, amount, date, notes, material_id, is_reversed, source_module')
       .eq('tenant_id', tenantId)
       .eq('is_reversed', false)
       .gte('date', startDate)
@@ -3755,6 +3756,9 @@ export const api = {
       }
     }
 
+    const { incoming: transfersIn, outgoing: transfersOut } = sumInterBranchTransfers(transactions);
+    const stockAdded = purchasesValuation + transfersIn - transfersOut;
+
     // 3. Stok awal = stok akhir bulan sebelumnya. Closing yang lebih lama tidak dipakai (QA B-01).
     const openingEntries = await loadStockSnapshot({
       ...snapshotContext, year: m === 1 ? year - 1 : year, month: m === 1 ? 12 : m - 1, allowLiveStock: false
@@ -3764,11 +3768,11 @@ export const api = {
     // Tanpa stok awal: hitung mundur dari pemakaian. Selalu ditandai perkiraan, bukan saldo hasil hitungan.
     const openingValuation = openingSnapshotFound
       ? openingEntries.reduce((sum, entry) => sum + entry.value, 0)
-      : Math.max(0, actualDailyUsageCost + wasteValuation + closingValuation - purchasesValuation);
+      : Math.max(0, actualDailyUsageCost + wasteValuation + closingValuation - stockAdded);
     const hppMissingStock = findMissingStock(openingEntries, closingEntries, actualDailyUsageCost > 0);
 
-    // COGS = Opening + Purchases - Closing (Excel SO_BARISTA formula, NO waste deducted)
-    let actualCogs = openingValuation + purchasesValuation - closingValuation;
+    // COGS = Opening + Purchases + kiriman masuk - kiriman keluar - Closing (waste tidak dikurangkan)
+    let actualCogs = openingValuation + stockAdded - closingValuation;
     if (actualCogs < 0) actualCogs = 0;
     const totalCogs = actualCogs;
     const beverageCostPct = salesRevenue > 0 ? (totalCogs / salesRevenue) * 100 : 0.00;
@@ -3788,6 +3792,8 @@ export const api = {
         hpp_missing_stock: hppMissingStock,
         closing_stock_estimated: closingStockEstimated,
         purchases: parseFloat(purchasesValuation.toFixed(2)),
+        transfers_in: parseFloat(transfersIn.toFixed(2)),
+        transfers_out: parseFloat(transfersOut.toFixed(2)),
         closing_stock: parseFloat(closingValuation.toFixed(2)),
         ingredients_cost: parseFloat(cogsIngredientsCost.toFixed(2)),
         overhead_cost: 0.00,

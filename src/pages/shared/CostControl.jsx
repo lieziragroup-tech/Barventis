@@ -154,10 +154,12 @@ export default function CostControl() {
       openingStockEstimated: Boolean(reportData.metrics?.opening_stock_estimated),
       openingStockBackcalculated: Boolean(reportData.metrics?.opening_stock_backcalculated),
       closingStockEstimated: Boolean(reportData.metrics?.closing_stock_estimated),
-      hppFormulaDeficit: hppDeficit(opening, purchases, closing)
+      hppFormulaDeficit: hppDeficit(opening, purchases + (Number(reportData.metrics?.transfers_in) || 0) - (Number(reportData.metrics?.transfers_out) || 0), closing)
     };
   }, [reportData, period]);
   const hasUnallocatedTheory = Number(reportData?.metrics?.theoretical_rows_unallocated) > 0;
+  const transfersIn = Number(reportData?.metrics?.transfers_in) || 0;
+  const transfersOut = Number(reportData?.metrics?.transfers_out) || 0;
   const missingStock = reportData?.metrics?.hpp_missing_stock || null;
   const hppUnknown = Boolean(missingStock) || hppFormulaDeficit > 0;
   const hppIsEstimate = !hppUnknown && (openingStockEstimated || closingStockEstimated);
@@ -243,6 +245,8 @@ export default function CostControl() {
   const prepareSummaryRows = () => [
     { item: openingMissing ? 'Total Stock Awal (Opening)' : openingStockBackcalculated ? 'Total Stock Awal (Opening, perkiraan: dihitung mundur)' : openingStockEstimated ? 'Total Stock Awal (Opening, perkiraan harga)' : 'Total Stock Awal (Opening)', value: openingMissing ? 'Belum dihitung' : openingStock },
     { item: 'Total Pembelian (PO)', value: totalPembelian },
+    { item: 'Kiriman Masuk dari Cabang Lain', value: transfersIn },
+    { item: 'Kiriman Keluar ke Cabang Lain', value: transfersOut },
     { item: closingStockEstimated ? 'Total Stock Akhir (Closing, perkiraan)' : 'Total Stock Akhir (Closing)', value: closingMissing ? 'Belum dihitung' : closingStock },
     { item: 'Total Waste / Kerugian (Spoilage, Broken)', value: wasteValuation },
     { item: hppIsEstimate ? 'Total Pemakaian (COGS Aktual + Overhead, perkiraan)' : 'Total Pemakaian (COGS Aktual + Overhead)', value: hppUnknown ? 'Belum bisa dihitung' : pemakaianBulan },
@@ -481,6 +485,7 @@ export default function CostControl() {
           period={period}
           openingStock={openingStock}
           totalPembelian={totalPembelian}
+          kirimanBersih={transfersIn - transfersOut}
           closingStock={closingStock}
           pemakaianByStokan={pemakaianBulan}
           actualDailyUsageCost={actualDailyUsageCost}
@@ -670,6 +675,8 @@ export default function CostControl() {
                 <span className="font-bold text-[var(--text-secondary)] uppercase">Rumus HPP:</span>
                 <span>Stok Awal <strong>{openingMissing ? 'belum dihitung' : formatIDR(openingStock)}</strong>{!openingMissing && openingStockEstimated && <span className="text-[var(--warning-text)]"> (perkiraan)</span>}</span>
                 <span>+ Belanja <strong>{formatIDR(totalPembelian)}</strong></span>
+                {transfersIn > 0 && <span>+ Kiriman Masuk <strong>{formatIDR(transfersIn)}</strong></span>}
+                {transfersOut > 0 && <span>- Kiriman Keluar <strong>{formatIDR(transfersOut)}</strong></span>}
                 <span>- Stok Akhir <strong>{closingMissing ? 'belum dihitung' : formatIDR(closingStock)}</strong>{closingStockEstimated && <span className="text-[var(--warning-text)]"> (perkiraan)</span>}</span>
                 <span>= HPP <strong style={{ color: hppUnknown ? 'var(--text-secondary)' : 'var(--accent)' }}>{hppUnknown ? 'belum bisa dihitung' : formatIDR(pemakaianBulan)}</strong></span>
                 <span className="text-rose-500">• Limbah: <strong>{formatIDR(wasteValuation)}</strong></span>
@@ -689,7 +696,7 @@ export default function CostControl() {
                 data-testid="hpp-negative-warning"
                 className="mt-2.5 pt-2.5 border-t border-[var(--border)] text-[11px] font-semibold text-rose-600 leading-relaxed"
               >
-                Hasil rumus negatif ({formatIDR(hppFormulaDeficit)}): Stok Akhir lebih besar dari Stok Awal + Belanja, jadi HPP belum bisa dihitung. Periksa hitung stok dan belanja yang belum dicatat.
+                Hasil rumus negatif ({formatIDR(hppFormulaDeficit)}): Stok Akhir lebih besar dari stok yang masuk, jadi HPP belum bisa dihitung. Periksa hitung stok, belanja, dan kiriman yang belum dicatat.
               </div>
             )}
             {showMethodNote && (

@@ -86,6 +86,49 @@ describe('stok awal dan akhir Biaya Bahan', () => {
   });
 });
 
+describe('kiriman antar cabang dalam rumus HPP', () => {
+  const tx = (id, type, amount, extra = {}) => ({ id, tenant_id: T, type, amount, date: '2026-12-05', material_id: 1, is_reversed: false, ...extra });
+  const masuk = tx(11, 'IN', 4000, { source_module: 'inter_branch_receipt' });
+  const keluar = tx(12, 'OUT', 1000, { source_module: 'inter_branch_dispatch' });
+  const stok = days(eod(1, '2026-11-30', 9), eod(2, '2026-12-31', 2));
+
+  it('menambah kiriman masuk dan mengurangi kiriman keluar', async () => {
+    const m = await report('2026-12', { ...stok, transactions: [tx(1, 'PURCHASE_IN', 3000), masuk, keluar] });
+    expect([m.transfers_in, m.transfers_out]).toEqual([4000, 1000]);
+    expect(m.total_cogs).toBe(13000); // 9000 + 3000 + 4000 - 1000 - 2000
+  });
+
+  it('mengenali kiriman keluar bernilai negatif dan catatan lama tanpa penanda', async () => {
+    const m = await report('2026-12', { ...stok, transactions: [
+      tx(1, 'OUT', -1000, { source_module: 'inter_branch_dispatch' }),
+      tx(2, 'IN', 500, { notes: 'Terima Antar Cabang (IBT-1)' }),
+      tx(3, 'OUT', 200, { notes: 'Kirim Antar Cabang (IBT-1)' }),
+    ] });
+    expect([m.transfers_in, m.transfers_out]).toEqual([500, 1200]);
+  });
+
+  it('tidak menghitung transfer dalam cabang, mutasi manual, dan yang dibatalkan', async () => {
+    const m = await report('2026-12', { ...stok, transactions: [
+      tx(1, 'TRANSFER', 333, { source_module: 'transfer', notes: 'Transfer [CENTRAL ➔ RESTO] IN' }),
+      tx(2, 'TRANSFER_REQUEST', 333), tx(3, 'IN', 333), tx(4, 'OUT', 333),
+      tx(5, 'IN', 333, { source_module: 'manual_in', notes: 'Terima Antar Cabang (salah tulis)' }),
+      { ...masuk, is_reversed: true },
+    ] });
+    expect([m.transfers_in, m.transfers_out]).toEqual([0, 0]);
+    expect(m.total_cogs).toBe(7000);
+  });
+
+  it('ikut memperhitungkan kiriman saat stok awal dihitung mundur', async () => {
+    const closing = eod(2, '2026-12-31', 2);
+    const m = await report('2026-12', {
+      daily_inventories: [closing.header], daily_inventory_items: [{ ...closing.item, usage_value: 6000 }],
+      transactions: [tx(1, 'PURCHASE_IN', 3000), masuk, keluar],
+    });
+    expect(m.opening_stock).toBe(2000); // 6000 + 2000 - 3000 - 4000 + 1000
+    expect(m.total_cogs).toBe(6000);
+  });
+});
+
 it('jendela closing: akhir bulan lewat, atau hari ini untuk bulan berjalan', () => {
   expect(closingWindow(2026, 12, '2027-01-20')).toEqual({ from: '2026-12-29', to: '2026-12-31' });
   expect(closingWindow(2027, 1, '2027-01-20')).toEqual({ from: '2027-01-18', to: '2027-01-20' });
