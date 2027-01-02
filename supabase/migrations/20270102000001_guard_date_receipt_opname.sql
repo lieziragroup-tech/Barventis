@@ -1,3 +1,4 @@
+-- Diterapkan ke database live 2 Jan 2027 sebagai 20270102045806 guard_date_receipt_opname.
 -- Penjaga server untuk tiga aturan yang sudah berlaku di aplikasi sejak rilis eaeab93 (QA B-02, B-03, B-05):
 --   1) stok harian tidak boleh bertanggal setelah hari ini;
 --   2) jumlah diterima antar cabang tidak boleh melebihi jumlah dikirim;
