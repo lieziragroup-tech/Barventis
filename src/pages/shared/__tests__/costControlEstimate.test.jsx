@@ -5,10 +5,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter } from 'react-router-dom';
 import CostControl from '../CostControl';
 
-const state = vi.hoisted(() => ({ metrics: {}, exported: null }));
+const state = vi.hoisted(() => ({ metrics: {}, exported: null, transactions: [] }));
 vi.mock('../../../services/api', () => ({
   api: {
-    getCostControlReport: async () => ({ transactions: [], detailed_opname_items: [], metrics: state.metrics }),
+    getCostControlReport: async () => ({ transactions: state.transactions, detailed_opname_items: [], metrics: state.metrics }),
     getMultiBranchSummary: async () => [],
   },
 }));
@@ -40,7 +40,7 @@ const show = async (metrics) => {
 };
 const text = () => document.body.textContent;
 
-afterEach(() => { cleanup(); localStorage.clear(); });
+afterEach(() => { cleanup(); localStorage.clear(); state.transactions = []; });
 
 it('menjelaskan stok awal hasil hitung mundur dan tidak menampilkan selisih nol sebagai bukti', async () => {
   await show({ opening_stock_estimated: true, opening_stock_backcalculated: true });
@@ -88,4 +88,57 @@ it('ringkasan ekspor membawa tanda yang sama', async () => {
   const rows = state.exported.sheets[0].rows;
   expect(rows.map(r => r.Item)).toContain('Total Stock Awal (Opening, perkiraan: dihitung mundur)');
   expect(rows.find(r => r.Item === 'Sisa Selisih Setelah Pemakaian Harian dan Waste').Value).toBe('Belum bisa dinilai');
+});
+
+const sale = () => {
+  const now = new Date();
+  const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+  return [{ type: 'POS_SALE', amount: 100000000, date }];
+};
+
+it('tidak menampilkan persentase atau centang hijau bila stok awal belum dihitung', async () => {
+  state.transactions = sale();
+  await show({ opening_stock_estimated: true, opening_stock_backcalculated: true, closing_stock_estimated: true, total_cogs: null, hpp_missing_stock: { opening: ['CENTRAL', 'RESTO'], closing: [] } });
+
+  expect(screen.getByTestId('hpp-missing-note').textContent).toMatch(/Belum ada hitung stok Central dan Resto di akhir/);
+  expect(screen.getByTestId('cost-ratio').textContent).toBe('Belum bisa dihitung');
+  expect(screen.queryByTestId('ratio-safe')).toBeNull();
+  expect(screen.getByTestId('hpp-formula').textContent).toContain('Stok Awal belum dihitung');
+  expect(screen.getByTestId('hpp-formula').textContent).toContain('= HPP belum bisa dihitung');
+  expect(screen.queryByTestId('opening-estimate-note')).toBeNull();
+  expect(text()).not.toMatch(/Rasio Kotor|Selisih vs 27%/);
+});
+
+it('hasil rumus negatif tidak dinilai aman', async () => {
+  state.transactions = sale();
+  await show({ opening_stock: 10, purchases: 0, closing_stock: 100000, total_cogs: 0 });
+
+  expect(screen.getByTestId('hpp-negative-warning')).toBeTruthy();
+  expect(screen.getByTestId('cost-ratio').textContent).toBe('Belum bisa dihitung');
+  expect(screen.queryByTestId('ratio-safe')).toBeNull();
+});
+
+it('tanpa penjualan, rasio 0% tidak dinilai aman', async () => {
+  await show({});
+  expect(screen.getByTestId('cost-ratio').textContent).toBe('Belum ada penjualan');
+  expect(screen.queryByTestId('ratio-safe')).toBeNull();
+});
+
+it('data lengkap di bawah 27% tetap bercentang hijau', async () => {
+  state.transactions = [...sale(), { ...sale()[0], type: 'PURCHASE_IN', amount: 23457978 }];
+  await show({ total_cogs: 26686183 });
+  expect(screen.getByTestId('cost-ratio').textContent).toBe('26.69%');
+  expect(screen.getByTestId('ratio-safe')).toBeTruthy();
+});
+
+it('ekspor menulis belum bisa dihitung, bukan Rp0', async () => {
+  await show({ opening_stock_backcalculated: true, opening_stock_estimated: true, total_cogs: null, hpp_missing_stock: { opening: ['RESTO'], closing: ['RESTO'] } });
+  fireEvent.click(screen.getByText('Ekspor Laporan'));
+  fireEvent.click(screen.getAllByText(/Excel/i)[0]);
+  await waitFor(() => expect(state.exported).not.toBeNull());
+  const value = (item) => state.exported.sheets[0].rows.find(r => r.Item === item)?.Value;
+  expect(value('Total Stock Awal (Opening)')).toBe('Belum dihitung');
+  expect(value('Total Pemakaian (COGS Aktual + Overhead)')).toBe('Belum bisa dihitung');
+  expect(value('Total F&B Cost %')).toBe('Belum bisa dihitung');
+  expect(value('Status')).toBe('BELUM BISA DINILAI');
 });

@@ -18,6 +18,7 @@ export default function CostControlDualComparison({
   theoreticalCogsCost = 0,
   totalSalesBeverage = 0,
   isEstimate = false,
+  isUnknown = false,
   openingBackcalculated = false,
   canEdit = false
 }) {
@@ -164,28 +165,28 @@ export default function CostControlDualComparison({
           <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
             2. Pemakaian By Data Stokan (Rumus SO){isEstimate && <EstimateTag />}
           </div>
-          <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#d97706', marginTop: '6px' }}>
-            {formatIDR(effectiveStokanUsage)}
+          <div style={{ fontSize: '1.35rem', fontWeight: 800, color: isUnknown ? 'var(--text-secondary)' : '#d97706', marginTop: '6px' }}>
+            {isUnknown ? 'Belum bisa dihitung' : formatIDR(effectiveStokanUsage)}
           </div>
           <div style={{ fontSize: '0.78rem', color: '#d97706', fontWeight: 700, marginTop: '4px' }}>
-            Rasio Kotor (Sebelum Dikurangi Buffet/Comp): {stokanRawCostPct.toFixed(2)}%
+            {!isUnknown && <>Rasio Kotor (Sebelum Dikurangi Buffet/Comp): {stokanRawCostPct.toFixed(2)}%</>}
           </div>
           <div style={{ fontSize: '0.73rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
             Rumus: SO Awal (Resto+Central) + Pembelian Bulan Ini &minus; SO Akhir (Resto+Central).
           </div>
         </div>
 
-        <div style={{ padding: '16px', borderRadius: '12px', background: 'rgba(16,185,129,0.06)', border: '1px solid rgba(16,185,129,0.3)' }}>
+        <div style={{ padding: '16px', borderRadius: '12px', background: isUnknown ? 'var(--bg-secondary)' : 'rgba(16,185,129,0.06)', border: `1px solid ${isUnknown ? 'var(--border)' : 'rgba(16,185,129,0.3)'}` }}>
           <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--success)', textTransform: 'uppercase' }}>
             3. Stokan Bersih Reguler (Setelah Kurangi Buffet/Event/Comp){isEstimate && <EstimateTag />}
           </div>
-          <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--success)', marginTop: '6px' }}>
-            {formatIDR(netStokanForRegularPos)}
+          <div style={{ fontSize: '1.35rem', fontWeight: 800, color: isUnknown ? 'var(--text-secondary)' : 'var(--success)', marginTop: '6px' }}>
+            {isUnknown ? 'Belum bisa dihitung' : formatIDR(netStokanForRegularPos)}
           </div>
           <div style={{ fontSize: '0.78rem', color: 'var(--success)', fontWeight: 700, marginTop: '4px' }}>
-            Rasio Biaya Bahan Bersih: {stokanAdjustedCostPct.toFixed(2)}% {openingBackcalculated
+            {!isUnknown && <>Rasio Biaya Bahan Bersih: {stokanAdjustedCostPct.toFixed(2)}% {openingBackcalculated
               ? '(diturunkan dari input harian, tidak bisa dibandingkan)'
-              : `(Selisih dgn Input Harian: ${formatIDR(reconciledGap)})`}
+              : `(Selisih dgn Input Harian: ${formatIDR(reconciledGap)})`}</>}
           </div>
           <div style={{ fontSize: '0.73rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
             Total Penyesuaian Non-POS (Buffet/Event/Compliment): <strong>{formatIDR(totalAdjustmentsNominal)}</strong>.

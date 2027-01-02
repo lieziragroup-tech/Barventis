@@ -1,6 +1,7 @@
 // UMATIS Serverless API Service Client for Supabase Backend Integration
 import { supabase, isAdminRole } from '../lib/supabase';
 import { latestFilledPerLocation, pickOpnameForReport } from './pickOpname';
+import { closingWindow, findMissingStock, summarizeEntries } from './costStockSnapshot';
 import { fetchAllRows, SERVER_PAGE_SIZE } from './fetchAllRows';
 import { materialsRepo } from '../data/materialsRepo';
 import { resolveInternalRole } from './modules/internalRoles';
@@ -407,6 +408,87 @@ function parsePoMeta(inv) {
     last_wa_supplier: meta.last_wa_supplier || '',
     clean_notes: cleanNotes
   };
+}
+
+// Stok akhir satu bulan, per lokasi: Hitung Stok yang disahkan, lalu Stok Harian terkunci di akhir bulan,
+// lalu (hanya bulan berjalan) stok saat ini.
+async function loadStockSnapshot({ tenantId, branchId, today, year, month, allowLiveStock, materialsById, locationCostMap, unitConversionMap }) {
+  const inBranch = (query) => (branchId ? query.eq('branch_id', branchId) : query);
+  const entries = [];
+  const hasLocation = (location) => entries.some(entry => entry.location === location);
+  const toEntry = (location, item, physicalQty, systemQty) => {
+    const material = materialsById[item.material_id] || null;
+    const cost = locationCostMap[`${item.material_id}:${location}`];
+    const hasSnapshot = item.unit_cost_snapshot !== null && item.unit_cost_snapshot !== undefined;
+    let value = physicalQty * Number(item.unit_cost_snapshot);
+    if (!hasSnapshot) value = cost ? physicalQty * cost.cost : calculateIngredientCost(material, physicalQty, material?.unit, unitConversionMap);
+    return {
+      location, materialId: item.material_id, material, physicalQty, systemQty,
+      value: Number(value) || 0,
+      unitCost: Number(item.unit_cost_snapshot ?? cost?.cost ?? material?.avg_cost ?? 0),
+      estimated: !cost || cost.estimated
+    };
+  };
+
+  const { data: opnames, error: opnamesErr } = await inBranch(supabase
+    .from('stock_opnames').select('id, location, approved_at, created_at')
+    .eq('tenant_id', tenantId).eq('period_month', month).eq('period_year', year).eq('status', 'APPROVED'))
+    .order('approved_at', { ascending: false })
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false });
+  if (opnamesErr) throw new Error('Gagal memuat Hitung Stok untuk Biaya Bahan: ' + opnamesErr.message);
+  if (opnames?.length) {
+    const { data: items, error } = await fetchAllRows(inBranch(supabase
+      .from('stock_opname_items')
+      .select('opname_id, physical_qty, book_qty, material_id, unit_cost_snapshot, valuation_snapshot, valuation_is_estimated')
+      .in('opname_id', opnames.map(o => o.id))));
+    if (error) throw new Error('Gagal memuat rincian Hitung Stok untuk Biaya Bahan: ' + error.message);
+    for (const opname of latestFilledPerLocation(opnames, items)) {
+      for (const item of items.filter(row => row.opname_id === opname.id)) {
+        const entry = toEntry(opname.location || 'RESTO', item, Number(item.physical_qty) || 0, Number(item.book_qty) || 0);
+        if (item.valuation_snapshot !== null && item.valuation_snapshot !== undefined) entry.value = Number(item.valuation_snapshot) || 0;
+        entry.estimated = entry.estimated || Boolean(item.valuation_is_estimated);
+        entries.push(entry);
+      }
+    }
+  }
+
+  const closing = closingWindow(year, month, today);
+  const { data: eodHeaders, error: eodErr } = await inBranch(supabase
+    .from('daily_inventories').select('id, date, location')
+    .eq('tenant_id', tenantId).gte('date', closing.from).lte('date', closing.to).in('status', ['verified', 'closed']))
+    .order('date', { ascending: false });
+  if (eodErr) throw new Error('Gagal memuat Stok Harian untuk Biaya Bahan: ' + eodErr.message);
+  const openHeaders = (eodHeaders || []).filter(header => !hasLocation(header.location || 'RESTO'));
+  if (openHeaders.length) {
+    const { data: items, error } = await fetchAllRows(inBranch(supabase
+      .from('daily_inventory_items')
+      .select('inventory_id, material_id, closing_qty, book_qty_before_close, out_qty, unit_cost_snapshot')
+      .eq('tenant_id', tenantId).in('inventory_id', openHeaders.map(h => h.id))));
+    if (error) throw new Error('Gagal memuat rincian Stok Harian untuk Biaya Bahan: ' + error.message);
+    for (const header of latestFilledPerLocation(openHeaders, (items || []).map(row => ({ opname_id: row.inventory_id })))) {
+      for (const item of items.filter(row => row.inventory_id === header.id)) {
+        const qty = Number(item.closing_qty) || 0;
+        const systemQty = item.book_qty_before_close == null ? qty : (Number(item.book_qty_before_close) || 0) - (Number(item.out_qty) || 0);
+        entries.push(toEntry(header.location || 'RESTO', item, qty, systemQty));
+      }
+    }
+  }
+
+  if (allowLiveStock) {
+    const { data: materials, error } = await fetchAllRows(inBranch(supabase
+      .from('materials').select('*').eq('tenant_id', tenantId).eq('is_active', true)));
+    if (error) throw error;
+    for (const [location, column] of [['RESTO', 'qty_resto'], ['CENTRAL', 'qty_central']]) {
+      if (hasLocation(location)) continue;
+      for (const material of materials || []) {
+        const qty = Number(material[column]) || 0;
+        if (qty === 0 && location === 'CENTRAL') continue;
+        entries.push({ ...toEntry(location, { material_id: material.id }, qty, qty), estimated: true });
+      }
+    }
+  }
+  return entries;
 }
 
 async function fetchExpectedUsageRange(tenantId, branchId, startDate, endDate) {
@@ -3572,19 +3654,6 @@ export const api = {
     ]);
     const materialsByIdForCc = Object.fromEntries((allMaterialsForCc || []).map(mat => [mat.id, mat]));
 
-    let thisOpnamesQ = supabase
-      .from('stock_opnames')
-      .select('id, location, approved_at, created_at')
-      .eq('tenant_id', tenantId)
-      .eq('period_month', m)
-      .eq('period_year', year)
-      .eq('status', 'APPROVED');
-    if (branchId) thisOpnamesQ = thisOpnamesQ.eq('branch_id', branchId);
-    const { data: rawThisOpnames, error: thisOpnamesErr } = await thisOpnamesQ
-      .order('approved_at', { ascending: false })
-      .order('created_at', { ascending: false })
-      .order('id', { ascending: false });
-    if (thisOpnamesErr) throw thisOpnamesErr;
     let locCostQ = supabase
       .from('material_location_costs')
       .select('material_id, location, average_unit_cost, is_opening_estimated')
@@ -3594,195 +3663,11 @@ export const api = {
     if (locationCostErr && locationCostErr.code !== 'PGRST205') throw locationCostErr;
     const locationCostMap = Object.fromEntries((locationCostRows || []).map(c => [`${c.material_id}:${c.location}`, { cost: Number(c.average_unit_cost) || 0, estimated: Boolean(c.is_opening_estimated) }]));
 
-    let closingValuation = 0.00;
-    let categoryValuation = [];
-    let hasThisMonthOpname = false;
-    let hasThisMonthEodClose = false;
-    let closingStockEstimated = false;
-    let detailedOpnameItems = [];
-
-    if (rawThisOpnames?.length) {
-      const opnameIds = rawThisOpnames.map(o => o.id);
-      let opnameItemsQ = supabase
-        .from('stock_opname_items')
-        .select('opname_id, physical_qty, book_qty, material_id, unit_cost_snapshot, valuation_snapshot, valuation_is_estimated')
-        .in('opname_id', opnameIds);
-      if (branchId) opnameItemsQ = opnameItemsQ.eq('branch_id', branchId);
-      const { data: rawOpnameItems, error: opnameItemsErr } = await fetchAllRows(opnameItemsQ);
-      if (opnameItemsErr) throw opnameItemsErr;
-      const thisOpnames = latestFilledPerLocation(rawThisOpnames, rawOpnameItems);
-      const opnameLocationById = Object.fromEntries(thisOpnames.map(o => [o.id, o.location || 'RESTO']));
-      const opnameItems = (rawOpnameItems || [])
-        .filter(it => opnameLocationById[it.opname_id])
-        .map(it => ({ ...it, materials: materialsByIdForCc[it.material_id] || null }));
-
-      if (opnameItems && opnameItems.length > 0) {
-        hasThisMonthOpname = true;
-        const matValuationMap = {};
-        
-        opnameItems.forEach(item => {
-          const matId = item.material_id;
-          const physicalQty = parseFloat(item.physical_qty || 0);
-          const bookQty = parseFloat(item.book_qty || 0);
-          const loc = opnameLocationById[item.opname_id] || 'RESTO';
-          const costEntry = locationCostMap[`${matId}:${loc}`];
-          if (Boolean(item.valuation_is_estimated) || (!costEntry || costEntry.estimated)) closingStockEstimated = true;
-          const price = Number(item.unit_cost_snapshot ?? costEntry?.cost ?? item.materials?.avg_cost ?? 0);
-          const snapshotValue = Number(item.valuation_snapshot);
-          const val = Number.isFinite(snapshotValue) && item.valuation_snapshot !== null
-            ? snapshotValue
-            : (Number.isFinite(Number(item.unit_cost_snapshot)) && item.unit_cost_snapshot !== null
-              ? physicalQty * Number(item.unit_cost_snapshot)
-              : (costEntry ? physicalQty * costEntry.cost : calculateIngredientCost(item.materials, physicalQty, item.materials?.unit, unitConversionMap)));
-          const cat = item.materials?.category || 'Lain-lain';
-
-          if (!matValuationMap[matId]) {
-            matValuationMap[matId] = {
-              name: item.materials?.name || 'Unknown',
-              unit: item.materials?.unit || '-',
-              full_pack: item.materials?.full_pack || '-',
-              supplier: item.materials?.supplier || '-',
-              systemQty: 0,
-              physicalQty: 0,
-              val: 0,
-              price,
-              valuationEstimated: Boolean(item.valuation_is_estimated) || (!costEntry || costEntry.estimated),
-              cat
-            };
-          }
-          matValuationMap[matId].systemQty += bookQty;
-          matValuationMap[matId].physicalQty += physicalQty;
-          matValuationMap[matId].val += val;
-          matValuationMap[matId].valuationEstimated = matValuationMap[matId].valuationEstimated || Boolean(item.valuation_is_estimated) || (!costEntry || costEntry.estimated);
-        });
-
-        // Build detailed list
-        detailedOpnameItems = Object.values(matValuationMap).map(m => ({
-          name: m.name,
-          category: m.cat,
-          unit: m.unit,
-          full_pack: m.full_pack,
-          systemQty: m.systemQty,
-          physicalQty: m.physicalQty,
-          variance: m.physicalQty - m.systemQty,
-          price: m.price,
-          totalValuation: m.val,
-          valuationEstimated: Boolean(m.valuationEstimated),
-          supplier: m.supplier
-        }));
-        // Sort by category then name
-        detailedOpnameItems.sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
-
-        const categoryGroup = {};
-        for (const item of Object.values(matValuationMap)) {
-          closingValuation += item.val;
-          categoryGroup[item.cat] = (categoryGroup[item.cat] || 0) + item.val;
-        }
-
-        categoryValuation = Object.entries(categoryGroup).map(([name, value]) => ({
-          name,
-          value: parseFloat(value.toFixed(2))
-        }));
-      }
-    }
-
-    if (!hasThisMonthOpname) {
-      let eodClosingQ = supabase
-        .from('daily_inventories')
-        .select('id, date, location')
-        .eq('tenant_id', tenantId)
-        .gte('date', startDate)
-        .lte('date', endDate)
-        .in('status', ['verified', 'closed']);
-      if (branchId) eodClosingQ = eodClosingQ.eq('branch_id', branchId);
-      const { data: eodClosingHeaders, error: eodClosingErr } = await eodClosingQ
-        .order('date', { ascending: false });
-      if (eodClosingErr) throw eodClosingErr;
-      const latestEodByLocation = {};
-      for (const header of (eodClosingHeaders || [])) {
-        if (!latestEodByLocation[header.location]) latestEodByLocation[header.location] = header;
-      }
-      const latestEodHeaders = Object.values(latestEodByLocation);
-      if (latestEodHeaders.length) {
-        let eodItemsQ = supabase
-          .from('daily_inventory_items')
-          .select('inventory_id, material_id, closing_qty, book_qty_before_close, out_qty, unit_cost_snapshot')
-          .eq('tenant_id', tenantId)
-          .in('inventory_id', latestEodHeaders.map(h => h.id));
-        if (branchId) eodItemsQ = eodItemsQ.eq('branch_id', branchId);
-        const { data: rawEodItems, error: eodItemErr } = await fetchAllRows(eodItemsQ);
-        const eodItems = (rawEodItems || []).map(it => ({ ...it, materials: materialsByIdForCc[it.material_id] || null }));
-        if (eodItemErr) throw eodItemErr;
-        if (eodItems?.length) {
-          hasThisMonthEodClose = true;
-          const headerLocationById = Object.fromEntries(latestEodHeaders.map(h => [h.id, h.location]));
-          const matMap = {};
-          for (const item of eodItems) {
-            const matId = item.material_id;
-            const mat = item.materials || {};
-            const location = headerLocationById[item.inventory_id] || 'RESTO';
-            const qty = Number(item.closing_qty) || 0;
-            const systemQty = item.book_qty_before_close == null
-              ? qty
-              : (Number(item.book_qty_before_close) || 0) - (Number(item.out_qty) || 0);
-            const costEntry = locationCostMap[`${matId}:${location}`];
-            if (!costEntry || costEntry.estimated) closingStockEstimated = true;
-            const unitCost = item.unit_cost_snapshot != null
-              ? Number(item.unit_cost_snapshot) || 0
-              : (costEntry?.cost ?? Number(mat.avg_cost ?? 0));
-            const value = qty * unitCost;
-            if (!matMap[matId]) matMap[matId] = {
-              name: mat.name || `Material #${matId}`, category: mat.category || 'Lain-lain',
-              unit: mat.unit || '-', full_pack: mat.full_pack || '-', supplier: mat.supplier || '-',
-              systemQty: 0, physicalQty: 0, variance: 0, totalValuation: 0,
-              price: unitCost, valuationEstimated: !costEntry || costEntry.estimated
-            };
-            matMap[matId].systemQty += systemQty;
-            matMap[matId].physicalQty += qty;
-            matMap[matId].variance += qty - systemQty;
-            matMap[matId].totalValuation += value;
-            matMap[matId].valuationEstimated = matMap[matId].valuationEstimated || (!costEntry || costEntry.estimated);
-          }
-          detailedOpnameItems = Object.values(matMap).sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
-          const categoryGroup = {};
-          for (const item of detailedOpnameItems) {
-            closingValuation += item.totalValuation;
-            categoryGroup[item.category] = (categoryGroup[item.category] || 0) + item.totalValuation;
-          }
-          categoryValuation = Object.entries(categoryGroup).map(([name, value]) => ({ name, value: Number(value.toFixed(2)) }));
-        }
-      }
-
-      if (!hasThisMonthEodClose) {
-        closingStockEstimated = true;
-        let matsQ = supabase
-          .from('materials').select('*').eq('tenant_id', tenantId).eq('is_active', true);
-        if (branchId) matsQ = matsQ.eq('branch_id', branchId);
-        const { data: materials, error: materialsErr } = await fetchAllRows(matsQ);
-        if (materialsErr) throw materialsErr;
-        const categoryGroup = {};
-        for (const mat of (materials || [])) {
-          const price = parseFloat(mat.avg_cost ?? mat.price ?? 0);
-          const restoQty = Number(mat.qty_resto) || 0;
-          const centralQty = Number(mat.qty_central) || 0;
-          const restoCost = locationCostMap[`${mat.id}:RESTO`];
-          const centralCost = locationCostMap[`${mat.id}:CENTRAL`];
-          const qtySistem = restoQty + centralQty;
-          const val = (restoCost ? restoQty * restoCost.cost : calculateIngredientCost(mat, restoQty, mat.unit, unitConversionMap))
-            + (centralCost ? centralQty * centralCost.cost : calculateIngredientCost(mat, centralQty, mat.unit, unitConversionMap));
-          closingValuation += val;
-          const cat = mat.category || 'Lain-lain';
-          categoryGroup[cat] = (categoryGroup[cat] || 0) + val;
-          detailedOpnameItems.push({
-            name: mat.name, category: cat, unit: mat.unit, full_pack: mat.full_pack,
-            systemQty: qtySistem, physicalQty: qtySistem, variance: 0, price,
-            totalValuation: val, valuationEstimated: true, supplier: mat.supplier || '-'
-          });
-        }
-        detailedOpnameItems.sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
-        categoryValuation = Object.entries(categoryGroup).map(([name, value]) => ({ name, value: Number(value.toFixed(2)) }));
-      }
-    }
+    const today = todayWIB();
+    const snapshotContext = { tenantId, branchId, today, materialsById: materialsByIdForCc, locationCostMap, unitConversionMap };
+    const closingEntries = await loadStockSnapshot({ ...snapshotContext, year, month: m, allowLiveStock: today >= startDate && today <= endDate });
+    const { items: detailedOpnameItems, categories: categoryValuation, total: closingValuation } = summarizeEntries(closingEntries);
+    const closingStockEstimated = closingEntries.some(entry => entry.estimated);
 
     // 2. Query Transactions for calculations
     let txsQ = supabase
@@ -3870,103 +3755,17 @@ export const api = {
       }
     }
 
-    // 3. Opening Stock: Query last month's opname or use derivation as fallback
-    const prevMonth = m === 1 ? 12 : m - 1;
-    const prevYear = m === 1 ? year - 1 : year;
-    // FIX 2026-09 (QA finding, sama seperti closing valuation di atas): filter
-    // status APPROVED supaya fallback derivation di bawah tidak dipicu secara
-    // keliru hanya karena ada draft opname bulan lalu yang belum di-submit.
-    let prevOpnamesQ = supabase
-      .from('stock_opnames')
-      .select('id, location, approved_at, created_at')
-      .eq('tenant_id', tenantId)
-      .eq('period_month', prevMonth)
-      .eq('period_year', prevYear)
-      .eq('status', 'APPROVED');
-    if (branchId) prevOpnamesQ = prevOpnamesQ.eq('branch_id', branchId);
-    const { data: rawPrevOpnames, error: prevOpnamesErr } = await prevOpnamesQ
-      .order('approved_at', { ascending: false })
-      .order('created_at', { ascending: false })
-      .order('id', { ascending: false });
-    if (prevOpnamesErr) throw prevOpnamesErr;
-
-    let openingValuation = 0;
-    let openingStockEstimated = false;
-    let openingSnapshotFound = false;
-    if (rawPrevOpnames?.length) {
-      const prevOpnameIds = rawPrevOpnames.map(o => o.id);
-      let prevItemsQ = supabase
-        .from('stock_opname_items')
-        .select('opname_id, physical_qty, material_id, unit_cost_snapshot, valuation_snapshot, valuation_is_estimated')
-        .in('opname_id', prevOpnameIds);
-      if (branchId) prevItemsQ = prevItemsQ.eq('branch_id', branchId);
-      const { data: rawPrevOpnameItems, error: prevItemsErr } = await fetchAllRows(prevItemsQ);
-      if (prevItemsErr) throw prevItemsErr;
-      const prevOpnames = latestFilledPerLocation(rawPrevOpnames, rawPrevOpnameItems);
-      const prevLocationById = Object.fromEntries(prevOpnames.map(o => [o.id, o.location || 'RESTO']));
-      const prevOpnameItems = (rawPrevOpnameItems || [])
-        .filter(it => prevLocationById[it.opname_id])
-        .map(it => ({ ...it, materials: materialsByIdForCc[it.material_id] || null }));
-      if (prevOpnameItems.length) {
-        openingValuation = prevOpnameItems.reduce((sum, item) => {
-          const qty = Number(item.physical_qty) || 0;
-          const priorLocationCost = locationCostMap[`${item.material_id}:${prevLocationById[item.opname_id] || 'RESTO'}`];
-          if (Boolean(item.valuation_is_estimated) || (!priorLocationCost || priorLocationCost.estimated)) openingStockEstimated = true;
-          if (item.valuation_snapshot !== null && item.valuation_snapshot !== undefined) return sum + (Number(item.valuation_snapshot) || 0);
-          if (item.unit_cost_snapshot !== null && item.unit_cost_snapshot !== undefined) return sum + qty * (Number(item.unit_cost_snapshot) || 0);
-          const locationCost = locationCostMap[`${item.material_id}:${prevLocationById[item.opname_id] || 'RESTO'}`];
-          return sum + (locationCost ? qty * locationCost.cost : calculateIngredientCost(item.materials, qty, item.materials?.unit, unitConversionMap));
-        }, 0);
-        openingSnapshotFound = true;
-      }
-    }
-
-    if (!openingSnapshotFound) {
-      let priorEodQ = supabase
-        .from('daily_inventories')
-        .select('id, date, location')
-        .eq('tenant_id', tenantId)
-        .lt('date', startDate)
-        .in('status', ['verified', 'closed']);
-      if (branchId) priorEodQ = priorEodQ.eq('branch_id', branchId);
-      const { data: priorEodHeaders, error: priorEodErr } = await priorEodQ.order('date', { ascending: false });
-      if (priorEodErr) throw priorEodErr;
-      const latestPriorByLocation = {};
-      for (const header of (priorEodHeaders || [])) {
-        if (!latestPriorByLocation[header.location]) latestPriorByLocation[header.location] = header;
-      }
-      const priorHeaders = Object.values(latestPriorByLocation);
-      if (priorHeaders.length) {
-        let priorItemsQ = supabase
-          .from('daily_inventory_items')
-          .select('inventory_id, material_id, closing_qty, unit_cost_snapshot')
-          .eq('tenant_id', tenantId)
-          .in('inventory_id', priorHeaders.map(h => h.id));
-        if (branchId) priorItemsQ = priorItemsQ.eq('branch_id', branchId);
-        const { data: rawPriorItems, error: priorItemsErr } = await fetchAllRows(priorItemsQ);
-        const priorItems = (rawPriorItems || []).map(it => ({ ...it, materials: materialsByIdForCc[it.material_id] || null }));
-        if (priorItemsErr) throw priorItemsErr;
-        if (priorItems?.length) {
-          const locationByHeader = Object.fromEntries(priorHeaders.map(h => [h.id, h.location]));
-          openingValuation = priorItems.reduce((sum, item) => {
-            const qty = Number(item.closing_qty) || 0;
-            const priorLocationCost = locationCostMap[`${item.material_id}:${locationByHeader[item.inventory_id] || 'RESTO'}`];
-            if (item.unit_cost_snapshot == null && (!priorLocationCost || priorLocationCost.estimated)) openingStockEstimated = true;
-            if (item.unit_cost_snapshot !== null && item.unit_cost_snapshot !== undefined) return sum + qty * (Number(item.unit_cost_snapshot) || 0);
-            const locationCost = locationCostMap[`${item.material_id}:${locationByHeader[item.inventory_id] || 'RESTO'}`];
-            return sum + (locationCost ? qty * locationCost.cost : calculateIngredientCost(item.materials, qty, item.materials?.unit, unitConversionMap));
-          }, 0);
-          openingSnapshotFound = true;
-        }
-      }
-    }
-
-    if (!openingSnapshotFound) {
-      openingStockEstimated = true;
-      // Estimate only when no prior approved stock count or final EOD exists.
-      // Never silently imply this is an observed opening balance.
-      openingValuation = Math.max(0, actualDailyUsageCost + wasteValuation + closingValuation - purchasesValuation);
-    }
+    // 3. Stok awal = stok akhir bulan sebelumnya. Closing yang lebih lama tidak dipakai (QA B-01).
+    const openingEntries = await loadStockSnapshot({
+      ...snapshotContext, year: m === 1 ? year - 1 : year, month: m === 1 ? 12 : m - 1, allowLiveStock: false
+    });
+    const openingSnapshotFound = openingEntries.length > 0;
+    const openingStockEstimated = !openingSnapshotFound || openingEntries.some(entry => entry.estimated);
+    // Tanpa stok awal: hitung mundur dari pemakaian. Selalu ditandai perkiraan, bukan saldo hasil hitungan.
+    const openingValuation = openingSnapshotFound
+      ? openingEntries.reduce((sum, entry) => sum + entry.value, 0)
+      : Math.max(0, actualDailyUsageCost + wasteValuation + closingValuation - purchasesValuation);
+    const hppMissingStock = findMissingStock(openingEntries, closingEntries, actualDailyUsageCost > 0);
 
     // COGS = Opening + Purchases - Closing (Excel SO_BARISTA formula, NO waste deducted)
     let actualCogs = openingValuation + purchasesValuation - closingValuation;
@@ -3985,13 +3784,15 @@ export const api = {
         opening_stock_estimated: openingStockEstimated,
         // true: tidak ada opname/EOD sebelumnya, angkanya diturunkan dari pemakaian periode ini.
         opening_stock_backcalculated: !openingSnapshotFound,
+        // Lokasi yang belum punya stok awal/akhir. Bila terisi, HPP dan rasio tidak boleh dipakai.
+        hpp_missing_stock: hppMissingStock,
         closing_stock_estimated: closingStockEstimated,
         purchases: parseFloat(purchasesValuation.toFixed(2)),
         closing_stock: parseFloat(closingValuation.toFixed(2)),
         ingredients_cost: parseFloat(cogsIngredientsCost.toFixed(2)),
         overhead_cost: 0.00,
         waste_valuation: parseFloat(wasteValuation.toFixed(2)),
-        total_cogs: parseFloat(totalCogs.toFixed(2)),
+        total_cogs: hppMissingStock ? null : parseFloat(totalCogs.toFixed(2)),
         actual_daily_usage_cost: parseFloat(actualDailyUsageCost.toFixed(2)),
         daily_stock_based_usage_cost: parseFloat(dailyStockBasedUsageCost.toFixed(2)),
         daily_usage_variance_cost: parseFloat(dailyUsageVarianceCost.toFixed(2)),
@@ -3999,13 +3800,13 @@ export const api = {
         theoretical_usage_items: expectedUsageRows?.length || 0,
         theoretical_rows_estimated: theoreticalRowsEstimated,
         theoretical_rows_unallocated: theoreticalRowsUnallocated,
-        reconciliation_difference_after_usage_and_waste: parseFloat((totalCogs - actualDailyUsageCost - wasteValuation).toFixed(2)),
+        reconciliation_difference_after_usage_and_waste: hppMissingStock ? null : parseFloat((totalCogs - actualDailyUsageCost - wasteValuation).toFixed(2)),
         closed_eod_sessions: closedEodHeaders?.length || 0,
         closed_eod_item_rows: closedEodItems.length,
         sales_revenue: parseFloat(salesRevenue.toFixed(2)),
-        beverage_cost_pct: parseFloat(beverageCostPct.toFixed(2)),
+        beverage_cost_pct: hppMissingStock ? null : parseFloat(beverageCostPct.toFixed(2)),
         target_cost_pct: 27.00,
-        status: beverageCostPct <= 27.00 ? 'SAFE' : (beverageCostPct <= 30.00 ? 'WARNING' : 'DANGER')
+        status: hppMissingStock ? 'UNKNOWN' : beverageCostPct <= 27.00 ? 'SAFE' : (beverageCostPct <= 30.00 ? 'WARNING' : 'DANGER')
       },
       category_valuation: categoryValuation,
       detailed_opname_items: detailedOpnameItems
