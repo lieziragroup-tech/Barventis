@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { readBranch } from '../services/readBranch';
 import { fetchAllRows } from '../services/fetchAllRows';
 import { friendlyPlanError } from '../services/planErrors';
 
@@ -146,8 +147,7 @@ function mergeShelfLife(tenantId, items) {
 export const materialsRepo = {
   getAll: async (tenantId, branchId = null) => {
     if (!tenantId) throw new Error("Missing active session.");
-    let query = supabase
-      .from('materials')
+    let query = readBranch('materials', branchId)
       .select('*')
       .eq('tenant_id', tenantId)
       .eq('is_active', true);

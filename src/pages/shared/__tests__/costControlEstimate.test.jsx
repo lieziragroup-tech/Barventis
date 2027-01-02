@@ -9,7 +9,7 @@ const state = vi.hoisted(() => ({ metrics: {}, exported: null, transactions: [] 
 vi.mock('../../../services/api', () => ({
   api: {
     getCostControlReport: async () => ({ transactions: state.transactions, detailed_opname_items: [], metrics: state.metrics }),
-    getMultiBranchSummary: async () => [],
+    getMultiBranchCostSummary: async () => [],
   },
 }));
 vi.mock('../../../services/export/exportAudit', () => ({

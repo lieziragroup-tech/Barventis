@@ -1,7 +1,8 @@
 // UMATIS Serverless API Service Client for Supabase Backend Integration
 import { supabase, isAdminRole } from '../lib/supabase';
 import { latestFilledPerLocation, pickOpnameForReport } from './pickOpname';
-import { sumInterBranchTransfers } from './hppFormula';
+import { hppResult, sumInterBranchTransfers } from './hppFormula';
+import { readBranch } from './readBranch';
 import { closingWindow, findMissingStock, summarizeEntries } from './costStockSnapshot';
 import { fetchAllRows, SERVER_PAGE_SIZE } from './fetchAllRows';
 import { materialsRepo } from '../data/materialsRepo';
@@ -431,16 +432,14 @@ async function loadStockSnapshot({ tenantId, branchId, today, year, month, allow
     };
   };
 
-  const { data: opnames, error: opnamesErr } = await inBranch(supabase
-    .from('stock_opnames').select('id, location, approved_at, created_at')
+  const { data: opnames, error: opnamesErr } = await inBranch(readBranch('stock_opnames', branchId).select('id, location, approved_at, created_at')
     .eq('tenant_id', tenantId).eq('period_month', month).eq('period_year', year).eq('status', 'APPROVED'))
     .order('approved_at', { ascending: false })
     .order('created_at', { ascending: false })
     .order('id', { ascending: false });
   if (opnamesErr) throw new Error('Gagal memuat Hitung Stok untuk Biaya Bahan: ' + opnamesErr.message);
   if (opnames?.length) {
-    const { data: items, error } = await fetchAllRows(inBranch(supabase
-      .from('stock_opname_items')
+    const { data: items, error } = await fetchAllRows(inBranch(readBranch('stock_opname_items', branchId)
       .select('opname_id, physical_qty, book_qty, material_id, unit_cost_snapshot, valuation_snapshot, valuation_is_estimated')
       .in('opname_id', opnames.map(o => o.id))));
     if (error) throw new Error('Gagal memuat rincian Hitung Stok untuk Biaya Bahan: ' + error.message);
@@ -455,15 +454,13 @@ async function loadStockSnapshot({ tenantId, branchId, today, year, month, allow
   }
 
   const closing = closingWindow(year, month, today);
-  const { data: eodHeaders, error: eodErr } = await inBranch(supabase
-    .from('daily_inventories').select('id, date, location')
+  const { data: eodHeaders, error: eodErr } = await inBranch(readBranch('daily_inventories', branchId).select('id, date, location')
     .eq('tenant_id', tenantId).gte('date', closing.from).lte('date', closing.to).in('status', ['verified', 'closed']))
     .order('date', { ascending: false });
   if (eodErr) throw new Error('Gagal memuat Stok Harian untuk Biaya Bahan: ' + eodErr.message);
   const openHeaders = (eodHeaders || []).filter(header => !hasLocation(header.location || 'RESTO'));
   if (openHeaders.length) {
-    const { data: items, error } = await fetchAllRows(inBranch(supabase
-      .from('daily_inventory_items')
+    const { data: items, error } = await fetchAllRows(inBranch(readBranch('daily_inventory_items', branchId)
       .select('inventory_id, material_id, closing_qty, book_qty_before_close, out_qty, unit_cost_snapshot')
       .eq('tenant_id', tenantId).in('inventory_id', openHeaders.map(h => h.id))));
     if (error) throw new Error('Gagal memuat rincian Stok Harian untuk Biaya Bahan: ' + error.message);
@@ -477,8 +474,7 @@ async function loadStockSnapshot({ tenantId, branchId, today, year, month, allow
   }
 
   if (allowLiveStock) {
-    const { data: materials, error } = await fetchAllRows(inBranch(supabase
-      .from('materials').select('*').eq('tenant_id', tenantId).eq('is_active', true)));
+    const { data: materials, error } = await fetchAllRows(inBranch(readBranch('materials', branchId).select('*').eq('tenant_id', tenantId).eq('is_active', true)));
     if (error) throw error;
     for (const [location, column] of [['RESTO', 'qty_resto'], ['CENTRAL', 'qty_central']]) {
       if (hasLocation(location)) continue;
@@ -3655,8 +3651,7 @@ export const api = {
     ]);
     const materialsByIdForCc = Object.fromEntries((allMaterialsForCc || []).map(mat => [mat.id, mat]));
 
-    let locCostQ = supabase
-      .from('material_location_costs')
+    let locCostQ = readBranch('material_location_costs', branchId)
       .select('material_id, location, average_unit_cost, is_opening_estimated')
       .eq('tenant_id', tenantId);
     if (branchId) locCostQ = locCostQ.eq('branch_id', branchId);
@@ -3671,8 +3666,7 @@ export const api = {
     const closingStockEstimated = closingEntries.some(entry => entry.estimated);
 
     // 2. Query Transactions for calculations
-    let txsQ = supabase
-      .from('transactions')
+    let txsQ = readBranch('transactions', branchId)
       .select('type, amount, date, notes, material_id, is_reversed, source_module')
       .eq('tenant_id', tenantId)
       .eq('is_reversed', false)
@@ -3686,8 +3680,7 @@ export const api = {
       materials: tx.material_id ? { category: materialsByIdForCc[tx.material_id]?.category || 'Lain-lain' } : null
     }));
 
-    let eodHeadersQ = supabase
-      .from('daily_inventories')
+    let eodHeadersQ = readBranch('daily_inventories', branchId)
       .select('id, date, location')
       .eq('tenant_id', tenantId)
       .gte('date', startDate)
@@ -3699,8 +3692,7 @@ export const api = {
 
     let closedEodItems = [];
     if (closedEodHeaders?.length) {
-      let eodItemsQ = supabase
-        .from('daily_inventory_items')
+      let eodItemsQ = readBranch('daily_inventory_items', branchId)
         .select('inventory_id, material_id, out_qty, usage_value, unit_cost_snapshot, stock_based_usage_qty, usage_variance_qty, waste_qty')
         .eq('tenant_id', tenantId)
         .in('inventory_id', closedEodHeaders.map(h => h.id));
@@ -5140,8 +5132,7 @@ export const api = {
   },
 
   async _loadUnitConversionMap(tenantId, branchId = null) {
-    let q = supabase
-      .from('unit_conversions')
+    let q = readBranch('unit_conversions', branchId)
       .select('material_id, tenant_id, branch_id, from_unit, to_unit, factor')
       .eq('tenant_id', tenantId);
     if (branchId) q = q.eq('branch_id', branchId);
@@ -7157,6 +7148,29 @@ export const api = {
         food_cost_pct: foodCostPct
       };
     });
+  },
+
+  // HPP tiap cabang dari laporan Biaya Bahan cabang itu sendiri, supaya tabel dan halamannya selalu sama.
+  // ponytail: satu laporan penuh per cabang; pindahkan ke RPC bila tenant punya belasan cabang.
+  getMultiBranchCostSummary: async (period) => {
+    const branches = await api.getMultiBranchSummary(period);
+    return Promise.all(branches.map(async ({ branch_id, branch_name, is_central }) => {
+      const row = { branch_id, branch_name, is_central };
+      try {
+        const { metrics, detailed_opname_items: items } = await api.getCostControlReport(period, branch_id);
+        const { status, hpp, ratio } = hppResult(metrics);
+        return {
+          ...row, hpp, hpp_ratio: ratio, hpp_status: status,
+          hpp_estimated: metrics.opening_stock_estimated || metrics.closing_stock_estimated,
+          opening_backcalculated: metrics.opening_stock_backcalculated,
+          sales: metrics.sales_revenue,
+          closing_stock: metrics.hpp_missing_stock?.closing.length && !items.length ? null : metrics.closing_stock,
+        };
+      } catch (err) {
+        console.warn(`Biaya Bahan cabang ${branch_name} gagal dimuat:`, err);
+        return { ...row, hpp: null, hpp_ratio: null, hpp_status: 'failed', sales: null, closing_stock: null };
+      }
+    }));
   },
 
   uploadPhoto: async (fileBlob, bucket, filename) => {

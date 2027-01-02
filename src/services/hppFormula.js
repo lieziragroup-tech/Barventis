@@ -26,3 +26,11 @@ export function hppDeficit(opening, purchases, closing) {
   const raw = hppFormulaValue(opening, purchases, closing);
   return raw < 0 ? Math.abs(raw) : 0;
 }
+
+/** HPP dan rasio yang boleh ditampilkan dari metrics Biaya Bahan; null berarti belum bisa dihitung. */
+export function hppResult(metrics) {
+  if (metrics.hpp_missing_stock) return { status: 'missing', hpp: null, ratio: null };
+  const stockAdded = (Number(metrics.purchases) || 0) + (Number(metrics.transfers_in) || 0) - (Number(metrics.transfers_out) || 0);
+  if (hppDeficit(metrics.opening_stock, stockAdded, metrics.closing_stock) > 0) return { status: 'negative', hpp: null, ratio: null };
+  return { status: 'ok', hpp: metrics.total_cogs, ratio: metrics.sales_revenue > 0 ? metrics.beverage_cost_pct : null };
+}

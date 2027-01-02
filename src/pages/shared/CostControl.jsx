@@ -15,6 +15,7 @@ import VarianceNotesPanel from '../../components/shared/VarianceNotesPanel';
 import EstimateTag from '../../components/shared/EstimateTag';
 import { resolveDashboardRole, canWriteVarianceNotes } from '../../services/modules/roleBoundaryUtils';
 import { hppDeficit } from '../../services/hppFormula';
+import MultiBranchCostTable from '../../components/shared/MultiBranchCostTable';
 
 const LOCATION_LABEL = { RESTO: 'Resto', CENTRAL: 'Central' };
 const listLocations = (codes) => codes.map(code => LOCATION_LABEL[code] || code).join(' dan ');
@@ -71,7 +72,7 @@ export default function CostControl() {
     if (!canSwitchBranch || branchScope !== 'ALL') return;
     let active = true;
     setLoadingMultiBranch(true);
-    api.getMultiBranchSummary(period)
+    api.getMultiBranchCostSummary(period)
       .then(rows => { if (active) setMultiBranchRows(rows || []); })
       .catch(() => { if (active) setMultiBranchRows([]); })
       .finally(() => { if (active) setLoadingMultiBranch(false); });
@@ -498,80 +499,14 @@ export default function CostControl() {
       </div>
 
       {canSwitchBranch && branchScope === 'ALL' && (
-        <div className="glass-card p-5 mb-6">
-          <div className="flex items-center justify-between mb-3">
-            <div>
-              <h3 className="text-base font-bold text-[var(--text-primary)] m-0">Perbandingan Biaya Bahan Cabang</h3>
-              <p className="text-xs text-[var(--text-secondary)] m-0 mt-0.5">Rekap rasio biaya per outlet bulan ini.</p>
-            </div>
-          </div>
-          {loadingMultiBranch ? (
-            <div className="py-8 text-center text-xs text-[var(--text-muted)]">Memuat ringkasan cabang...</div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="custom-table w-full text-xs">
-                <thead>
-                  <tr>
-                    <th>Cabang</th>
-                    <th>Tipe</th>
-                    <th className="text-right">Penjualan POS</th>
-                    <th className="text-right">HPP Aktual</th>
-                    <th className="text-right">Rasio Biaya %</th>
-                    <th className="text-right">Nilai Stok</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {multiBranchRows.map(row => {
-                    const totalSalesAll = multiBranchRows.reduce((acc, r) => acc + Number(r.pos_sales || 0), 0);
-                    const sharePct = totalSalesAll > 0 ? ((Number(row.pos_sales || 0) / totalSalesAll) * 100).toFixed(1) : '0.0';
-                    return (
-                      <tr
-                        key={row.branch_id}
-                        className="cursor-pointer hover:bg-[var(--bg-tertiary)]/50"
-                        onClick={() => {
-                          switchBranch(row.branch_id);
-                          setBranchScope('ACTIVE');
-                        }}
-                        title="Klik untuk melihat rincian biaya cabang ini"
-                      >
-                        <td className="font-bold text-[var(--text-primary)]">
-                          {row.branch_name}
-                          <span className="ml-2 text-[10px] font-normal text-[var(--text-muted)]">({sharePct}% omzet)</span>
-                        </td>
-                        <td className="text-[var(--text-secondary)]">{row.is_central ? 'Central' : 'Outlet'}</td>
-                        <td className="text-right font-mono tabular-nums">{formatIDR(row.pos_sales || 0)}</td>
-                        <td className="text-right font-mono tabular-nums">{formatIDR(row.actual_cogs || 0)}</td>
-                        <td className="text-right font-mono tabular-nums font-bold" style={{ color: Number(row.food_cost_pct) > 30 ? 'var(--danger)' : 'var(--success)' }}>
-                          {Number(row.food_cost_pct || 0).toFixed(1)}%
-                        </td>
-                        <td className="text-right font-mono tabular-nums">{formatIDR(row.stock_valuation || 0)}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-                {multiBranchRows.length > 0 && (() => {
-                  const sumSales = multiBranchRows.reduce((a, r) => a + Number(r.pos_sales || 0), 0);
-                  const sumCogs = multiBranchRows.reduce((a, r) => a + Number(r.actual_cogs || 0), 0);
-                  const sumStock = multiBranchRows.reduce((a, r) => a + Number(r.stock_valuation || 0), 0);
-                  const avgPct = sumSales > 0 ? (sumCogs / sumSales) * 100 : 0;
-                  return (
-                    <tfoot>
-                      <tr className="font-bold bg-[var(--bg-secondary)] border-t-2 border-[var(--border)]">
-                        <td colSpan={2} className="text-[var(--text-primary)]">TOTAL / GABUNGAN SELURUH CABANG ({multiBranchRows.length} Cabang)</td>
-                        <td className="text-right font-mono tabular-nums text-[var(--text-primary)]">{formatIDR(sumSales)}</td>
-                        <td className="text-right font-mono tabular-nums text-[var(--accent)]">{formatIDR(sumCogs)}</td>
-                        <td className="text-right font-mono tabular-nums" style={{ color: avgPct > 30 ? 'var(--danger)' : 'var(--success)' }}>
-                          {avgPct.toFixed(1)}%
-                        </td>
-                        <td className="text-right font-mono tabular-nums text-[var(--text-primary)]">{formatIDR(sumStock)}</td>
-                      </tr>
-                    </tfoot>
-                  );
-                })()}
-              </table>
-            </div>
-          )}
-        </div>
+        <MultiBranchCostTable
+          rows={multiBranchRows}
+          loading={loadingMultiBranch}
+          onSelect={(branchId) => {
+            switchBranch(branchId);
+            setBranchScope('ACTIVE');
+          }}
+        />
       )}
 
       {loading ? (
