@@ -1030,6 +1030,16 @@ export default function DailyInventory({ category: _category, initialTab, standa
     };
   }, []);
 
+  // Closing tanggal depan membuat closing hari ini ditolak server, jadi tanggalnya tidak boleh dipilih.
+  const handleDateChange = (nextDate) => {
+    if (nextDate > getLocalDateISO()) {
+      setError('Tanggal tidak boleh melewati hari ini.');
+      return;
+    }
+    setError('');
+    setDate(nextDate);
+  };
+
   const handleSave = async () => {
     if (isLocked) return;
     clearTimeout(autoSaveTimerRef.current);
@@ -1450,8 +1460,10 @@ export default function DailyInventory({ category: _category, initialTab, standa
               type="date"
               className="form-control"
               style={{ width: 'auto' }}
+              aria-label="Tanggal stok harian"
               value={date}
-              onChange={e => setDate(e.target.value)}
+              max={getLocalDateISO()}
+              onChange={e => handleDateChange(e.target.value)}
             />
             <label style={{ fontWeight: 600 }}>Lokasi:</label>
             <select

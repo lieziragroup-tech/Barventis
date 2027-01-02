@@ -36,7 +36,7 @@ import Pagination from '../../components/shared/Pagination';
 import MaterialAutocomplete from '../../components/shared/MaterialAutocomplete';
 import useIsMobile from '../../hooks/useIsMobile';
 import { locationService } from '../../services/locationService';
-import { transferItemName, transferItemUnit } from '../../services/transferItemLabel';
+import { isOverReceived, transferItemName, transferItemUnit } from '../../services/transferItemLabel';
 
 const formatTransferRef = (rawId) => {
   const s = String(rawId || '-');
@@ -718,6 +718,12 @@ export default function InterBranchTransfer() {
     if (receivingSaving || !canReceiveBranchShipment(activeUser, receiveModalShipment)) return;
     if (!receiptProofFile) {
       if (showToast) showToast('Unggah foto bukti penerimaan.', 'error');
+      return;
+    }
+    const overItem = (receiveModalShipment.inter_branch_transfer_items || [])
+      .find(it => isOverReceived(receiveQtys[it.id], it.qty_dispatched));
+    if (overItem) {
+      showToast?.(`${transferItemName(overItem)}: jumlah diterima tidak boleh lebih dari yang dikirim (${Number(overItem.qty_dispatched || 0).toLocaleString('id-ID')}).`, 'error');
       return;
     }
     setReceivingSaving(true);
@@ -2351,9 +2357,11 @@ export default function InterBranchTransfer() {
                                 type="number"
                                 step="any"
                                 min="0"
+                                max={dispatched}
                                 required
+                                aria-label={`Jumlah diterima ${transferItemName(it)}`}
                                 className="form-control text-right py-1 px-2 text-xs tabular-nums"
-                                style={{ borderColor: hasVariance ? '#f59e0b' : 'var(--border)' }}
+                                style={{ borderColor: isOverReceived(receivedVal, dispatched) ? 'var(--danger)' : hasVariance ? '#f59e0b' : 'var(--border)' }}
                                 value={receiveQtys[it.id] ?? ''}
                                 onChange={(e) => setReceiveQtys(prev => ({ ...prev, [it.id]: e.target.value }))}
                               />

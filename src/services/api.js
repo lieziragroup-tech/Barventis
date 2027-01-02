@@ -893,6 +893,7 @@ export const api = {
     };
   },
   saveDailyInventory: async (date, items, isClosing, _userId, location = 'RESTO', branchIdArg = null) => {
+    if (date > getLocalDateISO()) throw new Error('Tanggal stok harian tidak boleh melewati hari ini.');
     const tenantId = await requireTenantId();
     const branchId = await requireBranchId(branchIdArg, { requiredForAdmin: true });
     const locUpper = String(location || 'RESTO').toUpperCase();

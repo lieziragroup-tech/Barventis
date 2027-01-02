@@ -7,3 +7,8 @@ export function transferItemName(item, fallback = 'Bahan') {
 export function transferItemUnit(item, fallback = '') {
   return String(item?.unit || item?.materials?.unit || '').trim() || fallback;
 }
+
+// Terima lebih banyak dari kiriman berarti stok bertambah tanpa asal.
+export function isOverReceived(received, dispatched) {
+  return (parseFloat(received) || 0) - (Number(dispatched) || 0) > 0.0001;
+}

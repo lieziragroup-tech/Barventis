@@ -1201,6 +1201,12 @@ input[type='number']::-webkit-outer-spin-button {
     font-size: 16px !important; /* iOS fix */
     padding: 8px 12px !important;
   }
+  /* Kolom berikon: sisakan ruang kiri supaya ikon tidak menimpa tulisan */
+  .form-control[style*="padding-left"],
+  .form-control.pl-9,
+  .form-control.pl-10 {
+    padding-left: 40px !important;
+  }
   
   /* Keep cards comfortable on mobile without breaking custom popovers */
   .glass-card {

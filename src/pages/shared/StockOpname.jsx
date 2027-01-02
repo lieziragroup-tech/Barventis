@@ -3,6 +3,7 @@ import {
   ClipboardCheck, ArrowRight, ShieldCheck,
   Palette, UploadCloud, Search
 } from 'lucide-react';
+import { confirmAction } from '../../utils/confirmDialog';
 import BulkImport from '../../components/BulkImport';
 import { applyOpnameImportRows } from '../../utils/opnameImportApply';
 
@@ -44,6 +45,7 @@ export default function StockOpname({ defaultLocation } = {}) {
   const [periodYear, setPeriodYear] = useState(() => new Date().getFullYear().toString());
   const [opnameItems, setOpnameItems] = useState([]);
   const [, setSignatureData] = useState(null);
+  const [hasSigned, setHasSigned] = useState(false);
   const isDrawing = useRef(false);
   // FT-09.1 Fix: Default to 'ALL' ("Semua Kategori") so user doesn't have to scroll through all categories horizontally
   const [activeCategory, setActiveCategory] = useState('ALL');
@@ -119,9 +121,10 @@ export default function StockOpname({ defaultLocation } = {}) {
   // 4. Digital Signature Pad drawing controls
   useEffect(() => {
     if (step === 4 && canvasRef.current) {
+      setHasSigned(false); // Kanvas selalu kosong saat langkah ini dibuka
       const canvas = canvasRef.current;
       const ctx = canvas.getContext('2d');
-      ctx.strokeStyle = '#ffffff';
+      ctx.strokeStyle = getComputedStyle(canvas).color || '#1c1917';
       ctx.lineWidth = 3;
       ctx.lineCap = 'round';
     }
@@ -162,6 +165,7 @@ export default function StockOpname({ defaultLocation } = {}) {
     ctx.stroke();
     ctx.beginPath();
     ctx.moveTo(x, y);
+    if (/move$/.test(e.type)) setHasSigned(true);
   };
 
   const clearSignature = () => {
@@ -170,6 +174,7 @@ export default function StockOpname({ defaultLocation } = {}) {
       const ctx = canvas.getContext('2d');
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       setSignatureData(null);
+      setHasSigned(false);
     }
   };
 
@@ -185,9 +190,13 @@ export default function StockOpname({ defaultLocation } = {}) {
   // 5. Complete and Commit Opname
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const uncountedItems = opnameItems.filter(item => item.physical_qty === '' || item.physical_qty === null || item.physical_qty === undefined).length;
+  const countedItems = opnameItems.length - uncountedItems;
+
   const handleCommitOpname = async () => {
+    if (isSubmitting || !hasSigned || countedItems === 0) return;
+    if (uncountedItems > 0 && !(await confirmAction(`${uncountedItems} bahan belum dihitung dan akan dianggap sama dengan stok sistem. Tetap simpan?`))) return;
     const confetti = await getConfetti();
-    if (isSubmitting) return;
     setIsSubmitting(true);
     try {
       const currentSignature = saveSignature();
@@ -439,9 +448,12 @@ export default function StockOpname({ defaultLocation } = {}) {
           </div>
 
           {/* Action Row */}
-          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
             <button className="btn btn-secondary" onClick={() => setStep(1)}>Batal</button>
-            <button className="btn btn-primary" onClick={() => setStep(3)}>
+            <span role="status" style={{ marginLeft: 'auto', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+              {countedItems} dari {opnameItems.length} bahan dihitung
+            </span>
+            <button className="btn btn-primary" onClick={() => setStep(3)} disabled={countedItems === 0}>
               Tinjau Selisih <ArrowRight size={16} />
             </button>
           </div>
@@ -457,6 +469,11 @@ export default function StockOpname({ defaultLocation } = {}) {
             <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginTop: '4px' }}>
               Tambahkan catatan untuk bahan yang berselisih.
             </p>
+            {uncountedItems > 0 && (
+              <p role="status" style={{ color: 'var(--warning-text)', fontSize: '0.85rem', fontWeight: 600, marginTop: '8px' }}>
+                {uncountedItems} bahan belum dihitung dan akan dianggap sama dengan stok sistem.
+              </p>
+            )}
           </div>
 
           <div className="table-container" style={{ maxHeight: 'calc(100vh - 420px)', overflowY: 'auto', marginBottom: '24px' }}>
@@ -511,7 +528,7 @@ export default function StockOpname({ defaultLocation } = {}) {
                 {itemsWithVariance.length === 0 && (
                   <tr>
                     <td colSpan="6" style={{ textAlign: 'center', padding: '32px', color: 'var(--success)', fontWeight: 600 }}>
-                      Tidak ada selisih. Semua stok sesuai.
+                      {uncountedItems > 0 ? `Tidak ada selisih pada ${countedItems} bahan yang dihitung.` : 'Tidak ada selisih. Semua stok sesuai.'}
                     </td>
                   </tr>
                 )}
@@ -563,13 +580,13 @@ export default function StockOpname({ defaultLocation } = {}) {
               Hapus TTD
             </button>
             <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '4px' }}>
-              <Palette size={12} /> Kanvas Siap
+              <Palette size={12} /> {hasSigned ? 'Sudah ditandatangani' : 'Belum ditandatangani'}
             </span>
           </div>
 
           <div style={{ display: 'flex', gap: '12px' }}>
             <button className="btn btn-secondary" style={{ flex: 1 }} onClick={() => setStep(3)}>Kembali</button>
-            <button className="btn btn-success" style={{ flex: 2, display: 'flex', gap: '8px', alignItems: 'center', justifyContent: 'center' }} onClick={handleCommitOpname} disabled={isSubmitting}>
+            <button className="btn btn-success" style={{ flex: 2, display: 'flex', gap: '8px', alignItems: 'center', justifyContent: 'center' }} onClick={handleCommitOpname} disabled={isSubmitting || !hasSigned || countedItems === 0}>
               <ShieldCheck size={18} /> {isSubmitting ? 'Menyimpan...' : 'Setujui & Simpan'}
             </button>
           </div>

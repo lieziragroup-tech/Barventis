@@ -1186,7 +1186,7 @@ export default function BeritaAcaraMonthly() {
           </h4>
         </div>
         <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginBottom: '14px' }}>
-          Sesuai kesepakatan rapat stakeholder: karyawan yang baru memecahkan 1 kali atau faktor eksternal (<em>costumer / tukang</em>) diberikan toleransi, sedangkan karyawan yang berulang kali memecahkan alat dievaluasi secara objektif.
+          Karyawan yang baru memecahkan 1 kali atau faktor eksternal (<em>costumer / tukang</em>) diberikan toleransi, sedangkan karyawan yang berulang kali memecahkan alat dievaluasi secara objektif.
         </p>
 
         <div className="table-container">

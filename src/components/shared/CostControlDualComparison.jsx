@@ -123,11 +123,11 @@ export default function CostControlDualComparison({
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
             <Scale size={20} style={{ color: 'var(--accent)' }} />
             <h3 style={{ fontSize: '1.1rem', fontWeight: 800, margin: 0 }}>
-              Komparasi 2 Metode Pemakaian (By Input Harian Head Bar vs By Data Stokan SO) &amp; Penyesuaian Buffet / Event / Compliment
+              Perbandingan Pemakaian: Stok Harian dan Hitung Stok
             </h3>
           </div>
           <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', margin: 0 }}>
-            Sesuai hasil rapat stakeholder: membandingkan <strong>Pemakaian By Input Harian (Daily Inventory)</strong> dengan <strong>Pemakaian By Data Stokan (`SO Awal Resto + Central + Pembelian - SO Akhir Resto - Central`)</strong>, serta memisahkan beban <strong>Buffet, Event, dan Compliment (Harga POS Rp 0)</strong>.
+            Pemakaian dari hitung stok = stok awal + pembelian - stok akhir. Buffet, event, dan compliment dihitung terpisah.
           </p>
         </div>
         <span style={{

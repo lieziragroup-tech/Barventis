@@ -42,3 +42,8 @@ describe('TC-INV-029 Daily Inventory RPC', () => {
     await expect(save(closing)).resolves.toEqual(data);
   });
 });
+
+it('menolak tanggal setelah hari ini sebelum memanggil server', async () => {
+  await expect(api.saveDailyInventory('2099-01-01', [], true, 'operator-a', 'RESTO', 'branch-a'))
+    .rejects.toThrow('tidak boleh melewati hari ini');
+});

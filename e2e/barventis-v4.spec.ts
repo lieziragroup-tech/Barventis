@@ -294,8 +294,8 @@ test('Preset olah bahan dan perbandingan Cost Control bekerja tanpa dialog nativ
   await expect(page.getByRole('spinbutton').first()).toHaveValue('10');
 
   await page.goto('/dashboard/excel-cost-control');
-  await expect(page.getByRole('heading', { name: /Komparasi 2 Metode Pemakaian/i })).toBeVisible();
-  await expect(page.getByText('Pemakaian By Input Harian (Daily Inventory)', { exact: true })).toBeVisible();
-  await expect(page.getByText(/^Pemakaian By Data Stokan/).first()).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Perbandingan Pemakaian/i })).toBeVisible();
+  await expect(page.getByText(/^Pemakaian dari hitung stok = stok awal/)).toBeVisible();
+  await expect(page.getByText(/rapat stakeholder/i)).toHaveCount(0);
   expect(dialogs).toEqual([]);
 });
